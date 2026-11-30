@@ -25,4 +25,7 @@ pub struct ServiceSpec {
     /// Health-check target.
     pub port: u16,
     pub log_file: PathBuf,
+    /// Exit code 0 while running is a planned recycle (php-cgi with a request
+    /// limit), restarted at once rather than treated as a crash.
+    pub recycles: bool,
 }

@@ -186,8 +186,9 @@ impl Actor {
                 Wake::Command(Some(cmd)) => self.on_command(cmd).await,
                 Wake::Exited(status) => {
                     self.child = None;
-                    self.log_exit(status);
-                    self.apply(Input::Exited).await;
+                    let input = self.exit_input(&status);
+                    self.log_exit(status, input);
+                    self.apply(input).await;
                 }
                 Wake::Timer(kind) => {
                     self.timer = None;
@@ -380,9 +381,21 @@ impl Actor {
         self.timer = Some((Instant::now() + after, kind));
     }
 
-    fn log_exit(&self, status: std::io::Result<std::process::ExitStatus>) {
+    fn exit_input(&self, status: &std::io::Result<std::process::ExitStatus>) -> Input {
+        let clean = matches!(status, Ok(s) if s.code() == Some(0));
+        if self.spec.recycles && clean {
+            Input::Recycled
+        } else {
+            Input::Exited
+        }
+    }
+
+    fn log_exit(&self, status: std::io::Result<std::process::ExitStatus>, input: Input) {
         let expected = self.life.state() == ServiceState::Stopping;
         match status.map(|s| s.code()) {
+            Ok(Some(_)) if input == Input::Recycled && !expected => {
+                tracing::info!(service = %self.spec.name, "recycled after its request limit");
+            }
             Ok(Some(code)) if expected => {
                 tracing::info!(service = %self.spec.name, code, "exited");
             }

@@ -43,6 +43,7 @@ pub fn php_member_spec(layout: &Layout, pool: &PhpPool, instance: u8, port: u16)
         cwd: php_dir,
         port,
         log_file: layout.php_log_file(pool.slot, instance),
+        recycles: pool.max_requests > 0,
     }
 }
 
@@ -92,6 +93,7 @@ pub fn nginx_spec(layout: &Layout, nginx: &NginxConfig, port: u16) -> ServiceSpe
         cwd: layout.root().to_path_buf(),
         port,
         log_file: layout.nginx_log_file(),
+        recycles: false,
     }
 }
 
@@ -139,6 +141,7 @@ mod tests {
                 .any(|(k, v)| k == "PHPRC" && v.ends_with("8.4"))
         );
         assert_eq!(spec.port, 15841);
+        assert!(spec.recycles);
         assert_eq!(
             forward_slashes(&spec.log_file),
             "D:/ochre dev/logs/php84/2.log"
