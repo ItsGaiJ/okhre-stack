@@ -13,6 +13,8 @@ name = "ochre"
 path = "src/main.rs"
 
 [dependencies]
+ochre-core.workspace = true
+ochre-platform.workspace = true
 ochre-proto.workspace = true
 tokio.workspace = true
 serde.workspace = true

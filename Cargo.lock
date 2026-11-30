@@ -3449,6 +3449,8 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "clap",
+ "ochre-core",
+ "ochre-platform",
  "ochre-proto",
  "serde",
  "serde_json",

@@ -1,12 +1,396 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use clap::Parser;
+//! `ochre`: a thin client. Each command sends one request to the agent and
+//! prints the answer; only `agent run` / `agent start` launch a process.
+
+mod client;
+mod output;
+
+use std::path::PathBuf;
+use std::process::{ExitCode, Stdio};
+use std::time::{Duration, SystemTime};
+
+use clap::{Parser, Subcommand};
+use ochre_proto::{
+    Call, DEFAULT_TAIL_LINES, Event, LogLines, LogsTail, Restarted, ServiceStatus, Started,
+    Stopped, Subscribe, Target, Topic,
+};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+use crate::client::{Client, ClientError};
+
+const AGENT_EXE: &str = "ochre-agent.exe";
+const START_TIMEOUT: Duration = Duration::from_secs(10);
+const STOP_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Parser)]
 #[command(name = "ochre", version, about = "Ochre Stack command-line client")]
-struct Args {}
+struct Args {
+    #[command(subcommand)]
+    command: Command,
+}
 
-fn main() -> anyhow::Result<()> {
-    let _args = Args::parse();
-    Ok(())
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Run, start or stop the agent
+    #[command(subcommand)]
+    Agent(AgentCommand),
+    /// Show every service
+    Status {
+        /// Print the agent's raw result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Start a service, a group (php84) or all
+    Start { name: String },
+    /// Stop a service, a group (php84) or all
+    Stop { name: String },
+    /// Restart a service, a group (php84) or all
+    Restart { name: String },
+    /// Re-read etc/app.toml and apply it
+    Reload,
+    /// Show the last lines of a service's log
+    Logs {
+        service: String,
+        /// Number of lines
+        #[arg(short = 'n', long, default_value_t = DEFAULT_TAIL_LINES)]
+        lines: u32,
+        /// Keep printing new lines until Ctrl+C
+        #[arg(short, long)]
+        follow: bool,
+        /// Print JSON: the result, then one event per line with --follow
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum AgentCommand {
+    /// Run the agent in this console (foreground), logging to stdout
+    Run {
+        /// Ochre root folder (default: $OCHRE_ROOT, else the agent's folder)
+        #[arg(long)]
+        root: Option<PathBuf>,
+        /// Log debug messages too
+        #[arg(long, short)]
+        verbose: bool,
+    },
+    /// Start the agent in the background and wait until it answers
+    Start {
+        /// Ochre root folder (default: $OCHRE_ROOT, else the agent's folder)
+        #[arg(long)]
+        root: Option<PathBuf>,
+    },
+    /// Ask the agent to stop every service and exit
+    Stop,
+}
+
+/// Exit codes: 0 success, 1 error from the agent, 2 agent unreachable, 3 usage.
+enum Failure {
+    Agent(ochre_proto::ErrorBody),
+    NotRunning,
+    /// A local problem (agent binary missing, broken pipe); exits with 1.
+    Local(String),
+}
+
+impl From<ClientError> for Failure {
+    fn from(err: ClientError) -> Self {
+        match err {
+            ClientError::NotRunning => Failure::NotRunning,
+            ClientError::Agent(error) => Failure::Agent(error),
+            ClientError::Connection(text) => Failure::Local(text),
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let args = match Args::try_parse() {
+        Ok(args) => args,
+        Err(err) => {
+            let _ = err.print();
+            return if err.use_stderr() {
+                ExitCode::from(3)
+            } else {
+                ExitCode::SUCCESS
+            };
+        }
+    };
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(err) => {
+            eprintln!("error: cannot start the async runtime: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match runtime.block_on(run(args.command)) {
+        Ok(code) => code,
+        Err(Failure::Agent(error)) => {
+            eprintln!(
+                "error: {} [{}]",
+                output::describe(&error),
+                output::error_code_name(error.code)
+            );
+            ExitCode::from(1)
+        }
+        Err(Failure::NotRunning) => {
+            eprintln!("The Ochre agent is not running. Start it with: ochre agent start");
+            ExitCode::from(2)
+        }
+        Err(Failure::Local(text)) => {
+            eprintln!("error: {text}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+async fn run(command: Command) -> Result<ExitCode, Failure> {
+    match command {
+        Command::Agent(AgentCommand::Run { root, verbose }) => agent_run(root, verbose).await,
+        Command::Agent(AgentCommand::Start { root }) => agent_start(root).await,
+        Command::Agent(AgentCommand::Stop) => agent_stop().await,
+        Command::Status { json } => {
+            let value = Client::connect().await?.call(Call::StatusList).await?;
+            if json {
+                print_json(&value);
+            } else {
+                let services: Vec<ServiceStatus> = parse(value)?;
+                print!("{}", output::status_table(&services, SystemTime::now()));
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Start { name } => {
+            let call = Call::ServiceStart(Target { name: name.clone() });
+            let started: Started = parse(Client::connect().await?.call(call).await?)?;
+            print_names(
+                "Started",
+                &started.started,
+                &format!("Nothing to start: {name} is already running."),
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Stop { name } => {
+            let call = Call::ServiceStop(Target { name });
+            let stopped: Stopped = parse(Client::connect().await?.call(call).await?)?;
+            print_names("Stopped", &stopped.stopped, "Nothing to stop.");
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Restart { name } => {
+            let call = Call::ServiceRestart(Target { name });
+            let restarted: Restarted = parse(Client::connect().await?.call(call).await?)?;
+            print_names("Restarted", &restarted.restarted, "Nothing restarted.");
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Reload => {
+            Client::connect().await?.call(Call::ConfigReload).await?;
+            println!("Configuration reloaded.");
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Logs {
+            service,
+            lines,
+            follow,
+            json,
+        } => logs(service, lines, follow, json).await,
+    }
+}
+
+fn parse<T: DeserializeOwned>(value: Value) -> Result<T, Failure> {
+    serde_json::from_value(value)
+        .map_err(|err| Failure::Local(format!("unexpected answer from the agent: {err}")))
+}
+
+fn print_json(value: &Value) {
+    println!(
+        "{}",
+        serde_json::to_string_pretty(value).unwrap_or_default()
+    );
+}
+
+fn print_names(verb: &str, names: &[String], when_empty: &str) {
+    if names.is_empty() {
+        println!("{when_empty}");
+    } else {
+        println!("{verb}: {}", names.join(", "));
+    }
+}
+
+async fn logs(service: String, lines: u32, follow: bool, json: bool) -> Result<ExitCode, Failure> {
+    let mut client = Client::connect().await?;
+    if follow {
+        // Subscribed before the tail is read, so no line falls in between; a
+        // line written in that instant may show twice.
+        client
+            .call(Call::Subscribe(Subscribe {
+                topics: vec![Topic::Logs],
+            }))
+            .await?;
+    }
+    let value = client
+        .call(Call::LogsTail(LogsTail {
+            service: service.clone(),
+            lines,
+        }))
+        .await?;
+    if json {
+        print_json(&value);
+    } else {
+        let tail: LogLines = parse(value)?;
+        for line in tail.lines {
+            println!("{line}");
+        }
+    }
+    if !follow {
+        return Ok(ExitCode::SUCCESS);
+    }
+    loop {
+        let event = tokio::select! {
+            event = client.next_event() => event?,
+            _ = tokio::signal::ctrl_c() => return Ok(ExitCode::SUCCESS),
+        };
+        match event {
+            None => return Err(Failure::NotRunning),
+            Some(Event::LogLine {
+                service: from,
+                line,
+            }) if from == service => {
+                if json {
+                    println!(
+                        "{}",
+                        Event::LogLine {
+                            service: from,
+                            line
+                        }
+                        .to_line()
+                    );
+                } else {
+                    println!("{line}");
+                }
+            }
+            Some(Event::EventsDropped { count }) => {
+                eprintln!("[ochre] {count} log events were skipped: this console reads too slowly");
+            }
+            Some(_) => {}
+        }
+    }
+}
+
+fn agent_exe() -> Result<PathBuf, Failure> {
+    let exe = std::env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(|dir| dir.join(AGENT_EXE)))
+        .ok_or_else(|| Failure::Local("cannot locate the ochre executable".to_owned()))?;
+    if exe.is_file() {
+        Ok(exe)
+    } else {
+        Err(Failure::Local(format!("{} does not exist", exe.display())))
+    }
+}
+
+fn agent_args(root: Option<PathBuf>, verbose: bool) -> Vec<std::ffi::OsString> {
+    let mut args = Vec::new();
+    if let Some(root) = root {
+        args.push("--root".into());
+        args.push(root.into_os_string());
+    }
+    if verbose {
+        args.push("--verbose".into());
+    }
+    args
+}
+
+async fn agent_run(root: Option<PathBuf>, verbose: bool) -> Result<ExitCode, Failure> {
+    let exe = agent_exe()?;
+    let mut child = tokio::process::Command::new(&exe)
+        .args(agent_args(root, verbose))
+        .spawn()
+        .map_err(|err| Failure::Local(format!("cannot run {}: {err}", exe.display())))?;
+    // Ctrl+C reaches every process on this console. The agent handles it and
+    // stops its services; ochre must stay alive until the agent has exited.
+    tokio::spawn(async { while tokio::signal::ctrl_c().await.is_ok() {} });
+    let status = child
+        .wait()
+        .await
+        .map_err(|err| Failure::Local(format!("lost track of the agent: {err}")))?;
+    Ok(match status.code() {
+        Some(0) => ExitCode::SUCCESS,
+        _ => ExitCode::from(1),
+    })
+}
+
+async fn agent_start(root: Option<PathBuf>) -> Result<ExitCode, Failure> {
+    match Client::connect().await {
+        Ok(_) => {
+            println!("The agent is already running.");
+            return Ok(ExitCode::SUCCESS);
+        }
+        Err(ClientError::NotRunning) => {}
+        Err(err) => return Err(err.into()),
+    }
+    let exe = agent_exe()?;
+    ochre_platform::launch::keep_std_handles_private();
+    let spawn = |breakaway: bool| {
+        let mut cmd = std::process::Command::new(&exe);
+        cmd.args(agent_args(root.clone(), false))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        ochre_platform::launch::detach(&mut cmd, breakaway);
+        cmd.spawn()
+    };
+    let mut child = match spawn(true) {
+        Ok(child) => child,
+        // The job this console runs in does not allow breakaway.
+        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => spawn(false)
+            .map_err(|err| Failure::Local(format!("cannot start {}: {err}", exe.display())))?,
+        Err(err) => {
+            return Err(Failure::Local(format!(
+                "cannot start {}: {err}",
+                exe.display()
+            )));
+        }
+    };
+
+    let deadline = tokio::time::Instant::now() + START_TIMEOUT;
+    loop {
+        match Client::connect().await {
+            Ok(_) => {
+                println!("Agent started (PID {}).", child.id());
+                return Ok(ExitCode::SUCCESS);
+            }
+            Err(ClientError::NotRunning) => {}
+            Err(err) => return Err(err.into()),
+        }
+        if let Ok(Some(status)) = child.try_wait() {
+            return Err(Failure::Local(format!(
+                "the agent exited during startup ({status}); its log is in the logs folder of the root"
+            )));
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(Failure::Local(format!(
+                "the agent did not answer within {} s; its log is in the logs folder of the root",
+                START_TIMEOUT.as_secs()
+            )));
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+async fn agent_stop() -> Result<ExitCode, Failure> {
+    let mut client = Client::connect().await?;
+    client.call(Call::AgentShutdown).await?;
+    if tokio::time::timeout(STOP_TIMEOUT, client.closed())
+        .await
+        .is_err()
+    {
+        return Err(Failure::Local(format!(
+            "the agent did not exit within {} s",
+            STOP_TIMEOUT.as_secs()
+        )));
+    }
+    println!("Agent stopped.");
+    Ok(ExitCode::SUCCESS)
 }
