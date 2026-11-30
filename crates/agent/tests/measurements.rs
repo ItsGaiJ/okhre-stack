@@ -9,6 +9,8 @@
 //! The nginx port is read from `<OCHRE_ROOT>/run/state.json`;
 //! `OCHRE_TEST_URL` overrides it.
 
+mod common;
+
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -189,4 +191,67 @@ async fn m4_selfcall_concurrency() {
             started.elapsed()
         );
     }
+}
+
+/// Measurement 5, with `instances = 3`: 8 clients loop `slow.php` for 12 s;
+/// after 3 s the test sets `instances = 4` in app.toml and sends
+/// `config.reload`. No request may fail and a 4th PID must answer. The test
+/// puts app.toml and the pool back to 3 instances afterwards.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a running agent; edits <OCHRE_ROOT>/etc/app.toml"]
+async fn m5_reload_under_load() {
+    let root = std::env::var("OCHRE_ROOT").expect("set OCHRE_ROOT");
+    let app_toml = Path::new(&root).join("etc").join("app.toml");
+    let original = std::fs::read_to_string(&app_toml).expect("read app.toml");
+    assert!(original.contains("instances = 3"), "start from 3 instances");
+
+    let client = client();
+    let url = format!("{}/slow.php", base_url());
+    let deadline = Instant::now() + Duration::from_secs(12);
+    let workers: Vec<_> = (0..8)
+        .map(|_| {
+            let client = client.clone();
+            let url = url.clone();
+            tokio::spawn(async move {
+                let mut replies = Vec::new();
+                while Instant::now() < deadline {
+                    replies.push(get(&client, &url).await);
+                }
+                replies
+            })
+        })
+        .collect();
+
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    std::fs::write(
+        &app_toml,
+        original.replace("instances = 3", "instances = 4"),
+    )
+    .expect("write app.toml");
+    let mut pipe = common::Client::connect("measurements").await;
+    let reload_started = Instant::now();
+    let outcome = pipe.call(ochre_proto::Call::ConfigReload).await;
+    let reload_took = reload_started.elapsed();
+
+    let mut pids = BTreeSet::new();
+    let mut failures = Vec::new();
+    for worker in workers {
+        for reply in worker.await.unwrap() {
+            if reply.status == StatusCode::OK {
+                pids.insert(reply.body);
+            } else {
+                failures.push(reply.status);
+            }
+        }
+    }
+
+    std::fs::write(&app_toml, &original).expect("restore app.toml");
+    let restored = pipe.call(ochre_proto::Call::ConfigReload).await;
+
+    eprintln!(
+        "m5: reload={outcome:?} took={reload_took:.1?} pids={pids:?} failures={failures:?} restore={restored:?}"
+    );
+    assert!(matches!(outcome, ochre_proto::Outcome::Result(_)));
+    assert!(failures.is_empty());
+    assert_eq!(pids.len(), 4);
 }
