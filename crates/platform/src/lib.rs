@@ -7,6 +7,8 @@
 
 pub mod console;
 #[cfg(windows)]
+pub mod pipe;
+#[cfg(windows)]
 mod win;
 
 #[cfg(windows)]

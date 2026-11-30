@@ -3495,6 +3495,7 @@ name = "ochre-platform"
 version = "0.0.1"
 dependencies = [
  "thiserror 2.0.21",
+ "tokio",
  "windows",
 ]
 

@@ -13,6 +13,7 @@ thiserror.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows.workspace = true
+tokio.workspace = true
 
 # Only crate allowed to use unsafe. A crate [lints] table replaces the workspace one,
 # so the workspace lints are repeated here.
