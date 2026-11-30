@@ -91,7 +91,7 @@ async fn run(layout: Layout) -> anyhow::Result<()> {
         AppConfig::parse(&text).with_context(|| format!("invalid {}", app_toml.display()))?;
     setup::prepare(&layout, &config)?;
     supervisor::preflight(&layout, &config, spawner).await?;
-    let supervisor = Supervisor::build(&layout, &config, spawner).await?;
+    let supervisor = Supervisor::build(layout, config, spawner).await?;
     supervisor.start(ALL).await?;
     for snapshot in supervisor.status() {
         tracing::info!(service = %snapshot.service, state = ?snapshot.state, pid = ?snapshot.pid, port = snapshot.port, "status");

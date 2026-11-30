@@ -35,15 +35,23 @@ pub fn load_ports(path: &Path) -> HashMap<String, u16> {
     }
 }
 
+pub enum StateUpdate {
+    Service(Snapshot),
+    /// The service no longer exists (a pool shrank on reload).
+    Removed(String),
+}
+
+pub type StateSender = mpsc::UnboundedSender<StateUpdate>;
+
 /// Starts the single writer task and returns the channel that feeds it.
-pub fn start_writer(path: PathBuf) -> mpsc::UnboundedSender<Snapshot> {
-    let (tx, mut rx) = mpsc::unbounded_channel::<Snapshot>();
+pub fn start_writer(path: PathBuf) -> StateSender {
+    let (tx, mut rx) = mpsc::unbounded_channel::<StateUpdate>();
     tokio::spawn(async move {
         let mut state = StateFile::default();
-        while let Some(snapshot) = rx.recv().await {
-            state.services.insert(snapshot.service.clone(), snapshot);
+        while let Some(update) = rx.recv().await {
+            state.apply(update);
             while let Ok(more) = rx.try_recv() {
-                state.services.insert(more.service.clone(), more);
+                state.apply(more);
             }
             if let Err(err) = write_atomically(&path, &state) {
                 tracing::warn!(path = %path.display(), %err, "could not write state file");
@@ -51,6 +59,19 @@ pub fn start_writer(path: PathBuf) -> mpsc::UnboundedSender<Snapshot> {
         }
     });
     tx
+}
+
+impl StateFile {
+    fn apply(&mut self, update: StateUpdate) {
+        match update {
+            StateUpdate::Service(snapshot) => {
+                self.services.insert(snapshot.service.clone(), snapshot);
+            }
+            StateUpdate::Removed(name) => {
+                self.services.remove(&name);
+            }
+        }
+    }
 }
 
 fn write_atomically(path: &Path, state: &StateFile) -> std::io::Result<()> {

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context, anyhow};
-use ochre_core::config::AppConfig;
+use ochre_core::config::{AppConfig, PhpPool};
 use ochre_core::layout::Layout;
-use ochre_core::lifecycle::READY_TIMEOUT;
+use ochre_core::lifecycle::{READY_TIMEOUT, ServiceState};
 use ochre_core::nginx::{self, Upstream};
 use ochre_core::plan;
 use ochre_core::ports::{band_candidates, http_candidates, php_pool_port};
@@ -17,9 +18,12 @@ use tokio::sync::broadcast;
 use crate::events::{AgentEvent, EventSender, Snapshot};
 use crate::process::Spawner;
 use crate::service::{GracefulStop, ServiceContext, ServiceError, ServiceHandle, spawn_service};
-use crate::{nginx_config, ports, state};
+use crate::state::StateUpdate;
+use crate::{nginx_config, ports, setup, state};
 
 pub const ALL: &str = "all";
+
+const SETTLE_TIMEOUT: Duration = READY_TIMEOUT.saturating_add(Duration::from_secs(1));
 
 #[derive(Debug, thiserror::Error)]
 pub enum SupervisorError {
@@ -29,50 +33,49 @@ pub enum SupervisorError {
     Service(#[from] ServiceError),
 }
 
+type Entry = (ServiceKind, ServiceHandle);
+
 pub struct Supervisor {
+    layout: Layout,
+    ctx: ServiceContext,
     /// PHP pool members first, nginx last: the start order.
-    services: Vec<(ServiceKind, ServiceHandle)>,
-    events: EventSender,
+    services: Mutex<Vec<Entry>>,
+    /// Held for the whole of a reload, so reloads never interleave.
+    current: tokio::sync::Mutex<Current>,
+}
+
+/// What the running services were built from.
+struct Current {
+    config: AppConfig,
+    http_port: u16,
+    member_ports: BTreeMap<String, u16>,
 }
 
 impl Supervisor {
-    /// Assigns ports, writes nginx.conf and creates one task per service.
-    /// Nothing is started yet.
+    /// Assigns ports, writes the nginx config and creates one task per
+    /// service. Nothing is started yet.
     pub async fn build(
-        layout: &Layout,
-        config: &AppConfig,
+        layout: Layout,
+        config: AppConfig,
         spawner: Spawner,
     ) -> anyhow::Result<Self> {
         let (events, _) = broadcast::channel(1024);
         let stored = state::load_ports(&layout.state_file());
         let ctx = ServiceContext {
             spawner,
-            events: events.clone(),
+            events,
             state: state::start_writer(layout.state_file()),
         };
         let mut taken = HashSet::new();
-        let mut services = Vec::new();
         let mut member_ports = BTreeMap::new();
+        let mut services = Vec::new();
 
         for pool in &config.php {
             for instance in 1..=pool.instances {
-                let name = plan::php_member_name(pool.slot, instance);
-                let default = php_pool_port(pool.slot, instance)?;
-                let preferred = stored.get(&name).copied().unwrap_or(default);
-                let port = assign_port(
-                    &name,
-                    preferred,
-                    &band_candidates(preferred),
-                    &mut taken,
-                    &events,
-                )
-                .await?;
-                member_ports.insert(name.clone(), port);
-                let spec = plan::php_member_spec(layout, pool, instance, port);
-                services.push((
-                    ServiceKind::PhpCgi,
-                    spawn_service(spec, GracefulStop::Kill, &ctx),
-                ));
+                let (name, port) =
+                    assign_member_port(pool, instance, &stored, &mut taken, &ctx.events).await?;
+                member_ports.insert(name, port);
+                services.push(spawn_member(&layout, pool, instance, port, &ctx));
             }
         }
 
@@ -81,35 +84,49 @@ impl Supervisor {
             config.nginx.http_port,
             &http_candidates(config.nginx.http_port),
             &mut taken,
-            &events,
+            &ctx.events,
         )
         .await?;
-        write_nginx_config(layout, spawner, config, http_port, &member_ports, false).await?;
-        let spec = plan::nginx_spec(layout, &config.nginx, http_port);
+        write_nginx_config(&layout, spawner, &config, http_port, &member_ports, false).await?;
+        let spec = plan::nginx_spec(&layout, &config.nginx, http_port);
         let graceful = GracefulStop::Command {
             exe: spec.exe.clone(),
-            args: plan::nginx_signal_args(layout, "quit"),
+            args: plan::nginx_signal_args(&layout, "quit"),
         };
         services.push((ServiceKind::Nginx, spawn_service(spec, graceful, &ctx)));
 
-        Ok(Supervisor { services, events })
+        Ok(Supervisor {
+            layout,
+            ctx,
+            services: Mutex::new(services),
+            current: tokio::sync::Mutex::new(Current {
+                config,
+                http_port,
+                member_ports,
+            }),
+        })
+    }
+
+    fn services(&self) -> MutexGuard<'_, Vec<Entry>> {
+        self.services.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     #[expect(dead_code, reason = "used by the pipe server (Task 3)")]
     pub fn subscribe(&self) -> broadcast::Receiver<AgentEvent> {
-        self.events.subscribe()
+        self.ctx.events.subscribe()
     }
 
     pub fn status(&self) -> Vec<Snapshot> {
-        self.services.iter().map(|(_, s)| s.snapshot()).collect()
+        self.services().iter().map(|(_, s)| s.snapshot()).collect()
     }
 
     /// `name` is a service (`php84-2`), a group (`php84`) or `all`.
-    fn resolve(&self, name: &str) -> Result<Vec<&(ServiceKind, ServiceHandle)>, SupervisorError> {
-        let found: Vec<_> = self
-            .services
+    fn resolve(&self, name: &str) -> Result<Vec<Entry>, SupervisorError> {
+        let found: Vec<Entry> = self
+            .services()
             .iter()
             .filter(|(_, s)| name == ALL || s.name == name || s.group.as_deref() == Some(name))
+            .cloned()
             .collect();
         if found.is_empty() {
             return Err(SupervisorError::NotFound(name.to_owned()));
@@ -137,7 +154,7 @@ impl Supervisor {
         }
         if !nginx.is_empty() {
             for service in &started {
-                service.settle(READY_TIMEOUT + Duration::from_secs(1)).await;
+                service.settle(SETTLE_TIMEOUT).await;
             }
         }
         for (_, service) in &nginx {
@@ -174,6 +191,131 @@ impl Supervisor {
         self.stop(name).await?;
         self.start(name).await
     }
+
+    /// Applies a changed app.toml without stopping what keeps running: starts
+    /// new pool members, re-renders and reloads nginx, then stops members that
+    /// are gone. Changes to `[nginx]` or to a pool's `path` or `max_requests`
+    /// only take effect after an agent restart.
+    #[expect(dead_code, reason = "called by the pipe server (Task 3)")]
+    pub async fn reload(&self, config: AppConfig) -> anyhow::Result<()> {
+        let mut current = self.current.lock().await;
+        warn_about_restart_only_changes(&current.config, &config);
+        setup::prepare(&self.layout, &config)?;
+        preflight(&self.layout, &config, self.ctx.spawner).await?;
+
+        let wanted: Vec<(&PhpPool, u8)> = config
+            .php
+            .iter()
+            .flat_map(|pool| (1..=pool.instances).map(move |instance| (pool, instance)))
+            .collect();
+
+        let mut added = Vec::new();
+        for &(pool, instance) in &wanted {
+            if current
+                .member_ports
+                .contains_key(&plan::php_member_name(pool.slot, instance))
+            {
+                continue;
+            }
+            let mut taken: HashSet<u16> = current.member_ports.values().copied().collect();
+            taken.insert(current.http_port);
+            let (name, port) = assign_member_port(
+                pool,
+                instance,
+                &HashMap::new(),
+                &mut taken,
+                &self.ctx.events,
+            )
+            .await?;
+            current.member_ports.insert(name, port);
+            let entry = spawn_member(&self.layout, pool, instance, port, &self.ctx);
+            added.push(entry.1.clone());
+            let mut services = self.services();
+            let at = services
+                .iter()
+                .position(|(kind, _)| *kind == ServiceKind::Nginx)
+                .unwrap_or(services.len());
+            services.insert(at, entry);
+        }
+        for service in &added {
+            service.start().await?;
+        }
+        for service in &added {
+            service.settle(SETTLE_TIMEOUT).await;
+        }
+
+        let wanted_names: HashSet<String> = wanted
+            .iter()
+            .map(|&(pool, instance)| plan::php_member_name(pool.slot, instance))
+            .collect();
+        let mut next_ports = current.member_ports.clone();
+        next_ports.retain(|name, _| wanted_names.contains(name));
+        let nginx_running = self.services().iter().any(|(kind, s)| {
+            *kind == ServiceKind::Nginx && s.snapshot().state == ServiceState::Running
+        });
+        write_nginx_config(
+            &self.layout,
+            self.ctx.spawner,
+            &config,
+            current.http_port,
+            &next_ports,
+            nginx_running,
+        )
+        .await?;
+
+        let removed: Vec<String> = current
+            .member_ports
+            .keys()
+            .filter(|name| !next_ports.contains_key(*name))
+            .cloned()
+            .collect();
+        current.member_ports = next_ports;
+        current.config = config;
+        // nginx's old workers may still be finishing requests on these members;
+        // stopping them now fails those requests. Acceptable for Phase 0.
+        for name in removed {
+            let handle = self
+                .services()
+                .iter()
+                .find(|(_, s)| s.name == name)
+                .map(|(_, s)| s.clone());
+            if let Some(handle) = handle {
+                handle.stop().await;
+            }
+            self.services().retain(|(_, s)| s.name != name);
+            let _ = self.ctx.state.send(StateUpdate::Removed(name));
+        }
+        Ok(())
+    }
+}
+
+fn spawn_member(
+    layout: &Layout,
+    pool: &PhpPool,
+    instance: u8,
+    port: u16,
+    ctx: &ServiceContext,
+) -> Entry {
+    let spec = plan::php_member_spec(layout, pool, instance, port);
+    (
+        ServiceKind::PhpCgi,
+        spawn_service(spec, GracefulStop::Kill, ctx),
+    )
+}
+
+/// Port for a pool member: the one stored by a previous run, else its default.
+async fn assign_member_port(
+    pool: &PhpPool,
+    instance: u8,
+    stored: &HashMap<String, u16>,
+    taken: &mut HashSet<u16>,
+    events: &EventSender,
+) -> anyhow::Result<(String, u16)> {
+    let name = plan::php_member_name(pool.slot, instance);
+    let default = php_pool_port(pool.slot, instance)?;
+    let preferred = stored.get(&name).copied().unwrap_or(default);
+    let port = assign_port(&name, preferred, &band_candidates(preferred), taken, events).await?;
+    Ok((name, port))
 }
 
 /// Picks the first free candidate; announces a move away from `preferred`.
@@ -231,6 +373,19 @@ async fn write_nginx_config(
     let exe = plan::nginx_exe(layout, &config.nginx);
     nginx_config::apply(layout, spawner, &exe, &files, reload).await?;
     Ok(())
+}
+
+fn warn_about_restart_only_changes(old: &AppConfig, new: &AppConfig) {
+    if old.nginx != new.nginx {
+        tracing::warn!(section = "nginx", "restart_required");
+    }
+    for pool in &new.php {
+        if let Some(before) = old.php.iter().find(|p| p.slot == pool.slot)
+            && (before.path != pool.path || before.max_requests != pool.max_requests)
+        {
+            tracing::warn!(section = %pool.slot.php_group(), "restart_required");
+        }
+    }
 }
 
 /// Fails with `binary_not_found` or `vc_runtime_missing` before anything starts.

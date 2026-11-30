@@ -18,6 +18,7 @@ use tokio::time::Instant;
 use crate::events::{AgentEvent, EventSender, Snapshot};
 use crate::ports::accepts_connection;
 use crate::process::{Spawner, start_log_writer};
+use crate::state::{StateSender, StateUpdate};
 
 const HEALTH_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 const STOP_COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
@@ -93,7 +94,7 @@ impl ServiceHandle {
 pub struct ServiceContext {
     pub spawner: Spawner,
     pub events: EventSender,
-    pub state: mpsc::UnboundedSender<Snapshot>,
+    pub state: StateSender,
 }
 
 pub fn spawn_service(
@@ -111,7 +112,7 @@ pub fn spawn_service(
         since: rfc3339(SystemTime::now()),
     };
     let (status_tx, status_rx) = watch::channel(initial.clone());
-    let _ = ctx.state.send(initial);
+    let _ = ctx.state.send(StateUpdate::Service(initial));
     let (commands, commands_rx) = mpsc::channel(16);
     let handle = ServiceHandle {
         name: spec.name.clone(),
@@ -163,7 +164,7 @@ struct Actor {
     stop_waiters: Vec<oneshot::Sender<()>>,
     spawner: Spawner,
     events: EventSender,
-    state: mpsc::UnboundedSender<Snapshot>,
+    state: StateSender,
     status: watch::Sender<Snapshot>,
     log: mpsc::Sender<String>,
 }
@@ -415,7 +416,7 @@ impl Actor {
             true
         });
         if let Some(snapshot) = changed {
-            let _ = self.state.send(snapshot.clone());
+            let _ = self.state.send(StateUpdate::Service(snapshot.clone()));
             let _ = self.events.send(AgentEvent::StatusChanged(snapshot));
         }
     }
