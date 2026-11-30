@@ -49,6 +49,7 @@ enum Command {
 pub struct ServiceHandle {
     pub name: String,
     pub group: Option<String>,
+    pub log_file: PathBuf,
     commands: mpsc::Sender<Command>,
     status: watch::Receiver<Snapshot>,
 }
@@ -117,6 +118,7 @@ pub fn spawn_service(
     let handle = ServiceHandle {
         name: spec.name.clone(),
         group: spec.group.clone(),
+        log_file: spec.log_file.clone(),
         commands,
         status: status_rx,
     };

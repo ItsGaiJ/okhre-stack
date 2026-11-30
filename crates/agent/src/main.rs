@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod error;
 mod events;
+mod logs;
 mod nginx_config;
 mod ports;
 mod process;
+mod server;
 mod service;
 mod setup;
 mod state;
@@ -11,18 +14,21 @@ mod supervisor;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use anyhow::{Context, anyhow};
 use clap::Parser;
 use ochre_core::config::AppConfig;
 use ochre_core::layout::Layout;
+use ochre_platform::pipe::{PipeAcl, current_user_sid};
 use ochre_platform::{Native, Platform};
-use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
+use tokio::sync::Notify;
 use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
 use crate::process::{Containment, Spawner};
+use crate::server::Api;
 use crate::supervisor::{ALL, Supervisor};
 
 #[derive(Debug, Parser)]
@@ -77,7 +83,12 @@ fn main() -> ExitCode {
 async fn run(layout: Layout) -> anyhow::Result<()> {
     tracing::info!(version = env!("CARGO_PKG_VERSION"), root = %layout.root().display(), "agent starting");
 
-    let _pipe = claim_single_instance()?;
+    // Claimed first: holding the first pipe instance proves no other agent of
+    // this user runs, before anything else is touched.
+    let sid = current_user_sid().context("cannot read the current user's SID")?;
+    let pipe_name = ochre_proto::pipe_name(&sid);
+    let acl = PipeAcl::current_user_only(&sid).context("cannot build the pipe ACL")?;
+    let first_pipe = server::claim(&acl, &pipe_name)?;
     let platform = contain_children()?;
     let spawner = Spawner {
         platform: platform.0,
@@ -91,16 +102,28 @@ async fn run(layout: Layout) -> anyhow::Result<()> {
         AppConfig::parse(&text).with_context(|| format!("invalid {}", app_toml.display()))?;
     setup::prepare(&layout, &config)?;
     supervisor::preflight(&layout, &config, spawner).await?;
-    let supervisor = Supervisor::build(layout, config, spawner).await?;
+    let supervisor = Arc::new(Supervisor::build(layout.clone(), config, spawner).await?);
+    let shutdown = Arc::new(Notify::new());
+    let api = Arc::new(Api {
+        supervisor: supervisor.clone(),
+        layout,
+        shutdown: shutdown.clone(),
+    });
+    tracing::info!(pipe = %pipe_name, "serving clients");
+    tokio::spawn(server::serve(first_pipe, acl, pipe_name, api));
+
     supervisor.start(ALL).await?;
     for snapshot in supervisor.status() {
         tracing::info!(service = %snapshot.service, state = ?snapshot.state, pid = ?snapshot.pid, port = snapshot.port, "status");
     }
 
-    tokio::signal::ctrl_c()
-        .await
-        .context("cannot listen for Ctrl+C")?;
-    tracing::info!("shutting down (Ctrl+C again to exit at once)");
+    tokio::select! {
+        result = tokio::signal::ctrl_c() => {
+            result.context("cannot listen for Ctrl+C")?;
+            tracing::info!("shutting down (Ctrl+C again to exit at once)");
+        }
+        () = shutdown.notified() => tracing::info!("shutting down on agent.shutdown"),
+    }
     tokio::select! {
         result = supervisor.stop(ALL) => { result?; }
         _ = tokio::signal::ctrl_c() => tracing::warn!("exiting without waiting for services"),
@@ -149,19 +172,6 @@ fn init_logging(
         )
         .init();
     Ok(guard)
-}
-
-/// Holding the first instance of the agent pipe proves no other agent runs.
-/// Task 3 adds the current-user ACL and starts serving clients on it.
-fn claim_single_instance() -> anyhow::Result<NamedPipeServer> {
-    ServerOptions::new()
-        .first_pipe_instance(true)
-        .reject_remote_clients(true)
-        .create(ochre_proto::PIPE_NAME)
-        .map_err(|err| match err.kind() {
-            std::io::ErrorKind::PermissionDenied => anyhow!("agent_already_running"),
-            _ => anyhow!(err).context(format!("cannot create {}", ochre_proto::PIPE_NAME)),
-        })
 }
 
 fn contain_children() -> anyhow::Result<(&'static dyn Platform, Containment)> {

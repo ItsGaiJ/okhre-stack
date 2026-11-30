@@ -15,9 +15,6 @@ pub fn pipe_name(user_sid: &str) -> String {
     format!(r"\\.\pipe\ochre-agent-{user_sid}")
 }
 
-/// The pre-protocol name the agent still claims; replaced by [`pipe_name`].
-pub const PIPE_NAME: &str = r"\\.\pipe\ochre-agent";
-
 pub type RequestId = u64;
 
 /// A call with its typed parameters. On the wire: `{"id", "method", "params"}`.

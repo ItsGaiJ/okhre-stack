@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -15,6 +15,7 @@ use ochre_core::ports::{band_candidates, http_candidates, php_pool_port};
 use ochre_core::service::ServiceKind;
 use tokio::sync::broadcast;
 
+use crate::error::AgentError;
 use crate::events::{Event, EventSender, ServiceState, Snapshot};
 use crate::process::Spawner;
 use crate::service::{GracefulStop, ServiceContext, ServiceError, ServiceHandle, spawn_service};
@@ -24,14 +25,6 @@ use crate::{nginx_config, ports, setup, state};
 pub const ALL: &str = "all";
 
 const SETTLE_TIMEOUT: Duration = READY_TIMEOUT.saturating_add(Duration::from_secs(1));
-
-#[derive(Debug, thiserror::Error)]
-pub enum SupervisorError {
-    #[error("service_not_found: {0}")]
-    NotFound(String),
-    #[error(transparent)]
-    Service(#[from] ServiceError),
-}
 
 type Entry = (ServiceKind, ServiceHandle);
 
@@ -111,7 +104,6 @@ impl Supervisor {
         self.services.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    #[expect(dead_code, reason = "used by the pipe server (Task 3)")]
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {
         self.ctx.events.subscribe()
     }
@@ -121,7 +113,7 @@ impl Supervisor {
     }
 
     /// `name` is a service (`php84-2`), a group (`php84`) or `all`.
-    fn resolve(&self, name: &str) -> Result<Vec<Entry>, SupervisorError> {
+    fn resolve(&self, name: &str) -> Result<Vec<Entry>, AgentError> {
         let found: Vec<Entry> = self
             .services()
             .iter()
@@ -129,15 +121,28 @@ impl Supervisor {
             .cloned()
             .collect();
         if found.is_empty() {
-            return Err(SupervisorError::NotFound(name.to_owned()));
+            return Err(AgentError::ServiceNotFound {
+                name: name.to_owned(),
+            });
         }
         Ok(found)
+    }
+
+    /// The log file of one service (not a group).
+    pub fn log_file(&self, service: &str) -> Result<PathBuf, AgentError> {
+        self.services()
+            .iter()
+            .find(|(_, s)| s.name == service)
+            .map(|(_, s)| s.log_file.clone())
+            .ok_or_else(|| AgentError::ServiceNotFound {
+                name: service.to_owned(),
+            })
     }
 
     /// Starts pools first and waits for them before starting nginx. Returns the
     /// services that were started; for a group or `all`, members already
     /// running are skipped rather than reported as errors.
-    pub async fn start(&self, name: &str) -> Result<Vec<String>, SupervisorError> {
+    pub async fn start(&self, name: &str) -> anyhow::Result<Vec<String>> {
         let targets = self.resolve(name)?;
         let single = targets.len() == 1;
         let (nginx, pools): (Vec<_>, Vec<_>) = targets
@@ -149,7 +154,7 @@ impl Supervisor {
             match service.start().await {
                 Ok(()) => started.push(service.clone()),
                 Err(ServiceError::AlreadyRunning) if !single => {}
-                Err(err) => return Err(err.into()),
+                Err(err) => return Err(service_error(service, err)),
             }
         }
         if !nginx.is_empty() {
@@ -161,14 +166,14 @@ impl Supervisor {
             match service.start().await {
                 Ok(()) => started.push(service.clone()),
                 Err(ServiceError::AlreadyRunning) if !single => {}
-                Err(err) => return Err(err.into()),
+                Err(err) => return Err(service_error(service, err)),
             }
         }
         Ok(started.into_iter().map(|s| s.name).collect())
     }
 
     /// Stops nginx first, then the pools.
-    pub async fn stop(&self, name: &str) -> Result<Vec<String>, SupervisorError> {
+    pub async fn stop(&self, name: &str) -> anyhow::Result<Vec<String>> {
         let targets = self.resolve(name)?;
         let (nginx, pools): (Vec<_>, Vec<_>) = targets
             .into_iter()
@@ -186,8 +191,7 @@ impl Supervisor {
             .collect())
     }
 
-    #[expect(dead_code, reason = "used by the pipe server (Task 3)")]
-    pub async fn restart(&self, name: &str) -> Result<Vec<String>, SupervisorError> {
+    pub async fn restart(&self, name: &str) -> anyhow::Result<Vec<String>> {
         self.stop(name).await?;
         self.start(name).await
     }
@@ -196,7 +200,6 @@ impl Supervisor {
     /// new pool members, re-renders and reloads nginx, then stops members that
     /// are gone. Changes to `[nginx]` or to a pool's `path` or `max_requests`
     /// only take effect after an agent restart.
-    #[expect(dead_code, reason = "called by the pipe server (Task 3)")]
     pub async fn reload(&self, config: AppConfig) -> anyhow::Result<()> {
         let mut current = self.current.lock().await;
         warn_about_restart_only_changes(&current.config, &config);
@@ -326,9 +329,13 @@ async fn assign_port(
     taken: &mut HashSet<u16>,
     events: &EventSender,
 ) -> anyhow::Result<u16> {
-    let port = ports::first_free(candidates, taken)
-        .await
-        .ok_or_else(|| anyhow!("port_unavailable: {service} (tried {candidates:?})"))?;
+    let port =
+        ports::first_free(candidates, taken)
+            .await
+            .ok_or_else(|| AgentError::PortUnavailable {
+                service: service.to_owned(),
+                tried: candidates.to_vec(),
+            })?;
     taken.insert(port);
     if port != preferred {
         tracing::warn!(service, old = preferred, new = port, "port_reassigned");
@@ -388,6 +395,16 @@ fn warn_about_restart_only_changes(old: &AppConfig, new: &AppConfig) {
     }
 }
 
+fn service_error(service: &ServiceHandle, err: ServiceError) -> anyhow::Error {
+    match err {
+        ServiceError::AlreadyRunning => AgentError::ServiceAlreadyRunning {
+            name: service.name.clone(),
+        }
+        .into(),
+        ServiceError::Gone => anyhow!("the task of {} has stopped", service.name),
+    }
+}
+
 /// Fails with `binary_not_found` or `vc_runtime_missing` before anything starts.
 pub async fn preflight(
     layout: &Layout,
@@ -408,10 +425,10 @@ pub async fn preflight(
         if let Some(code) = status.code()
             && spawner.platform.is_missing_dll_exit(code)
         {
-            return Err(anyhow!(
-                "vc_runtime_missing: {} could not load its DLLs",
-                php_cgi.display()
-            ));
+            return Err(AgentError::VcRuntimeMissing {
+                path: php_cgi.display().to_string(),
+            }
+            .into());
         }
     }
     Ok(())
@@ -421,6 +438,9 @@ fn require_file(path: &Path) -> anyhow::Result<()> {
     if path.is_file() {
         Ok(())
     } else {
-        Err(anyhow!("binary_not_found: {}", path.display()))
+        Err(AgentError::BinaryNotFound {
+            path: path.display().to_string(),
+        }
+        .into())
     }
 }

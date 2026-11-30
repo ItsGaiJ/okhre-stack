@@ -1,0 +1,249 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The pipe server: newline-delimited JSON, one task per connection and one
+//! per request, so a slow `service.start` never holds up events or other calls.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use anyhow::Context;
+use ochre_core::config::AppConfig;
+use ochre_core::layout::Layout;
+use ochre_platform::pipe::PipeAcl;
+use ochre_proto::{
+    BadRequest, Call, Empty, ErrorBody, ErrorCode, Event, HelloResult, LogLines, PROTOCOL_VERSION,
+    Request, Response, Restarted, Started, Stopped, Topic,
+};
+use serde_json::Value;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
+use tokio::sync::{Notify, broadcast, mpsc};
+use tokio::task::JoinHandle;
+
+use crate::error::{AgentError, error_body};
+use crate::logs;
+use crate::supervisor::Supervisor;
+
+/// Lines waiting to be written to one client. When it fills up, that client's
+/// event forwarder waits, falls behind the broadcast and gets `events_dropped`.
+const OUTBOX: usize = 256;
+
+pub struct Api {
+    pub supervisor: Arc<Supervisor>,
+    pub layout: Layout,
+    pub shutdown: Arc<Notify>,
+}
+
+fn options() -> ServerOptions {
+    let mut options = ServerOptions::new();
+    options.reject_remote_clients(true);
+    options
+}
+
+/// Creates the first pipe instance. Failing because the name is taken means
+/// another agent of this user already runs.
+pub fn claim(acl: &PipeAcl, name: &str) -> anyhow::Result<NamedPipeServer> {
+    acl.create(options().first_pipe_instance(true), name)
+        .map_err(|err| match err.kind() {
+            std::io::ErrorKind::PermissionDenied => AgentError::AgentAlreadyRunning.into(),
+            _ => anyhow::Error::new(err).context(format!("cannot create {name}")),
+        })
+}
+
+pub async fn serve(first: NamedPipeServer, acl: PipeAcl, name: String, api: Arc<Api>) {
+    let mut listening = first;
+    loop {
+        if let Err(err) = listening.connect().await {
+            tracing::warn!(%err, "pipe connect failed");
+        } else {
+            let connected = listening;
+            tokio::spawn(handle_connection(connected, api.clone()));
+        }
+        // A fresh instance for the next client, whether or not this one connected.
+        listening = loop {
+            match acl.create(&options(), &name) {
+                Ok(pipe) => break pipe,
+                Err(err) => {
+                    tracing::error!(%err, "cannot create a pipe instance; retrying");
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                }
+            }
+        };
+    }
+}
+
+async fn handle_connection(pipe: NamedPipeServer, api: Arc<Api>) {
+    let (read, mut write) = tokio::io::split(pipe);
+    let (outbox, mut queued) = mpsc::channel::<String>(OUTBOX);
+    let writer = tokio::spawn(async move {
+        while let Some(mut line) = queued.recv().await {
+            line.push('\n');
+            if write.write_all(line.as_bytes()).await.is_err() {
+                break;
+            }
+        }
+    });
+    let mut lines = BufReader::new(read).lines();
+
+    if handshake(&mut lines, &outbox).await {
+        let mut forwarder: Option<JoinHandle<()>> = None;
+        while let Ok(Some(line)) = lines.next_line().await {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let request = match Request::parse(&line) {
+                Ok(request) => request,
+                Err(BadRequest { id, error }) => {
+                    let _ = outbox.send(Response::error(id, error).to_line()).await;
+                    continue;
+                }
+            };
+            match request.call {
+                Call::Subscribe(subscribe) => {
+                    if let Some(old) = forwarder.take() {
+                        old.abort();
+                    }
+                    let _ = outbox
+                        .send(Response::ok(request.id, Empty {}).to_line())
+                        .await;
+                    forwarder = Some(tokio::spawn(forward_events(
+                        api.supervisor.subscribe(),
+                        subscribe.topics.into_iter().collect(),
+                        outbox.clone(),
+                    )));
+                }
+                _ => {
+                    let api = api.clone();
+                    let outbox = outbox.clone();
+                    tokio::spawn(async move {
+                        let response = api.handle(request).await;
+                        let _ = outbox.send(response.to_line()).await;
+                    });
+                }
+            }
+        }
+        if let Some(forwarder) = forwarder {
+            forwarder.abort();
+        }
+    }
+    drop(outbox);
+    let _ = writer.await;
+}
+
+/// The first line must be a `hello` with our protocol version. Returns false
+/// when the connection must close.
+async fn handshake(
+    lines: &mut tokio::io::Lines<BufReader<tokio::io::ReadHalf<NamedPipeServer>>>,
+    outbox: &mpsc::Sender<String>,
+) -> bool {
+    let Ok(Some(line)) = lines.next_line().await else {
+        return false;
+    };
+    let response = match Request::parse(&line) {
+        Ok(Request {
+            id,
+            call: Call::Hello(hello),
+        }) if hello.protocol == PROTOCOL_VERSION => {
+            tracing::debug!(client = %hello.client, version = %hello.version, "client connected");
+            let _ = outbox
+                .send(Response::ok(id, hello_result()).to_line())
+                .await;
+            return true;
+        }
+        Ok(Request {
+            id,
+            call: Call::Hello(hello),
+        }) => Response::error(
+            Some(id),
+            ErrorBody::new(ErrorCode::ProtocolMismatch)
+                .with("expected", PROTOCOL_VERSION)
+                .with("got", hello.protocol),
+        ),
+        Ok(request) => Response::error(
+            Some(request.id),
+            ErrorBody::new(ErrorCode::ProtocolMismatch).with("expected_method", "hello"),
+        ),
+        Err(BadRequest { id, error }) => Response::error(id, error),
+    };
+    let _ = outbox.send(response.to_line()).await;
+    false
+}
+
+fn hello_result() -> HelloResult {
+    HelloResult {
+        protocol: PROTOCOL_VERSION,
+        agent_version: env!("CARGO_PKG_VERSION").to_owned(),
+    }
+}
+
+async fn forward_events(
+    mut events: broadcast::Receiver<Event>,
+    topics: BTreeSet<Topic>,
+    outbox: mpsc::Sender<String>,
+) {
+    loop {
+        let event = match events.recv().await {
+            Ok(event) => event,
+            Err(broadcast::error::RecvError::Lagged(count)) => Event::EventsDropped { count },
+            Err(broadcast::error::RecvError::Closed) => return,
+        };
+        let wanted = event.topic().is_none_or(|topic| topics.contains(&topic));
+        if wanted && outbox.send(event.to_line()).await.is_err() {
+            return;
+        }
+    }
+}
+
+impl Api {
+    async fn handle(&self, request: Request) -> Response {
+        let id = request.id;
+        match self.call(request.call).await {
+            Ok(result) => Response::ok(id, result),
+            Err(err) => {
+                let body = error_body(&err);
+                if body.code == ErrorCode::InternalError {
+                    tracing::error!("{err:#}");
+                }
+                Response::error(Some(id), body)
+            }
+        }
+    }
+
+    async fn call(&self, call: Call) -> anyhow::Result<Value> {
+        let supervisor = &self.supervisor;
+        let value = match call {
+            Call::Hello(_) => serde_json::to_value(hello_result()),
+            Call::StatusList => serde_json::to_value(supervisor.status()),
+            Call::ServiceStart(target) => serde_json::to_value(Started {
+                started: supervisor.start(&target.name).await?,
+            }),
+            Call::ServiceStop(target) => serde_json::to_value(Stopped {
+                stopped: supervisor.stop(&target.name).await?,
+            }),
+            Call::ServiceRestart(target) => serde_json::to_value(Restarted {
+                restarted: supervisor.restart(&target.name).await?,
+            }),
+            Call::ConfigReload => {
+                let app_toml = self.layout.app_toml();
+                let text = std::fs::read_to_string(&app_toml)
+                    .with_context(|| format!("cannot read {}", app_toml.display()))?;
+                let config = AppConfig::parse(&text)
+                    .with_context(|| format!("invalid {}", app_toml.display()))?;
+                supervisor.reload(config).await?;
+                serde_json::to_value(Empty {})
+            }
+            Call::LogsTail(tail) => {
+                let path = supervisor.log_file(&tail.service)?;
+                let lines = logs::tail(&path, tail.lines as usize)
+                    .with_context(|| format!("cannot read {}", path.display()))?;
+                serde_json::to_value(LogLines { lines })
+            }
+            Call::Subscribe(_) => serde_json::to_value(Empty {}),
+            Call::AgentShutdown => {
+                self.shutdown.notify_one();
+                serde_json::to_value(Empty {})
+            }
+        };
+        Ok(value?)
+    }
+}
