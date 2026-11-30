@@ -4,6 +4,109 @@ A native, open-source local development environment for Windows (PHP, nginx, MyS
 Redis, Mailpit, RustFS), written in Rust with a Slint GUI. No Electron, no Windows
 services, no admin rights for daily use.
 
-Status: **Phase 0** (technical spikes). Not usable yet.
+Status: **Phase 0** (technical spikes). Not usable for real work yet.
 
-Licence: [GPL-3.0-or-later](LICENSE).
+What works today:
+
+- An agent that supervises nginx and a pool of `php-cgi` processes: restarts on crash
+  with backoff, picks another port when one is busy, and takes every child down with
+  it when it dies (Windows Job Object).
+- nginx config generated from templates, checked with `nginx -t` before it replaces
+  the running one.
+- A per-user named pipe speaking newline-delimited JSON, and the `ochre` command-line
+  client on top of it.
+
+Not there yet: the GUI, downloads (binaries are placed by hand), MySQL and the other
+services.
+
+## Requirements
+
+- Windows 10 or 11, x64.
+- The Visual C++ 2015–2022 runtime (x64), needed by PHP.
+- To build: Rust (the version in `rust-toolchain.toml` installs itself).
+
+## Setting up a root folder
+
+Everything Ochre writes stays in one root folder. Place the official zips by hand:
+
+```
+D:\ochre-dev\
+  bin\nginx\1.30.8\        nginx.exe from the nginx.org zip
+  bin\php\8.4.28\          php-cgi.exe from the php.net zip (x64, Non Thread Safe)
+  etc\app.toml             written by you, see below
+```
+
+`etc\app.toml`:
+
+```toml
+[nginx]
+path = "bin/nginx/1.30.8"
+http_port = 80            # falls back to 15080 when 80 is taken
+
+[php."8.4"]
+path = "bin/php/8.4.28"
+instances = 3             # php-cgi processes behind nginx
+max_requests = 0          # 0: never recycle
+
+[[site]]
+name   = "myapp"
+root   = "D:/projects/myapp/public"
+domain = "localhost"
+php    = "8.4"
+```
+
+The agent creates the rest (`etc\nginx`, `etc\php\8.4\php.ini`, `logs`, `run`, `temp`)
+on first start. Every service binds 127.0.0.1 only.
+
+## Using it
+
+```powershell
+cargo build --workspace
+.\target\debug\ochre.exe agent start --root D:\ochre-dev
+.\target\debug\ochre.exe status
+```
+
+| Command | Does |
+| --- | --- |
+| `ochre agent run [--root DIR]` | Runs the agent in this console; Ctrl+C stops everything. |
+| `ochre agent start [--root DIR]` | Starts the agent in the background. |
+| `ochre agent stop` | Stops every service, then the agent. |
+| `ochre status [--json]` | Service, state, PID, port, restarts, uptime. |
+| `ochre start \| stop \| restart <name>` | A service (`php84-2`), a group (`php84`) or `all`. |
+| `ochre reload` | Re-reads `etc\app.toml` and applies it without a full restart. |
+| `ochre logs <service> [-n 100] [-f] [--json]` | Last lines of a service's log; `-f` keeps following. |
+
+The root can also come from the `OCHRE_ROOT` environment variable. Exit codes:
+0 success, 1 error reported by the agent, 2 agent not running, 3 usage error.
+
+## Development
+
+```powershell
+cargo build --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo fmt
+cargo deny check
+```
+
+Tests marked `#[ignore]` need a running agent with the fixture site
+(`tests/fixtures/www`) and are run by hand, for example:
+
+```powershell
+$env:OCHRE_ROOT = 'D:\ochre-dev'
+cargo test -p ochre-agent --test pipe -- --ignored --test-threads 1
+```
+
+| Crate | Role |
+| --- | --- |
+| `agent` | Owns every process and all state; serves the pipe. |
+| `cli` | `ochre.exe`, a thin client. |
+| `gui` | Slint window, a thin client (Task 5). |
+| `proto` | Messages shared by agent and clients. |
+| `core` | Config, ports, templates, state machine; no OS code. |
+| `platform` | All Win32 code: job object, pipe security, process launch. |
+| `helper` | Reserved for elevated one-off tasks. |
+
+## Licence
+
+[GPL-3.0-or-later](LICENSE).
