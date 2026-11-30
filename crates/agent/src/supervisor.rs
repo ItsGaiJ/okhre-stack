@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
 
@@ -8,6 +8,7 @@ use anyhow::{Context, anyhow};
 use ochre_core::config::AppConfig;
 use ochre_core::layout::Layout;
 use ochre_core::lifecycle::READY_TIMEOUT;
+use ochre_core::nginx::{self, Upstream};
 use ochre_core::plan;
 use ochre_core::ports::{band_candidates, http_candidates, php_pool_port};
 use ochre_core::service::ServiceKind;
@@ -16,7 +17,7 @@ use tokio::sync::broadcast;
 use crate::events::{AgentEvent, EventSender, Snapshot};
 use crate::process::Spawner;
 use crate::service::{GracefulStop, ServiceContext, ServiceError, ServiceHandle, spawn_service};
-use crate::{ports, state};
+use crate::{nginx_config, ports, state};
 
 pub const ALL: &str = "all";
 
@@ -51,6 +52,7 @@ impl Supervisor {
         };
         let mut taken = HashSet::new();
         let mut services = Vec::new();
+        let mut member_ports = BTreeMap::new();
 
         for pool in &config.php {
             for instance in 1..=pool.instances {
@@ -65,6 +67,7 @@ impl Supervisor {
                     &events,
                 )
                 .await?;
+                member_ports.insert(name.clone(), port);
                 let spec = plan::php_member_spec(layout, pool, instance, port);
                 services.push((
                     ServiceKind::PhpCgi,
@@ -81,9 +84,7 @@ impl Supervisor {
             &events,
         )
         .await?;
-        let conf = layout.nginx_conf();
-        std::fs::write(&conf, plan::bootstrap_nginx_conf(layout, http_port))
-            .with_context(|| format!("cannot write {}", conf.display()))?;
+        write_nginx_config(layout, spawner, config, http_port, &member_ports, false).await?;
         let spec = plan::nginx_spec(layout, &config.nginx, http_port);
         let graceful = GracefulStop::Command {
             exe: spec.exe.clone(),
@@ -196,6 +197,40 @@ async fn assign_port(
         });
     }
     Ok(port)
+}
+
+async fn write_nginx_config(
+    layout: &Layout,
+    spawner: Spawner,
+    config: &AppConfig,
+    http_port: u16,
+    member_ports: &BTreeMap<String, u16>,
+    reload: bool,
+) -> anyhow::Result<()> {
+    let upstreams: Vec<Upstream> = config
+        .php
+        .iter()
+        .map(|pool| Upstream {
+            name: pool.slot.php_group(),
+            ports: (1..=pool.instances)
+                .filter_map(|i| {
+                    member_ports
+                        .get(&plan::php_member_name(pool.slot, i))
+                        .copied()
+                })
+                .collect(),
+        })
+        .collect();
+    let files = nginx::render(
+        layout,
+        &layout.resolve(&config.nginx.path),
+        http_port,
+        &upstreams,
+        &config.sites,
+    )?;
+    let exe = plan::nginx_exe(layout, &config.nginx);
+    nginx_config::apply(layout, spawner, &exe, &files, reload).await?;
+    Ok(())
 }
 
 /// Fails with `binary_not_found` or `vc_runtime_missing` before anything starts.

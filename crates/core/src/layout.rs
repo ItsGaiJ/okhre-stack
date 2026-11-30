@@ -60,24 +60,28 @@ impl Layout {
     /// nginx is always started with `-p <root>/ -e <this> -c <nginx_conf_rel>`.
     pub const NGINX_ERROR_LOG_REL: &str = "logs/nginx/error.log";
     pub const NGINX_CONF_REL: &str = "etc/nginx/nginx.conf";
+    /// A new config is rendered here and checked with `nginx -t` before it
+    /// replaces `etc/nginx`, which is then kept as `etc/nginx.prev`.
+    pub const NGINX_STAGING_CONF_REL: &str = "etc/nginx.staging/nginx.conf";
 
-    pub fn nginx_conf(&self) -> PathBuf {
-        self.root.join(Self::NGINX_CONF_REL)
+    pub fn nginx_conf_dir(&self) -> PathBuf {
+        self.root.join("etc").join("nginx")
+    }
+
+    pub fn nginx_staging_dir(&self) -> PathBuf {
+        self.root.join("etc").join("nginx.staging")
+    }
+
+    pub fn nginx_prev_dir(&self) -> PathBuf {
+        self.root.join("etc").join("nginx.prev")
     }
 
     /// Folders the agent creates at start if missing.
     pub fn folders(&self, slots: &[Slot]) -> Vec<PathBuf> {
-        let mut dirs: Vec<PathBuf> = [
-            "bin",
-            "etc/nginx",
-            "data",
-            "logs/nginx",
-            "run",
-            "temp/nginx",
-        ]
-        .iter()
-        .map(|rel| self.root.join(rel))
-        .collect();
+        let mut dirs: Vec<PathBuf> = ["bin", "etc", "data", "logs/nginx", "run", "temp/nginx"]
+            .iter()
+            .map(|rel| self.root.join(rel))
+            .collect();
         for &slot in slots {
             dirs.push(self.php_etc_dir(slot));
             dirs.push(self.root.join("logs").join(slot.php_group()));

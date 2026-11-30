@@ -50,10 +50,10 @@ pub fn nginx_exe(layout: &Layout, nginx: &NginxConfig) -> std::path::PathBuf {
     layout.resolve(&nginx.path).join("nginx.exe")
 }
 
-/// `-p <root>/ -e logs/nginx/error.log -c etc/nginx/nginx.conf`, shared by
-/// start, `-t`, `-s reload` and `-s quit` so they all address the same instance.
+/// `-p <root>/ -e logs/nginx/error.log -c <conf_rel>`, shared by start, `-t`,
+/// `-s reload` and `-s quit` so they all address the same instance.
 /// `-e` keeps nginx from creating `<root>/logs/error.log` before it reads the config.
-pub fn nginx_base_args(layout: &Layout) -> Vec<String> {
+pub fn nginx_args(layout: &Layout, conf_rel: &str) -> Vec<String> {
     let prefix = format!("{}/", forward_slashes(layout.root()).trim_end_matches('/'));
     vec![
         "-p".to_owned(),
@@ -61,13 +61,23 @@ pub fn nginx_base_args(layout: &Layout) -> Vec<String> {
         "-e".to_owned(),
         Layout::NGINX_ERROR_LOG_REL.to_owned(),
         "-c".to_owned(),
-        Layout::NGINX_CONF_REL.to_owned(),
+        conf_rel.to_owned(),
     ]
+}
+
+pub fn nginx_base_args(layout: &Layout) -> Vec<String> {
+    nginx_args(layout, Layout::NGINX_CONF_REL)
 }
 
 pub fn nginx_signal_args(layout: &Layout, signal: &str) -> Vec<String> {
     let mut args = nginx_base_args(layout);
     args.extend(["-s".to_owned(), signal.to_owned()]);
+    args
+}
+
+pub fn nginx_test_args(layout: &Layout) -> Vec<String> {
+    let mut args = nginx_args(layout, Layout::NGINX_STAGING_CONF_REL);
+    args.push("-t".to_owned());
     args
 }
 
@@ -83,32 +93,6 @@ pub fn nginx_spec(layout: &Layout, nginx: &NginxConfig, port: u16) -> ServiceSpe
         port,
         log_file: layout.nginx_log_file(),
     }
-}
-
-/// Minimal nginx.conf for the Task 1 supervision spike: one server that answers
-/// on `http_port`. Task 2 replaces it with the minijinja templates.
-pub fn bootstrap_nginx_conf(layout: &Layout, http_port: u16) -> String {
-    let root = forward_slashes(layout.root());
-    let root = root.trim_end_matches('/');
-    format!(
-        r#"worker_processes  1;
-pid  "{root}/run/nginx.pid";
-events {{ worker_connections 1024; }}
-http {{
-    access_log  "{root}/logs/nginx/access.log";
-    client_body_temp_path  "{root}/temp/nginx/body";
-    fastcgi_temp_path      "{root}/temp/nginx/fastcgi";
-    proxy_temp_path        "{root}/temp/nginx/proxy";
-    uwsgi_temp_path        "{root}/temp/nginx/uwsgi";
-    scgi_temp_path         "{root}/temp/nginx/scgi";
-    server {{
-        listen  127.0.0.1:{http_port};
-        server_name  localhost;
-        location / {{ return 200 "ochre-stack\n"; }}
-    }}
-}}
-"#
-    )
 }
 
 #[cfg(test)]
@@ -178,6 +162,10 @@ mod tests {
             ]
         );
         assert_eq!(nginx_base_args(&Layout::new("D:/"))[1], "D:/");
+        assert_eq!(
+            nginx_test_args(&layout())[4..],
+            ["-c", "etc/nginx.staging/nginx.conf", "-t"]
+        );
     }
 
     #[test]
@@ -194,13 +182,5 @@ mod tests {
             "D:/ochre dev/bin/nginx/1.28.0/nginx.exe"
         );
         assert_eq!(spec.port, 15080);
-    }
-
-    #[test]
-    fn bootstrap_conf_listens_on_loopback_only() {
-        let conf = bootstrap_nginx_conf(&layout(), 15080);
-        assert!(conf.contains("listen  127.0.0.1:15080;"));
-        assert!(conf.contains(r#"pid  "D:/ochre dev/run/nginx.pid";"#));
-        assert!(!conf.contains(r"D:\"));
     }
 }

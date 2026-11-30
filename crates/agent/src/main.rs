@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 mod events;
+mod nginx_config;
 mod ports;
 mod process;
 mod service;
