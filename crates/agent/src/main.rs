@@ -1,12 +1,183 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod events;
+mod ports;
+mod process;
+mod service;
+mod state;
+mod supervisor;
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use anyhow::{Context, anyhow};
 use clap::Parser;
+use ochre_core::config::AppConfig;
+use ochre_core::layout::Layout;
+use ochre_platform::{Native, Platform};
+use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
+use tracing_subscriber::filter::LevelFilter;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
+
+use crate::process::{Containment, Spawner};
+use crate::supervisor::{ALL, Supervisor};
 
 #[derive(Debug, Parser)]
 #[command(name = "ochre-agent", version, about = "Ochre Stack agent")]
-struct Args {}
+struct Args {
+    /// Ochre root folder [default: $OCHRE_ROOT, else the folder containing this exe]
+    #[arg(long)]
+    root: Option<PathBuf>,
+    /// Log debug messages too
+    #[arg(long, short)]
+    verbose: bool,
+}
 
-fn main() -> anyhow::Result<()> {
-    let _args = Args::parse();
+fn main() -> ExitCode {
+    let args = Args::parse();
+    let root = match resolve_root(args.root) {
+        Ok(root) => root,
+        Err(err) => {
+            eprintln!("error: {err:#}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let layout = Layout::new(root);
+
+    let _log_guard = match init_logging(&layout, args.verbose) {
+        Ok(guard) => guard,
+        Err(err) => {
+            eprintln!("error: cannot set up logging: {err:#}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(err) => {
+            tracing::error!(%err, "cannot start the async runtime");
+            return ExitCode::FAILURE;
+        }
+    };
+    match runtime.block_on(run(layout)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            tracing::error!("{err:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run(layout: Layout) -> anyhow::Result<()> {
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), root = %layout.root().display(), "agent starting");
+
+    let _pipe = claim_single_instance()?;
+    let platform = contain_children()?;
+    let spawner = Spawner {
+        platform: platform.0,
+        containment: platform.1,
+    };
+
+    let app_toml = layout.app_toml();
+    let text = std::fs::read_to_string(&app_toml)
+        .with_context(|| format!("cannot read {}", app_toml.display()))?;
+    let config =
+        AppConfig::parse(&text).with_context(|| format!("invalid {}", app_toml.display()))?;
+    let slots: Vec<_> = config.php.iter().map(|pool| pool.slot).collect();
+    for dir in layout.folders(&slots) {
+        std::fs::create_dir_all(&dir)
+            .with_context(|| format!("cannot create {}", dir.display()))?;
+    }
+
+    supervisor::preflight(&layout, &config, spawner).await?;
+    let supervisor = Supervisor::build(&layout, &config, spawner).await?;
+    supervisor.start(ALL).await?;
+    for snapshot in supervisor.status() {
+        tracing::info!(service = %snapshot.service, state = ?snapshot.state, pid = ?snapshot.pid, port = snapshot.port, "status");
+    }
+
+    tokio::signal::ctrl_c()
+        .await
+        .context("cannot listen for Ctrl+C")?;
+    tracing::info!("shutting down (Ctrl+C again to exit at once)");
+    tokio::select! {
+        result = supervisor.stop(ALL) => { result?; }
+        _ = tokio::signal::ctrl_c() => tracing::warn!("exiting without waiting for services"),
+    }
+    tracing::info!("agent stopped");
     Ok(())
+}
+
+fn resolve_root(arg: Option<PathBuf>) -> anyhow::Result<PathBuf> {
+    let root = match arg.or_else(|| std::env::var_os("OCHRE_ROOT").map(PathBuf::from)) {
+        Some(root) => root,
+        None => std::env::current_exe()
+            .context("cannot locate the agent executable")?
+            .parent()
+            .map(PathBuf::from)
+            .ok_or_else(|| anyhow!("the agent executable has no parent folder"))?,
+    };
+    // Not canonicalize(): its \\?\ prefix breaks nginx paths.
+    std::path::absolute(&root).with_context(|| format!("invalid root {}", root.display()))
+}
+
+fn init_logging(
+    layout: &Layout,
+    verbose: bool,
+) -> anyhow::Result<tracing_appender::non_blocking::WorkerGuard> {
+    let dir = layout.agent_log_dir();
+    std::fs::create_dir_all(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
+    let appender = tracing_appender::rolling::Builder::new()
+        .rotation(tracing_appender::rolling::Rotation::DAILY)
+        .filename_prefix("agent")
+        .filename_suffix("log")
+        .build(&dir)?;
+    let (file, guard) = tracing_appender::non_blocking(appender);
+    let level = if verbose {
+        LevelFilter::DEBUG
+    } else {
+        LevelFilter::INFO
+    };
+    tracing_subscriber::registry()
+        .with(level)
+        .with(tracing_subscriber::fmt::layer().with_writer(std::io::stdout))
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_ansi(false)
+                .with_writer(file),
+        )
+        .init();
+    Ok(guard)
+}
+
+/// Holding the first instance of the agent pipe proves no other agent runs.
+/// Task 3 adds the current-user ACL and starts serving clients on it.
+fn claim_single_instance() -> anyhow::Result<NamedPipeServer> {
+    ServerOptions::new()
+        .first_pipe_instance(true)
+        .reject_remote_clients(true)
+        .create(ochre_proto::PIPE_NAME)
+        .map_err(|err| match err.kind() {
+            std::io::ErrorKind::PermissionDenied => anyhow!("agent_already_running"),
+            _ => anyhow!(err).context(format!("cannot create {}", ochre_proto::PIPE_NAME)),
+        })
+}
+
+fn contain_children() -> anyhow::Result<(&'static dyn Platform, Containment)> {
+    let native = Native::new().context("cannot create the ochre-supervisor job object")?;
+    // Leaked on purpose: dropping it closes the job handle, and with this process
+    // inside the job, kill-on-close would kill the agent itself.
+    let platform: &'static dyn Platform = Box::leak(Box::new(native));
+    let containment = match platform.contain_current_process() {
+        Ok(()) => Containment::Inherited,
+        Err(err) => {
+            tracing::warn!(%err, "cannot put the agent in its job; adding each child instead");
+            Containment::PerChild
+        }
+    };
+    Ok((platform, containment))
 }

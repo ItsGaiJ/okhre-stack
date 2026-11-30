@@ -16,7 +16,7 @@ ochre-platform = { path = "crates/platform" }
 ochre-proto = { path = "crates/proto" }
 
 # External crates (Phase 0 spec, Task 0). Ask the owner before adding to this list.
-tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "process", "io-util", "sync", "time"] }
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "process", "io-util", "sync", "time", "signal"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 toml = "1.2"

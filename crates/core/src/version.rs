@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use std::fmt;
+use std::str::FromStr;
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[error("invalid version {input:?}: expected {expected}")]
+pub struct VersionError {
+    input: String,
+    expected: &'static str,
+}
+
+/// A `major.minor` line such as PHP 8.4. Projects and pools reference slots,
+/// never patch versions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Slot {
+    pub major: u16,
+    pub minor: u16,
+}
+
+impl Slot {
+    /// `php84` for 8.4: the pool group and nginx upstream name.
+    pub fn php_group(self) -> String {
+        format!("php{}{}", self.major, self.minor)
+    }
+}
+
+impl fmt::Display for Slot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}", self.major, self.minor)
+    }
+}
+
+impl FromStr for Slot {
+    type Err = VersionError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let err = || VersionError {
+            input: s.to_owned(),
+            expected: "major.minor, e.g. 8.4",
+        };
+        let (major, minor) = s.split_once('.').ok_or_else(err)?;
+        Ok(Slot {
+            major: parse_number(major).ok_or_else(err)?,
+            minor: parse_number(minor).ok_or_else(err)?,
+        })
+    }
+}
+
+/// A full release version, `X.Y.Z` with an optional rebuild suffix `-N`
+/// (php.net publishes rebuilds such as `8.4.27-1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Version {
+    pub major: u16,
+    pub minor: u16,
+    pub patch: u16,
+    pub build: u16,
+}
+
+impl Version {
+    pub fn slot(self) -> Slot {
+        Slot {
+            major: self.major,
+            minor: self.minor,
+        }
+    }
+}
+
+impl fmt::Display for Version {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)?;
+        if self.build > 0 {
+            write!(f, "-{}", self.build)?;
+        }
+        Ok(())
+    }
+}
+
+impl FromStr for Version {
+    type Err = VersionError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let err = || VersionError {
+            input: s.to_owned(),
+            expected: "X.Y.Z or X.Y.Z-N, e.g. 8.4.27-1",
+        };
+        let (numbers, build) = match s.split_once('-') {
+            Some((numbers, build)) => (numbers, parse_number(build).ok_or_else(err)?),
+            None => (s, 0),
+        };
+        let mut parts = numbers.split('.');
+        let mut next = || parts.next().and_then(parse_number).ok_or_else(err);
+        let version = Version {
+            major: next()?,
+            minor: next()?,
+            patch: next()?,
+            build,
+        };
+        if parts.next().is_some() {
+            return Err(err());
+        }
+        Ok(version)
+    }
+}
+
+/// Digits only: `str::parse` would also accept a leading `+`.
+fn parse_number(s: &str) -> Option<u16> {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    s.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slot_parses_and_names_its_group() {
+        let slot: Slot = "8.4".parse().unwrap();
+        assert_eq!(slot, Slot { major: 8, minor: 4 });
+        assert_eq!(slot.php_group(), "php84");
+        assert_eq!(slot.to_string(), "8.4");
+        assert_eq!("10.11".parse::<Slot>().unwrap().to_string(), "10.11");
+    }
+
+    #[test]
+    fn slot_rejects_garbage() {
+        for bad in ["", "8", "8.", ".4", "8.4.1", "8.x", "+8.4", " 8.4"] {
+            assert!(bad.parse::<Slot>().is_err(), "{bad:?} should fail");
+        }
+    }
+
+    #[test]
+    fn version_parses_plain_and_suffixed() {
+        let plain: Version = "8.4.27".parse().unwrap();
+        assert_eq!(
+            (plain.major, plain.minor, plain.patch, plain.build),
+            (8, 4, 27, 0)
+        );
+        let rebuilt: Version = "8.4.27-1".parse().unwrap();
+        assert_eq!(rebuilt.build, 1);
+        assert_eq!(rebuilt.to_string(), "8.4.27-1");
+        assert_eq!(rebuilt.slot(), Slot { major: 8, minor: 4 });
+        assert_eq!("8.10.0".parse::<Version>().unwrap().minor, 10);
+    }
+
+    #[test]
+    fn rebuild_sorts_after_its_base_release() {
+        let base: Version = "8.4.27".parse().unwrap();
+        let rebuilt: Version = "8.4.27-1".parse().unwrap();
+        let next: Version = "8.4.28".parse().unwrap();
+        assert!(base < rebuilt && rebuilt < next);
+    }
+
+    #[test]
+    fn version_rejects_garbage() {
+        for bad in [
+            "",
+            "8.4",
+            "8.4.27.1",
+            "8.4.27-",
+            "8.4.27-rc1",
+            "8.4.x",
+            "v8.4.27",
+        ] {
+            assert!(bad.parse::<Version>().is_err(), "{bad:?} should fail");
+        }
+    }
+}

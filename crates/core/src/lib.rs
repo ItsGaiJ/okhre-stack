@@ -3,3 +3,12 @@
 //! Domain types, config model, port math and template rendering.
 //!
 //! Pure logic only: no Windows (or other OS) types live here.
+
+pub mod config;
+pub mod layout;
+pub mod lifecycle;
+pub mod plan;
+pub mod ports;
+pub mod service;
+pub mod time;
+pub mod version;

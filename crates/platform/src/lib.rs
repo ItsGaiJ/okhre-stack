@@ -6,3 +6,38 @@
 //! Windows implementation exists, behind `#[cfg(windows)]`.
 
 pub mod console;
+#[cfg(windows)]
+mod win;
+
+#[cfg(windows)]
+pub use crate::win::WindowsPlatform as Native;
+
+#[derive(Debug, thiserror::Error)]
+pub enum PlatformError {
+    #[error("{call} failed: {source}")]
+    Os {
+        call: &'static str,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("a job object named {0} already exists; is another agent running?")]
+    JobExists(&'static str),
+}
+
+pub trait Platform: Send + Sync + 'static {
+    /// Puts the current process in the kill-on-close container, so that every
+    /// child (and grandchild) spawned afterwards dies with it.
+    fn contain_current_process(&self) -> Result<(), PlatformError>;
+
+    /// Fallback when [`Platform::contain_current_process`] fails: adds one
+    /// already-running child to the container. Processes the child spawned
+    /// before this call are not covered.
+    fn contain_child(&self, pid: u32) -> Result<(), PlatformError>;
+
+    /// Configures a command for a background child: no console window.
+    fn prepare_background(&self, cmd: &mut std::process::Command);
+
+    /// True when an exit code means the program could not load a DLL it
+    /// needs, typically a missing Visual C++ runtime.
+    fn is_missing_dll_exit(&self, code: i32) -> bool;
+}

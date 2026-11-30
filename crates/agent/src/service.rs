@@ -1,0 +1,439 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! One task per service: owns the child process and drives its [`Lifecycle`].
+
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime};
+
+use ochre_core::lifecycle::{
+    Effect, HEALTH_INTERVAL, Input, Lifecycle, READY_POLL_INTERVAL, READY_TIMEOUT, Rejected,
+    STOP_TIMEOUT, ServiceState,
+};
+use ochre_core::service::ServiceSpec;
+use ochre_core::time::rfc3339;
+use tokio::process::Child;
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::time::Instant;
+
+use crate::events::{AgentEvent, EventSender, Snapshot};
+use crate::ports::accepts_connection;
+use crate::process::{Spawner, start_log_writer};
+
+const HEALTH_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+const STOP_COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How to ask a service to stop before killing it.
+#[derive(Debug, Clone)]
+pub enum GracefulStop {
+    /// Stateless (php-cgi): terminate right away.
+    Kill,
+    /// Run a command, e.g. `nginx -s quit`, then wait up to [`STOP_TIMEOUT`].
+    Command { exe: PathBuf, args: Vec<String> },
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ServiceError {
+    #[error("service_already_running")]
+    AlreadyRunning,
+    #[error("service task has stopped")]
+    Gone,
+}
+
+enum Command {
+    Start(oneshot::Sender<Result<(), Rejected>>),
+    Stop(oneshot::Sender<()>),
+}
+
+#[derive(Clone)]
+pub struct ServiceHandle {
+    pub name: String,
+    pub group: Option<String>,
+    commands: mpsc::Sender<Command>,
+    status: watch::Receiver<Snapshot>,
+}
+
+impl ServiceHandle {
+    pub fn snapshot(&self) -> Snapshot {
+        self.status.borrow().clone()
+    }
+
+    pub async fn start(&self) -> Result<(), ServiceError> {
+        let (reply, answer) = oneshot::channel();
+        self.commands
+            .send(Command::Start(reply))
+            .await
+            .map_err(|_| ServiceError::Gone)?;
+        match answer.await {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(Rejected::AlreadyRunning)) => Err(ServiceError::AlreadyRunning),
+            Err(_) => Err(ServiceError::Gone),
+        }
+    }
+
+    /// Returns once the service is stopped.
+    pub async fn stop(&self) {
+        let (reply, answer) = oneshot::channel();
+        if self.commands.send(Command::Stop(reply)).await.is_ok() {
+            let _ = answer.await;
+        }
+    }
+
+    /// Waits until the service has left `starting`, or `timeout` passes.
+    pub async fn settle(&self, timeout: Duration) -> ServiceState {
+        let mut status = self.status.clone();
+        let _ = tokio::time::timeout(
+            timeout,
+            status.wait_for(|s| s.state != ServiceState::Starting),
+        )
+        .await;
+        self.snapshot().state
+    }
+}
+
+pub struct ServiceContext {
+    pub spawner: Spawner,
+    pub events: EventSender,
+    pub state: mpsc::UnboundedSender<Snapshot>,
+}
+
+pub fn spawn_service(
+    spec: ServiceSpec,
+    graceful: GracefulStop,
+    ctx: &ServiceContext,
+) -> ServiceHandle {
+    let initial = Snapshot {
+        service: spec.name.clone(),
+        group: spec.group.clone(),
+        state: ServiceState::Stopped,
+        pid: None,
+        port: spec.port,
+        restarts: 0,
+        since: rfc3339(SystemTime::now()),
+    };
+    let (status_tx, status_rx) = watch::channel(initial.clone());
+    let _ = ctx.state.send(initial);
+    let (commands, commands_rx) = mpsc::channel(16);
+    let handle = ServiceHandle {
+        name: spec.name.clone(),
+        group: spec.group.clone(),
+        commands,
+        status: status_rx,
+    };
+
+    let log = start_log_writer(spec.name.clone(), spec.log_file.clone(), ctx.events.clone());
+    let actor = Actor {
+        spec,
+        graceful,
+        life: Lifecycle::new(),
+        child: None,
+        timer: None,
+        ready_deadline: None,
+        stop_waiters: Vec::new(),
+        spawner: ctx.spawner,
+        events: ctx.events.clone(),
+        state: ctx.state.clone(),
+        status: status_tx,
+        log,
+    };
+    tokio::spawn(actor.run(commands_rx));
+    handle
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Timer {
+    ReadyPoll,
+    HealthCheck,
+    Backoff,
+    StopDeadline,
+}
+
+enum Wake {
+    Command(Option<Command>),
+    Exited(std::io::Result<std::process::ExitStatus>),
+    Timer(Timer),
+}
+
+struct Actor {
+    spec: ServiceSpec,
+    graceful: GracefulStop,
+    life: Lifecycle,
+    child: Option<Child>,
+    timer: Option<(Instant, Timer)>,
+    ready_deadline: Option<Instant>,
+    stop_waiters: Vec<oneshot::Sender<()>>,
+    spawner: Spawner,
+    events: EventSender,
+    state: mpsc::UnboundedSender<Snapshot>,
+    status: watch::Sender<Snapshot>,
+    log: mpsc::Sender<String>,
+}
+
+impl Actor {
+    async fn run(mut self, mut commands: mpsc::Receiver<Command>) {
+        loop {
+            let timer = self.timer;
+            let wake = tokio::select! {
+                cmd = commands.recv() => Wake::Command(cmd),
+                status = wait_child(&mut self.child) => Wake::Exited(status),
+                kind = sleep_until(timer) => Wake::Timer(kind),
+            };
+            match wake {
+                Wake::Command(None) => {
+                    self.kill_and_reap().await;
+                    return;
+                }
+                Wake::Command(Some(cmd)) => self.on_command(cmd).await,
+                Wake::Exited(status) => {
+                    self.child = None;
+                    self.log_exit(status);
+                    self.apply(Input::Exited).await;
+                }
+                Wake::Timer(kind) => {
+                    self.timer = None;
+                    self.on_timer(kind).await;
+                }
+            }
+        }
+    }
+
+    async fn on_command(&mut self, cmd: Command) {
+        match cmd {
+            Command::Start(reply) => {
+                match self
+                    .life
+                    .handle(Input::StartRequested, std::time::Instant::now())
+                {
+                    Ok(effect) => {
+                        let _ = reply.send(Ok(()));
+                        self.publish();
+                        self.run_effects(effect).await;
+                    }
+                    Err(rejected) => {
+                        let _ = reply.send(Err(rejected));
+                    }
+                }
+            }
+            Command::Stop(reply) => {
+                self.stop_waiters.push(reply);
+                self.apply(Input::StopRequested).await;
+            }
+        }
+    }
+
+    async fn on_timer(&mut self, kind: Timer) {
+        match kind {
+            Timer::ReadyPoll => {
+                if self.ready_deadline.is_some_and(|d| Instant::now() >= d) {
+                    tracing::warn!(service = %self.spec.name, port = self.spec.port, "not ready in time");
+                    self.apply(Input::StartTimedOut).await;
+                } else if accepts_connection(self.spec.port, READY_POLL_INTERVAL).await {
+                    self.apply(Input::Ready).await;
+                } else {
+                    self.schedule(READY_POLL_INTERVAL, Timer::ReadyPoll);
+                }
+            }
+            Timer::HealthCheck => {
+                let input = if accepts_connection(self.spec.port, HEALTH_PROBE_TIMEOUT).await {
+                    Input::HealthPassed
+                } else {
+                    tracing::warn!(service = %self.spec.name, "health check failed");
+                    Input::HealthFailed
+                };
+                self.apply(input).await;
+            }
+            Timer::Backoff => self.apply(Input::BackoffElapsed).await,
+            Timer::StopDeadline => {
+                tracing::warn!(service = %self.spec.name, "graceful stop timed out; killing");
+                if let Some(child) = self.child.as_mut() {
+                    let _ = child.start_kill();
+                }
+            }
+        }
+    }
+
+    /// Feeds `input` to the state machine and carries out what it asks for.
+    async fn apply(&mut self, input: Input) {
+        let effect = match self.life.handle(input, std::time::Instant::now()) {
+            Ok(effect) => effect,
+            Err(_) => return,
+        };
+        self.publish();
+        self.run_effects(effect).await;
+    }
+
+    async fn run_effects(&mut self, mut effect: Effect) {
+        // A failed spawn counts as an immediate exit, which may lead to another effect.
+        loop {
+            let follow_up = self.run_effect(effect).await;
+            match follow_up {
+                Some(input) => {
+                    let Ok(next) = self.life.handle(input, std::time::Instant::now()) else {
+                        return;
+                    };
+                    self.publish();
+                    effect = next;
+                }
+                None => break,
+            }
+        }
+        self.after_transition();
+    }
+
+    async fn run_effect(&mut self, effect: Effect) -> Option<Input> {
+        match effect {
+            Effect::None => {}
+            Effect::Spawn => match self.spawner.spawn(&self.spec, &self.log) {
+                Ok(child) => {
+                    tracing::info!(service = %self.spec.name, pid = child.id(), port = self.spec.port, "spawned");
+                    self.child = Some(child);
+                    self.ready_deadline = Some(Instant::now() + READY_TIMEOUT);
+                    self.publish();
+                    self.schedule(Duration::ZERO, Timer::ReadyPoll);
+                }
+                Err(err) => {
+                    tracing::error!(service = %self.spec.name, exe = %self.spec.exe.display(), %err, "spawn failed");
+                    return Some(Input::Exited);
+                }
+            },
+            Effect::StopGracefully => {
+                self.stop_gracefully().await;
+                self.schedule(STOP_TIMEOUT, Timer::StopDeadline);
+            }
+            Effect::Kill => {
+                self.timer = None;
+                if let Some(child) = self.child.as_mut() {
+                    let _ = child.start_kill();
+                } else {
+                    return Some(Input::Exited);
+                }
+            }
+            Effect::KillThenBackoff(delay) => {
+                self.kill_and_reap().await;
+                tracing::info!(service = %self.spec.name, ?delay, "backing off");
+                self.schedule(delay, Timer::Backoff);
+            }
+            Effect::Backoff(delay) => {
+                tracing::info!(service = %self.spec.name, ?delay, "backing off");
+                self.schedule(delay, Timer::Backoff);
+            }
+            Effect::KillThenFail => {
+                self.kill_and_reap().await;
+                let restarts = self.life.restarts();
+                tracing::error!(service = %self.spec.name, restarts, "too many crashes; giving up");
+                let _ = self.events.send(AgentEvent::ServiceFailed {
+                    service: self.spec.name.clone(),
+                    restarts,
+                });
+            }
+        }
+        None
+    }
+
+    /// Timers and waiters that depend only on the state reached.
+    fn after_transition(&mut self) {
+        match self.life.state() {
+            ServiceState::Running => {
+                if !matches!(self.timer, Some((_, Timer::HealthCheck))) {
+                    self.schedule(HEALTH_INTERVAL, Timer::HealthCheck);
+                }
+            }
+            ServiceState::Stopped | ServiceState::Failed => {
+                self.timer = None;
+                if self.life.state() == ServiceState::Stopped {
+                    for waiter in self.stop_waiters.drain(..) {
+                        let _ = waiter.send(());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    async fn stop_gracefully(&mut self) {
+        let GracefulStop::Command { exe, args } = &self.graceful else {
+            if let Some(child) = self.child.as_mut() {
+                let _ = child.start_kill();
+            }
+            return;
+        };
+        let mut cmd = self.spawner.command(exe, args, &self.spec.cwd);
+        match tokio::time::timeout(STOP_COMMAND_TIMEOUT, cmd.status()).await {
+            Ok(Ok(status)) if status.success() => {}
+            outcome => {
+                tracing::warn!(service = %self.spec.name, ?outcome, "graceful stop command failed; killing");
+                if let Some(child) = self.child.as_mut() {
+                    let _ = child.start_kill();
+                }
+            }
+        }
+    }
+
+    async fn kill_and_reap(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.start_kill();
+            let _ = child.wait().await;
+        }
+    }
+
+    fn schedule(&mut self, after: Duration, kind: Timer) {
+        self.timer = Some((Instant::now() + after, kind));
+    }
+
+    fn log_exit(&self, status: std::io::Result<std::process::ExitStatus>) {
+        let expected = self.life.state() == ServiceState::Stopping;
+        match status.map(|s| s.code()) {
+            Ok(Some(code)) if expected => {
+                tracing::info!(service = %self.spec.name, code, "exited");
+            }
+            Ok(Some(code)) => {
+                tracing::warn!(service = %self.spec.name, code, hex = %format!("{:#010X}", code as u32), "exited unexpectedly");
+            }
+            Ok(None) => tracing::warn!(service = %self.spec.name, "exited without a code"),
+            Err(err) => {
+                tracing::error!(service = %self.spec.name, %err, "lost track of the process")
+            }
+        }
+    }
+
+    fn publish(&mut self) {
+        let pid = self.child.as_ref().and_then(Child::id);
+        let state = self.life.state();
+        let restarts = self.life.restarts();
+        let mut changed = None;
+        self.status.send_if_modified(|snapshot| {
+            if snapshot.state == state && snapshot.pid == pid && snapshot.restarts == restarts {
+                return false;
+            }
+            if snapshot.state != state {
+                snapshot.since = rfc3339(SystemTime::now());
+                tracing::info!(service = %snapshot.service, from = ?snapshot.state, to = ?state, "state");
+            }
+            snapshot.state = state;
+            snapshot.pid = pid;
+            snapshot.restarts = restarts;
+            changed = Some(snapshot.clone());
+            true
+        });
+        if let Some(snapshot) = changed {
+            let _ = self.state.send(snapshot.clone());
+            let _ = self.events.send(AgentEvent::StatusChanged(snapshot));
+        }
+    }
+}
+
+async fn wait_child(child: &mut Option<Child>) -> std::io::Result<std::process::ExitStatus> {
+    match child {
+        Some(child) => child.wait().await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn sleep_until(timer: Option<(Instant, Timer)>) -> Timer {
+    match timer {
+        Some((at, kind)) => {
+            tokio::time::sleep_until(at).await;
+            kind
+        }
+        None => std::future::pending().await,
+    }
+}
