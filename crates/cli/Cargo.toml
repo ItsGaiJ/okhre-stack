@@ -1,0 +1,27 @@
+[package]
+name = "ochre-cli"
+description = "Ochre Stack command-line client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ochre"
+path = "src/main.rs"
+
+[dependencies]
+ochre-proto.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tracing-appender.workspace = true
+clap.workspace = true
+
+[lints]
+workspace = true

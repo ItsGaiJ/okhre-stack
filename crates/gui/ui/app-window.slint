@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+export component AppWindow inherits Window {
+    title: @tr("Ochre Stack");
+    preferred-width: 640px;
+    preferred-height: 400px;
+
+    Text {
+        text: @tr("Not connected to the agent");
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}

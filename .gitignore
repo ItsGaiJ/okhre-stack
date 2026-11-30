@@ -1,0 +1,15 @@
+/target
+/dev-root/
+*.log
+
+# Docs are managed by hand, outside git for now
+/docs/
+
+# AI assistant files
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+AGENTS.md
+.cursor/
+.cursorrules
+.github/copilot-instructions.md
