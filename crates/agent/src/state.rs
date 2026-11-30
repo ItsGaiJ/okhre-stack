@@ -84,7 +84,7 @@ fn write_atomically(path: &Path, state: &StateFile) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ochre_core::lifecycle::ServiceState;
+    use crate::events::ServiceState;
 
     fn snapshot(name: &str, port: u16) -> Snapshot {
         Snapshot {

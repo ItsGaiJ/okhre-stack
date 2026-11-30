@@ -1,29 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Internal event stream. Task 3 maps these onto protocol events.
+//! Status snapshots and the event stream, kept in their wire form so the pipe
+//! server forwards them as they are.
 
-use ochre_core::lifecycle::ServiceState;
-use serde::{Deserialize, Serialize};
+use ochre_core::lifecycle;
+pub use ochre_proto::{Event, ServiceState, ServiceStatus as Snapshot};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Snapshot {
-    pub service: String,
-    pub group: Option<String>,
-    pub state: ServiceState,
-    pub pid: Option<u32>,
-    pub port: u16,
-    pub restarts: u32,
-    /// When `state` last changed, RFC 3339 UTC.
-    pub since: String,
+pub type EventSender = tokio::sync::broadcast::Sender<Event>;
+
+pub fn wire_state(state: lifecycle::ServiceState) -> ServiceState {
+    use lifecycle::ServiceState as S;
+    match state {
+        S::Stopped => ServiceState::Stopped,
+        S::Starting => ServiceState::Starting,
+        S::Running => ServiceState::Running,
+        S::Backoff => ServiceState::Backoff,
+        S::Stopping => ServiceState::Stopping,
+        S::Failed => ServiceState::Failed,
+    }
 }
-
-#[derive(Debug, Clone)]
-#[expect(dead_code, reason = "read by the pipe server (Task 3)")]
-pub enum AgentEvent {
-    StatusChanged(Snapshot),
-    LogLine { service: String, line: String },
-    PortReassigned { service: String, old: u16, new: u16 },
-    ServiceFailed { service: String, restarts: u32 },
-}
-
-pub type EventSender = tokio::sync::broadcast::Sender<AgentEvent>;

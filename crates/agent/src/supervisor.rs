@@ -8,14 +8,14 @@ use std::time::Duration;
 use anyhow::{Context, anyhow};
 use ochre_core::config::{AppConfig, PhpPool};
 use ochre_core::layout::Layout;
-use ochre_core::lifecycle::{READY_TIMEOUT, ServiceState};
+use ochre_core::lifecycle::READY_TIMEOUT;
 use ochre_core::nginx::{self, Upstream};
 use ochre_core::plan;
 use ochre_core::ports::{band_candidates, http_candidates, php_pool_port};
 use ochre_core::service::ServiceKind;
 use tokio::sync::broadcast;
 
-use crate::events::{AgentEvent, EventSender, Snapshot};
+use crate::events::{Event, EventSender, ServiceState, Snapshot};
 use crate::process::Spawner;
 use crate::service::{GracefulStop, ServiceContext, ServiceError, ServiceHandle, spawn_service};
 use crate::state::StateUpdate;
@@ -112,7 +112,7 @@ impl Supervisor {
     }
 
     #[expect(dead_code, reason = "used by the pipe server (Task 3)")]
-    pub fn subscribe(&self) -> broadcast::Receiver<AgentEvent> {
+    pub fn subscribe(&self) -> broadcast::Receiver<Event> {
         self.ctx.events.subscribe()
     }
 
@@ -332,7 +332,7 @@ async fn assign_port(
     taken.insert(port);
     if port != preferred {
         tracing::warn!(service, old = preferred, new = port, "port_reassigned");
-        let _ = events.send(AgentEvent::PortReassigned {
+        let _ = events.send(Event::PortReassigned {
             service: service.to_owned(),
             old: preferred,
             new: port,

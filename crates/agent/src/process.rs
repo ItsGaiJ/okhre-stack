@@ -12,7 +12,7 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::mpsc;
 
-use crate::events::{AgentEvent, EventSender};
+use crate::events::{Event, EventSender};
 
 /// How children end up in the kill-on-close job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,7 +108,7 @@ pub fn start_log_writer(
                     tracing::warn!(%service, %err, "cannot write service log");
                 }
             }
-            let _ = events.send(AgentEvent::LogLine {
+            let _ = events.send(Event::LogLine {
                 service: service.clone(),
                 line,
             });

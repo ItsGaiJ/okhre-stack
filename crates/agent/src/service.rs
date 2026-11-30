@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use ochre_core::lifecycle::{
     Effect, HEALTH_INTERVAL, Input, Lifecycle, READY_POLL_INTERVAL, READY_TIMEOUT, Rejected,
-    STOP_TIMEOUT, ServiceState,
+    STOP_TIMEOUT, ServiceState as LifeState,
 };
 use ochre_core::service::ServiceSpec;
 use ochre_core::time::rfc3339;
@@ -15,7 +15,7 @@ use tokio::process::Child;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
-use crate::events::{AgentEvent, EventSender, Snapshot};
+use crate::events::{Event, EventSender, ServiceState, Snapshot, wire_state};
 use crate::ports::accepts_connection;
 use crate::process::{Spawner, start_log_writer};
 use crate::state::{StateSender, StateUpdate};
@@ -322,7 +322,7 @@ impl Actor {
                 self.kill_and_reap().await;
                 let restarts = self.life.restarts();
                 tracing::error!(service = %self.spec.name, restarts, "too many crashes; giving up");
-                let _ = self.events.send(AgentEvent::ServiceFailed {
+                let _ = self.events.send(Event::ServiceFailed {
                     service: self.spec.name.clone(),
                     restarts,
                 });
@@ -334,14 +334,14 @@ impl Actor {
     /// Timers and waiters that depend only on the state reached.
     fn after_transition(&mut self) {
         match self.life.state() {
-            ServiceState::Running => {
+            LifeState::Running => {
                 if !matches!(self.timer, Some((_, Timer::HealthCheck))) {
                     self.schedule(HEALTH_INTERVAL, Timer::HealthCheck);
                 }
             }
-            ServiceState::Stopped | ServiceState::Failed => {
+            LifeState::Stopped | LifeState::Failed => {
                 self.timer = None;
-                if self.life.state() == ServiceState::Stopped {
+                if self.life.state() == LifeState::Stopped {
                     for waiter in self.stop_waiters.drain(..) {
                         let _ = waiter.send(());
                     }
@@ -391,7 +391,7 @@ impl Actor {
     }
 
     fn log_exit(&self, status: std::io::Result<std::process::ExitStatus>, input: Input) {
-        let expected = self.life.state() == ServiceState::Stopping;
+        let expected = self.life.state() == LifeState::Stopping;
         match status.map(|s| s.code()) {
             Ok(Some(_)) if input == Input::Recycled && !expected => {
                 tracing::info!(service = %self.spec.name, "recycled after its request limit");
@@ -411,7 +411,7 @@ impl Actor {
 
     fn publish(&mut self) {
         let pid = self.child.as_ref().and_then(Child::id);
-        let state = self.life.state();
+        let state = wire_state(self.life.state());
         let restarts = self.life.restarts();
         let mut changed = None;
         self.status.send_if_modified(|snapshot| {
@@ -430,7 +430,7 @@ impl Actor {
         });
         if let Some(snapshot) = changed {
             let _ = self.state.send(StateUpdate::Service(snapshot.clone()));
-            let _ = self.events.send(AgentEvent::StatusChanged(snapshot));
+            let _ = self.events.send(Event::StatusChanged(snapshot));
         }
     }
 }
