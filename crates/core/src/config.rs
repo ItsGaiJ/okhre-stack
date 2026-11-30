@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `etc/app.toml`. Phase 0 reads `[nginx]` and `[php."X.Y"]`; `[[site]]` is
-//! read from Task 2 on and ignored until then.
+//! `etc/app.toml`: `[nginx]`, `[php."X.Y"]` pools and `[[site]]` entries.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -26,6 +25,16 @@ pub enum ConfigError {
     Instances { slot: Slot, instances: u8 },
     #[error("[nginx] http_port {0} is not allowed: use 1..{DYNAMIC_RANGE_START}")]
     HttpPort(u16),
+    #[error(
+        "[[site]] name {0:?}: use 1-64 characters a-z, 0-9 and '-', starting with a letter or digit"
+    )]
+    SiteName(String),
+    #[error("[[site]] name {0:?} is used twice")]
+    SiteDuplicate(String),
+    #[error("[[site]] {site}: domain {domain:?} may only contain a-z, 0-9, '.' and '-'")]
+    SiteDomain { site: String, domain: String },
+    #[error("[[site]] {site}: php {php:?} has no [php.\"{php}\"] pool")]
+    SitePhp { site: String, php: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +42,7 @@ pub struct AppConfig {
     pub nginx: NginxConfig,
     /// Sorted by slot.
     pub php: Vec<PhpPool>,
+    pub sites: Vec<Site>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -52,11 +62,31 @@ pub struct PhpPool {
     pub max_requests: u32,
 }
 
+/// One project served by nginx. `name` doubles as its config file name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Site {
+    pub name: String,
+    /// Relative paths are resolved against the root folder.
+    pub root: PathBuf,
+    pub domain: String,
+    pub php: Slot,
+}
+
 #[derive(Deserialize)]
 struct RawConfig {
     nginx: NginxConfig,
     #[serde(default)]
     php: BTreeMap<String, RawPhp>,
+    #[serde(default)]
+    site: Vec<RawSite>,
+}
+
+#[derive(Deserialize)]
+struct RawSite {
+    name: String,
+    root: PathBuf,
+    domain: String,
+    php: String,
 }
 
 #[derive(Deserialize)]
@@ -106,11 +136,59 @@ impl AppConfig {
         }
         php.sort_by_key(|pool| pool.slot);
 
+        let mut sites: Vec<Site> = Vec::with_capacity(raw.site.len());
+        for site in raw.site {
+            if !valid_site_name(&site.name) {
+                return Err(ConfigError::SiteName(site.name));
+            }
+            if sites.iter().any(|s| s.name == site.name) {
+                return Err(ConfigError::SiteDuplicate(site.name));
+            }
+            if !valid_domain(&site.domain) {
+                return Err(ConfigError::SiteDomain {
+                    site: site.name,
+                    domain: site.domain,
+                });
+            }
+            let slot = match site.php.parse::<Slot>() {
+                Ok(slot) if php.iter().any(|pool| pool.slot == slot) => slot,
+                _ => {
+                    return Err(ConfigError::SitePhp {
+                        site: site.name,
+                        php: site.php,
+                    });
+                }
+            };
+            sites.push(Site {
+                name: site.name,
+                root: site.root,
+                domain: site.domain,
+                php: slot,
+            });
+        }
+
         Ok(AppConfig {
             nginx: raw.nginx,
             php,
+            sites,
         })
     }
+}
+
+fn valid_site_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    (1..=64).contains(&bytes.len())
+        && bytes[0] != b'-'
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+}
+
+fn valid_domain(domain: &str) -> bool {
+    !domain.is_empty()
+        && domain
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
 }
 
 #[cfg(test)]
@@ -148,6 +226,15 @@ mod tests {
                 max_requests: 0,
             }]
         );
+        assert_eq!(
+            config.sites,
+            vec![Site {
+                name: "spike".to_owned(),
+                root: PathBuf::from("D:/ochre-spike/www"),
+                domain: "localhost".to_owned(),
+                php: Slot { major: 8, minor: 4 },
+            }]
+        );
     }
 
     #[test]
@@ -175,6 +262,32 @@ mod tests {
         ];
         for text in bad {
             assert!(AppConfig::parse(text).is_err(), "should fail:\n{text}");
+        }
+    }
+
+    #[test]
+    fn rejects_bad_sites() {
+        let pool = "[nginx]\npath = \"n\"\n[php.\"8.4\"]\npath = \"p\"\n";
+        let site = |name: &str, domain: &str, php: &str| {
+            format!(
+                "[[site]]\nname = \"{name}\"\nroot = \"w\"\ndomain = \"{domain}\"\nphp = \"{php}\"\n"
+            )
+        };
+        assert!(AppConfig::parse(&format!("{pool}{}", site("a-1", "a.test", "8.4"))).is_ok());
+        let bad = [
+            site("", "a.test", "8.4"),
+            site("-a", "a.test", "8.4"),
+            site("My Site", "a.test", "8.4"),
+            site("../x", "a.test", "8.4"),
+            site("a", "A.test", "8.4"),
+            site("a", "a.test;", "8.4"),
+            site("a", "a.test", "8.3"),
+            site("a", "a.test", "eight"),
+            site("a", "a.test", "8.4") + &site("a", "b.test", "8.4"),
+        ];
+        for sites in bad {
+            let text = format!("{pool}{sites}");
+            assert!(AppConfig::parse(&text).is_err(), "should fail:\n{text}");
         }
     }
 }
