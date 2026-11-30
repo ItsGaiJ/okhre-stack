@@ -4,6 +4,7 @@ mod events;
 mod ports;
 mod process;
 mod service;
+mod setup;
 mod state;
 mod supervisor;
 
@@ -87,12 +88,7 @@ async fn run(layout: Layout) -> anyhow::Result<()> {
         .with_context(|| format!("cannot read {}", app_toml.display()))?;
     let config =
         AppConfig::parse(&text).with_context(|| format!("invalid {}", app_toml.display()))?;
-    let slots: Vec<_> = config.php.iter().map(|pool| pool.slot).collect();
-    for dir in layout.folders(&slots) {
-        std::fs::create_dir_all(&dir)
-            .with_context(|| format!("cannot create {}", dir.display()))?;
-    }
-
+    setup::prepare(&layout, &config)?;
     supervisor::preflight(&layout, &config, spawner).await?;
     let supervisor = Supervisor::build(&layout, &config, spawner).await?;
     supervisor.start(ALL).await?;

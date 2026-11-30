@@ -8,6 +8,7 @@ pub mod config;
 pub mod layout;
 pub mod lifecycle;
 pub mod nginx;
+pub mod php_ini;
 pub mod plan;
 pub mod ports;
 pub mod service;
