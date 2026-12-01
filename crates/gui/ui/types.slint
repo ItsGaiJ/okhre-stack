@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+export enum Tone { ok, busy, warn, bad, off }
+
+export enum SvcState { stopped, starting, running, backoff, stopping, failed }
+
+export enum Conn { connecting, connected, disconnected, starting-agent }
+
+export struct Member {
+    name: string,
+    // The member number in a pool (`2` for php84-2), else the name.
+    short: string,
+    state: SvcState,
+    tone: Tone,
+    // Running or on its way there: what the on/off switch shows.
+    on: bool,
+    pid: int,
+    port: int,
+    restarts: int,
+}
+
+export struct Group {
+    name: string,
+    title: string,
+    pool: bool,
+    running: int,
+    total: int,
+    tone: Tone,
+    state: SvcState,
+    on: bool,
+    restarts: int,
+    port-low: int,
+    port-high: int,
+    expanded: bool,
+    members: [Member],
+}
+
+export struct Summary {
+    // Groups switched on.
+    on: int,
+    active: [Group],
+    attention: [Member],
+}
+
+// One line of the followed log, or a state the service entered meanwhile.
+export struct LogRow {
+    // The pool member that wrote it; empty for a single service.
+    tag: string,
+    status: bool,
+    state: SvcState,
+    tone: Tone,
+    text: string,
+}
+
+// An error to show: an agent error code or one of the GUI's own codes
+// (agent_start_failed, connection_failed), with up to two parameters.
+export struct Notice {
+    code: string,
+    first: string,
+    second: string,
+}

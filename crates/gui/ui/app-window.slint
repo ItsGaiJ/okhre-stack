@@ -1,13 +1,464 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-export component AppWindow inherits Window {
-    title: @tr("Ochre Stack");
-    preferred-width: 640px;
-    preferred-height: 400px;
+import { Theme } from "theme.slint";
+import { Texts } from "texts.slint";
+import { Group, Conn, Notice, Tone, SvcState, Member, Summary, LogRow } from "types.slint";
+import { Dot, Icons, IconButton, NavItem, TopTab, WindowButtons } from "controls.slint";
+import { Overview } from "overview.slint";
+import { Services } from "services.slint";
+import { Logs } from "logs.slint";
+import { Settings } from "settings.slint";
 
-    Text {
-        text: @tr("Not connected to the agent");
-        horizontal-alignment: center;
-        vertical-alignment: center;
+export { Theme, Texts, Tone, SvcState, Member }
+
+export component AppWindow inherits Window {
+    in property <[Group]> groups;
+    in property <Summary> summary;
+    in property <Conn> connection: Conn.connecting;
+    in property <string> agent-version;
+    in property <string> app-version;
+    // Short commit id of the build; empty when built outside git.
+    in property <string> build;
+    in property <string> log-target;
+    in property <string> log-filter;
+    in property <Group> log-group;
+    in property <[LogRow]> log-rows;
+    in-out property <Notice> notice;
+    in-out property <int> language;
+
+    callback act(string, string);
+    callback select-log(string);
+    callback toggle-group(string);
+    callback start-agent();
+    callback language-selected(int);
+
+    property <int> page; // 0 overview, 1 services, 2 logs, 3 settings
+    property <int> view; // 0 list, 1 cards
+    property <bool> log-open;
+    property <int> navigation; // 0 sidebar, 1 top bar
+    property <bool> advanced;
+    property <bool> rail-wanted;
+    // Below these widths the sidebar shrinks to icons, and top tabs lose their text.
+    property <bool> rail: rail-wanted || root.width < 680px;
+    property <bool> compact-tabs: root.width < 640px;
+
+    title: @tr("Ochre Stack");
+    min-width: 560px;
+    min-height: 360px;
+    preferred-width: 760px;
+    preferred-height: 480px;
+    background: Theme.window;
+    default-font-size: Theme.font-body;
+    // Our own title bar, so the name shows once and the bar follows the
+    // app's light or dark theme.
+    no-frame: true;
+    resize-border-width: 6px;
+
+    // Placed explicitly so the content never sizes the window: the window
+    // width decides `rail`, which decides the sidebar width.
+    HorizontalLayout {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        if root.navigation == 0: Rectangle {
+            width: root.rail ? 48px : 168px;
+            background: Theme.panel;
+
+            VerticalLayout {
+                padding: 8px;
+                spacing: 2px;
+                WindowMoveArea {
+                    height: 34px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: root.rail ? center : start;
+                        if !root.rail: Rectangle {
+                            width: 6px;
+                        }
+                        if !root.rail: VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 16px;
+                                height: 16px;
+                                border-radius: 5px;
+                                background: Theme.accent;
+                            }
+                        }
+                        if !root.rail: Text {
+                            color: Theme.text;
+                            text: @tr("Ochre Stack");
+                            font-weight: 600;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            IconButton {
+                                icon: Icons.menu;
+                                label: root.rail ? @tr("Expand sidebar") : @tr("Collapse sidebar");
+                                clicked => {
+                                    root.rail-wanted = !root.rail;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 6px;
+                }
+
+                NavItem {
+                    text: @tr("Overview");
+                    icon: Icons.overview;
+                    active: root.page == 0;
+                    rail: root.rail;
+                    clicked => {
+                        root.page = 0;
+                    }
+                }
+
+                NavItem {
+                    text: @tr("Services");
+                    icon: Icons.services;
+                    active: root.page == 1;
+                    rail: root.rail;
+                    clicked => {
+                        root.page = 1;
+                    }
+                }
+
+                NavItem {
+                    text: @tr("Logs");
+                    icon: Icons.logs;
+                    active: root.page == 2;
+                    rail: root.rail;
+                    clicked => {
+                        root.page = 2;
+                    }
+                }
+
+                Rectangle { }
+
+                NavItem {
+                    text: @tr("Settings");
+                    icon: Icons.settings;
+                    active: root.page == 3;
+                    rail: root.rail;
+                    clicked => {
+                        root.page = 3;
+                    }
+                }
+            }
+
+            Rectangle {
+                x: parent.width - 1px;
+                width: 1px;
+                background: Theme.border;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+
+            if root.navigation == 0: WindowMoveArea {
+                height: 32px;
+                TouchArea {
+                    double-clicked => {
+                        root.maximized = !root.maximized;
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    WindowButtons {
+                        maximized: root.maximized;
+                        minimize => {
+                            root.minimized = true;
+                        }
+                        maximize => {
+                            root.maximized = !root.maximized;
+                        }
+                        close => {
+                            root.close();
+                        }
+                    }
+                }
+            }
+
+            if root.navigation == 1: Rectangle {
+                height: 40px;
+                background: Theme.panel;
+                accessible-role: tab-list;
+
+                WindowMoveArea {
+                    TouchArea {
+                        double-clicked => {
+                            root.maximized = !root.maximized;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        spacing: 4px;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 16px;
+                                height: 16px;
+                                border-radius: 5px;
+                                background: Theme.accent;
+                            }
+                        }
+
+                        if !root.compact-tabs: Text {
+                            color: Theme.text;
+                            text: @tr("Ochre Stack");
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+
+                        Rectangle {
+                            width: 12px;
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 0;
+                            TopTab {
+                                text: @tr("Overview");
+                                icon: Icons.overview;
+                                active: root.page == 0;
+                                compact: root.compact-tabs;
+                                clicked => {
+                                    root.page = 0;
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 0;
+                            TopTab {
+                                text: @tr("Services");
+                                icon: Icons.services;
+                                active: root.page == 1;
+                                compact: root.compact-tabs;
+                                clicked => {
+                                    root.page = 1;
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 0;
+                            TopTab {
+                                text: @tr("Logs");
+                                icon: Icons.logs;
+                                active: root.page == 2;
+                                compact: root.compact-tabs;
+                                clicked => {
+                                    root.page = 2;
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 0;
+                            TopTab {
+                                text: @tr("Settings");
+                                icon: Icons.settings;
+                                active: root.page == 3;
+                                compact: root.compact-tabs;
+                                clicked => {
+                                    root.page = 3;
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            width: 4px;
+                        }
+
+                        WindowButtons {
+                            maximized: root.maximized;
+                            minimize => {
+                                root.minimized = true;
+                            }
+                            maximize => {
+                                root.maximized = !root.maximized;
+                            }
+                            close => {
+                                root.close();
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: 1px;
+                    background: Theme.border;
+                }
+            }
+
+            if root.notice.code != "": Rectangle {
+                background: Theme.notice-bg;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 6px;
+                    padding-top: 4px;
+                    padding-bottom: 4px;
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        Dot {
+                            tone: Tone.bad;
+                        }
+                    }
+
+                    Text {
+                        color: Theme.text;
+                        text: Texts.notice-text(root.notice);
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            icon: Icons.close;
+                            label: @tr("Dismiss");
+                            clicked => {
+                                root.notice = { code: "", first: "", second: "" };
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.page == 0: Overview {
+                vertical-stretch: 1;
+                summary: root.summary;
+                connection: root.connection;
+                start-agent => {
+                    root.start-agent();
+                }
+                open-services => {
+                    root.page = 1;
+                }
+                open-logs(name) => {
+                    root.select-log(name);
+                    root.page = 2;
+                }
+            }
+
+            if root.page == 1: Services {
+                vertical-stretch: 1;
+                groups: root.groups;
+                connection: root.connection;
+                any-on: root.summary.on > 0;
+                advanced: root.advanced;
+                log-target: root.log-target;
+                log-filter: root.log-filter;
+                view <=> root.view;
+                log-open <=> root.log-open;
+                log-group: root.log-group;
+                log-rows: root.log-rows;
+                act(action, target) => {
+                    root.act(action, target);
+                }
+                select(name) => {
+                    root.select-log(name);
+                }
+                toggle(name) => {
+                    root.toggle-group(name);
+                }
+                logs(name) => {
+                    root.select-log(name);
+                    root.log-open = true;
+                }
+                open-logs => {
+                    root.page = 2;
+                }
+                start-agent => {
+                    root.start-agent();
+                }
+            }
+
+            if root.page == 2: Logs {
+                vertical-stretch: 1;
+                groups: root.groups;
+                connection: root.connection;
+                target: root.log-target;
+                filter: root.log-filter;
+                target-group: root.log-group;
+                rows: root.log-rows;
+                select(name) => {
+                    root.select-log(name);
+                }
+                start-agent => {
+                    root.start-agent();
+                }
+            }
+
+            if root.page == 3: Settings {
+                vertical-stretch: 1;
+                language <=> root.language;
+                navigation <=> root.navigation;
+                advanced <=> root.advanced;
+                app-version: root.app-version;
+                build: root.build;
+                agent-version: root.agent-version;
+                connection: root.connection;
+                language-selected(index) => {
+                    root.language-selected(index);
+                }
+            }
+
+            Rectangle {
+                height: 24px;
+                Rectangle {
+                    y: 0;
+                    height: 1px;
+                    background: Theme.border;
+                }
+
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 8px;
+                    Text {
+                        text: @tr("© 2026 ItsGaiJ · GPL-3.0-or-later");
+                        color: Theme.muted;
+                        font-size: Theme.font-small;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        text: root.build == "" ? @tr("Version {}", root.app-version) : @tr("Version {} · build {}", root.app-version, root.build);
+                        color: Theme.muted;
+                        font-size: Theme.font-small;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+
+    // Without the system frame Windows 10 draws no edge around the window.
+    if !root.maximized: Rectangle {
+        border-width: 1px;
+        border-color: Theme.dark ? #ffffff26 : #00000038;
     }
 }

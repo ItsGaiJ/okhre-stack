@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// A summary of what runs; no actions besides starting the agent. Full lists
+// and switches are on the Services page.
+
+import { Theme } from "theme.slint";
+import { Texts } from "texts.slint";
+import { Summary, Conn, Tone } from "types.slint";
+import { AgentBanner, Dot, IconButton, Icons, MemberDots } from "controls.slint";
+
+component Stat inherits Rectangle {
+    in property <string> value;
+    in property <string> label;
+    in property <Tone> tone: Tone.ok;
+    in property <bool> show-dot: true;
+
+    // Equal widths, whatever the text.
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    border-radius: Theme.radius-card;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.border;
+    accessible-role: text;
+    accessible-label: root.label + ": " + root.value;
+
+    VerticalLayout {
+        padding: 10px;
+        spacing: 2px;
+        HorizontalLayout {
+            spacing: 6px;
+            if root.show-dot: VerticalLayout {
+                alignment: center;
+                Dot {
+                    tone: root.tone;
+                }
+            }
+
+            Text {
+                text: root.value;
+                color: Theme.text;
+                font-size: 18px;
+                font-weight: 600;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+        }
+
+        Text {
+            text: root.label;
+            color: Theme.muted;
+            font-size: Theme.font-small;
+            overflow: elide;
+        }
+    }
+}
+
+component SectionTitle inherits Text {
+    color: Theme.text-2;
+    font-size: Theme.font-small;
+    font-weight: 600;
+}
+
+export component Overview inherits Flickable {
+    in property <Summary> summary;
+    in property <Conn> connection;
+    callback start-agent();
+    callback open-services();
+    callback open-logs(string);
+
+    content-width: self.width;
+    content-height: body.preferred-height;
+
+    body := VerticalLayout {
+        width: parent.width;
+        padding: 12px;
+        spacing: 10px;
+        alignment: start;
+
+        Text {
+            color: Theme.text;
+            text: @tr("Overview");
+            font-size: Theme.font-heading;
+            font-weight: 600;
+        }
+
+        if root.connection != Conn.connected: AgentBanner {
+            connection: root.connection;
+            start-agent => {
+                root.start-agent();
+            }
+        }
+
+        if root.connection == Conn.connected: HorizontalLayout {
+            spacing: 8px;
+            // No dot: services left off on purpose are not a problem.
+            Stat {
+                value: root.summary.active.length;
+                label: @tr("Services running");
+                show-dot: false;
+            }
+
+            Stat {
+                value: root.summary.attention.length;
+                label: @tr("Need attention");
+                tone: root.summary.attention.length == 0 ? Tone.ok : Tone.bad;
+            }
+        }
+
+        if root.connection == Conn.connected: SectionTitle {
+            text: @tr("Active services");
+        }
+
+        if root.connection == Conn.connected && root.summary.active.length == 0: Text {
+            text: @tr("No service is running.");
+            color: Theme.muted;
+        }
+
+        if root.connection == Conn.connected && root.summary.active.length > 0: HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            for group in root.summary.active: Rectangle {
+                height: 28px;
+                border-radius: Theme.radius-control;
+                background: chip.has-hover ? Theme.hover : Theme.card;
+                border-width: 1px;
+                border-color: Theme.border;
+                accessible-role: button;
+                accessible-label: group.title + ", " + Texts.group-state(group);
+                accessible-action-default => {
+                    root.open-services();
+                }
+
+                chip := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.open-services();
+                    }
+                }
+
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 10px;
+                    spacing: 6px;
+                    VerticalLayout {
+                        alignment: center;
+                        Dot {
+                            tone: group.tone;
+                        }
+                    }
+
+                    Text {
+                        text: group.title;
+                        color: Theme.text;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+
+                    if group.pool: MemberDots {
+                        members: group.members;
+                    }
+
+                    if group.pool: Text {
+                        text: group.running + "/" + group.total;
+                        color: Theme.muted;
+                        font-size: Theme.font-small;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        if root.connection == Conn.connected: SectionTitle {
+            text: @tr("Need attention");
+        }
+
+        if root.connection == Conn.connected && root.summary.attention.length == 0: Text {
+            text: @tr("Nothing needs attention.");
+            color: Theme.muted;
+        }
+
+        if root.connection == Conn.connected: VerticalLayout {
+            spacing: 2px;
+            for member in root.summary.attention: Rectangle {
+                height: Theme.row-height - 4px;
+                border-radius: Theme.radius-control;
+                background: Theme.card;
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 4px;
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        Dot {
+                            tone: member.tone;
+                        }
+                    }
+
+                    Text {
+                        text: member.name;
+                        color: Theme.text;
+                        min-width: 64px;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        text: Texts.state-name(member.state) + "  ·  " + Texts.restarts(member.restarts);
+                        color: Theme.text-2;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            icon: Icons.logs;
+                            label: @tr("Open log");
+                            clicked => {
+                                root.open-logs(member.name);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

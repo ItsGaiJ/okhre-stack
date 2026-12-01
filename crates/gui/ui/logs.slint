@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { Theme } from "theme.slint";
+import { Texts } from "texts.slint";
+import { Group, LogRow, Conn } from "types.slint";
+import { AgentBanner, Dot, DropButton, MenuFrame, MenuItem, SegmentBar, SegmentItem } from "controls.slint";
+
+// The lines of the followed log; the Logs page and the Services log panel share it.
+export component LogView inherits Rectangle {
+    in property <[LogRow]> rows;
+    in property <string> target;
+
+    background: Theme.log-bg;
+    border-radius: Theme.radius-card;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
+
+    changed target => {
+        flick.follow = true;
+    }
+
+    if root.rows.length == 0: Text {
+        text: root.target == "" ? @tr("Pick a service to follow its log.") : @tr("No log lines yet.");
+        color: Theme.muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    flick := Flickable {
+        // Stays at the newest line until the user scrolls up.
+        property <bool> follow: true;
+        x: 8px;
+        width: parent.width - 12px;
+        content-width: Math.max(self.width, lines.preferred-width);
+        content-height: lines.preferred-height;
+
+        changed content-height => {
+            if self.follow {
+                self.content-y = Math.min(0px, self.height - self.content-height);
+            }
+        }
+        changed content-y => {
+            self.follow = self.content-y <= self.height - self.content-height + 4px;
+        }
+
+        lines := VerticalLayout {
+            padding-top: 6px;
+            padding-bottom: 6px;
+            alignment: start;
+            for row in root.rows: HorizontalLayout {
+                spacing: 8px;
+                if row.tag != "": Text {
+                    text: row.tag;
+                    width: 14px;
+                    color: Theme.muted;
+                    font-family: Theme.font-mono;
+                    font-size: Theme.font-log;
+                    horizontal-alignment: right;
+                }
+                if row.status: VerticalLayout {
+                    alignment: center;
+                    Dot {
+                        tone: row.tone;
+                        width: 6px;
+                        height: 6px;
+                        border-radius: 3px;
+                    }
+                }
+                Text {
+                    text: row.status ? Texts.state-name(row.state) : row.text;
+                    color: row.status ? Theme.muted : Theme.text-2;
+                    font-family: Theme.font-mono;
+                    font-size: Theme.font-log;
+                    font-italic: row.status;
+                    wrap: no-wrap;
+                }
+            }
+        }
+    }
+}
+
+component ServicePicker inherits Rectangle {
+    in property <[Group]> groups;
+    in property <string> target;
+    in property <string> title;
+    callback select(string);
+
+    width: 160px;
+    height: drop.height;
+
+    drop := DropButton {
+        width: parent.width;
+        text: root.title != "" ? root.title : @tr("Service");
+        label: @tr("Service");
+        clicked => {
+            picker.show();
+        }
+    }
+
+    picker := PopupWindow {
+        x: root.width - self.width;
+        y: root.height + 4px;
+        width: Math.max(root.width, 160px);
+        MenuFrame {
+            for group in root.groups: MenuItem {
+                text: group.title;
+                active: group.name == root.target;
+                clicked => {
+                    root.select(group.name);
+                    picker.close();
+                }
+            }
+        }
+    }
+}
+
+export component Logs inherits VerticalLayout {
+    in property <[Group]> groups;
+    in property <Conn> connection;
+    // The followed group or service, and the pool member it is filtered to.
+    in property <string> target;
+    in property <string> filter;
+    in property <Group> target-group;
+    in property <[LogRow]> rows;
+    callback select(string);
+    callback start-agent();
+
+    padding: 12px;
+    spacing: 8px;
+
+    HorizontalLayout {
+        spacing: 8px;
+        Text {
+            color: Theme.text;
+            text: @tr("Logs");
+            font-size: Theme.font-heading;
+            font-weight: 600;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+
+        if root.groups.length > 0: VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+            ServicePicker {
+                groups: root.groups;
+                target: root.target;
+                title: root.target-group.title;
+                select(name) => {
+                    root.select(name);
+                }
+            }
+        }
+    }
+
+    if root.connection != Conn.connected: AgentBanner {
+        connection: root.connection;
+        start-agent => {
+            root.start-agent();
+        }
+    }
+
+    // A pool shows all its members together, or one of them.
+    if root.target-group.pool: HorizontalLayout {
+        alignment: start;
+        SegmentBar {
+            SegmentItem {
+                text: @tr("All");
+                active: root.filter == "";
+                clicked => {
+                    root.select(root.target);
+                }
+            }
+
+            for member in root.target-group.members: SegmentItem {
+                text: member.short;
+                active: member.name == root.filter;
+                clicked => {
+                    root.select(member.name);
+                }
+            }
+        }
+    }
+
+    LogView {
+        vertical-stretch: 1;
+        rows: root.rows;
+        target: root.target;
+    }
+}

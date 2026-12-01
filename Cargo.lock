@@ -3476,6 +3476,7 @@ name = "ochre-gui"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "ochre-core",
  "ochre-platform",
  "ochre-proto",
  "serde",

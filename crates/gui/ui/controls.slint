@@ -1,0 +1,558 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Small controls drawn from Theme. Slint's own widget styles are fixed at
+// compile time, so nothing visible uses them.
+
+import { Theme } from "theme.slint";
+import { Tone, Conn, Member } from "types.slint";
+
+export global Icons {
+    out property <string> overview: "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z";
+    out property <string> services: "M4 5h16v5H4z M4 14h16v5H4z M7 7.5h3 M7 16.5h3";
+    out property <string> logs: "M5 6h14 M5 10h14 M5 14h14 M5 18h8";
+    out property <string> settings: "M4 7h10 M18 7h2 M4 17h4 M12 17h8 M18 7a2 2 0 1 1-4 0a2 2 0 1 1 4 0 M12 17a2 2 0 1 1-4 0a2 2 0 1 1 4 0";
+    out property <string> menu: "M4 7h16 M4 12h16 M4 17h16";
+    out property <string> chevron-right: "M9 6l6 6-6 6";
+    out property <string> chevron-down: "M6 9l6 6 6-6";
+    out property <string> close: "M6 6l12 12 M18 6L6 18";
+    out property <string> minimize: "M6 12h12";
+    out property <string> maximize: "M6.5 6.5h11v11h-11z";
+    out property <string> restore: "M6.5 9.5h8v8h-8z M9.5 9.5v-3h8v8h-3";
+    out property <string> check: "M5 12.5l4.5 4.5L19 7.5";
+}
+
+export component Icon inherits Path {
+    in property <string> icon;
+    in property <color> color: Theme.text-2;
+    width: 16px;
+    height: 16px;
+    commands: icon;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: color;
+    stroke-width: 1.7px;
+    fill: transparent;
+}
+
+export component Dot inherits Rectangle {
+    in property <Tone> tone;
+    width: 8px;
+    height: 8px;
+    border-radius: 4px;
+    background: Theme.tone-color(tone);
+}
+
+export component Button inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    callback clicked;
+
+    height: Theme.control-height;
+    min-width: label.preferred-width + 18px;
+    border-radius: Theme.radius-control;
+    border-width: primary ? 0 : 1px;
+    border-color: Theme.border;
+    background: primary
+        ? (touch.pressed ? Theme.accent.darker(15%) : touch.has-hover ? Theme.accent.brighter(8%) : Theme.accent)
+        : (touch.pressed ? Theme.pressed : touch.has-hover ? Theme.hover : Theme.card);
+    opacity: enabled ? 1 : 0.45;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: enabled;
+    accessible-action-default => {
+        if enabled {
+            clicked();
+        }
+    }
+
+    label := Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        color: primary ? Theme.on-accent : Theme.text;
+        font-size: Theme.font-small;
+        font-weight: 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    callback clicked;
+
+    width: Theme.control-height;
+    height: Theme.control-height;
+    border-radius: Theme.radius-control;
+    background: touch.pressed ? Theme.pressed : touch.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => {
+        clicked();
+    }
+
+    Icon {
+        icon: root.icon;
+        width: 14px;
+        height: 14px;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// One option of a segmented control; Segmented and the log pickers use it.
+export component SegmentItem inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked;
+
+    min-width: label.preferred-width + 20px;
+    border-radius: Theme.radius-control;
+    background: active ? Theme.raised : touch.has-hover ? Theme.hover : transparent;
+    accessible-role: tab;
+    accessible-label: text;
+    accessible-item-selected: active;
+    accessible-action-default => {
+        clicked();
+    }
+
+    label := Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        color: root.active ? Theme.text : Theme.muted;
+        font-size: Theme.font-small;
+        font-weight: root.active ? 600 : 400;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// The frame around SegmentItems.
+export component SegmentBar inherits Rectangle {
+    height: Theme.control-height + 4px;
+    border-radius: Theme.radius-control + 2px;
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: Theme.border;
+    accessible-role: tab-list;
+
+    HorizontalLayout {
+        padding: 2px;
+        spacing: 2px;
+        @children
+    }
+}
+
+export component Segmented inherits SegmentBar {
+    in property <[string]> options;
+    in-out property <int> current;
+    callback selected(int);
+
+    for option[index] in root.options: SegmentItem {
+        text: option;
+        active: index == root.current;
+        clicked => {
+            root.current = index;
+            root.selected(index);
+        }
+    }
+}
+
+export component Switch inherits Rectangle {
+    in property <bool> checked;
+    in property <string> label;
+    callback toggled;
+
+    width: 30px;
+    height: 18px;
+    border-radius: 9px;
+    background: checked ? Theme.accent : touch.has-hover ? Theme.pressed : Theme.hover;
+    border-width: checked ? 0 : 1px;
+    border-color: Theme.border;
+    accessible-role: switch;
+    accessible-label: label;
+    accessible-checkable: true;
+    accessible-checked: checked;
+    accessible-action-default => {
+        toggled();
+    }
+
+    Rectangle {
+        x: root.checked ? root.width - self.width - 3px : 3px;
+        y: (root.height - self.height) / 2;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: root.checked ? Theme.on-accent : Theme.muted;
+        animate x { duration: 120ms; }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.toggled();
+        }
+    }
+}
+
+// One small dot per pool member.
+export component MemberDots inherits HorizontalLayout {
+    in property <[Member]> members;
+    spacing: 3px;
+    alignment: start;
+    for member in root.members: VerticalLayout {
+        alignment: center;
+        Dot {
+            tone: member.tone;
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+        }
+    }
+}
+
+// Shown in place of content while the agent is not connected.
+export component AgentBanner inherits Rectangle {
+    in property <Conn> connection;
+    callback start-agent();
+
+    height: 44px;
+    border-radius: Theme.radius-card;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.border;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        spacing: 8px;
+        Text {
+            text: root.connection == Conn.connecting ? @tr("Connecting to the agent…")
+                : root.connection == Conn.starting-agent ? @tr("Starting the agent…")
+                : @tr("The agent is not running.");
+            color: Theme.text-2;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            Button {
+                text: @tr("Start agent");
+                primary: true;
+                enabled: root.connection == Conn.disconnected;
+                clicked => {
+                    root.start-agent();
+                }
+            }
+        }
+    }
+}
+
+export component NavItem inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <bool> active;
+    in property <bool> rail;
+    callback clicked;
+
+    height: 30px;
+    border-radius: Theme.radius-control;
+    background: active ? Theme.selected : touch.has-hover ? Theme.hover : transparent;
+    accessible-role: tab;
+    accessible-label: text;
+    accessible-item-selected: active;
+    accessible-action-default => {
+        clicked();
+    }
+
+    if active: Rectangle {
+        x: 0;
+        y: (parent.height - 14px) / 2;
+        width: 3px;
+        height: 14px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+    }
+
+    HorizontalLayout {
+        padding-left: root.rail ? 0 : 10px;
+        spacing: 10px;
+        alignment: root.rail ? center : start;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                icon: root.icon;
+                color: root.active ? Theme.accent : Theme.text-2;
+            }
+        }
+
+        if !root.rail: Text {
+            text: root.text;
+            color: root.active ? Theme.text : Theme.text-2;
+            font-weight: root.active ? 600 : 400;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// A tab of the top bar; icon only when compact.
+export component TopTab inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <bool> active;
+    in property <bool> compact;
+    callback clicked;
+
+    height: 28px;
+    border-radius: Theme.radius-control;
+    background: active ? Theme.selected : touch.has-hover ? Theme.hover : transparent;
+    accessible-role: tab;
+    accessible-label: text;
+    accessible-item-selected: active;
+    accessible-action-default => {
+        clicked();
+    }
+
+    HorizontalLayout {
+        padding-left: root.compact ? 7px : 10px;
+        padding-right: root.compact ? 7px : 12px;
+        spacing: 6px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                icon: root.icon;
+                width: 14px;
+                height: 14px;
+                color: root.active ? Theme.accent : Theme.text-2;
+            }
+        }
+
+        if !root.compact: Text {
+            text: root.text;
+            color: root.active ? Theme.text : Theme.text-2;
+            font-weight: root.active ? 600 : 400;
+            vertical-alignment: center;
+        }
+    }
+
+    if active: Rectangle {
+        x: 8px;
+        y: parent.height - 2px;
+        width: parent.width - 16px;
+        height: 2px;
+        border-radius: 1px;
+        background: Theme.accent;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// A button that opens a list; the list itself is a PopupWindow of the caller.
+export component DropButton inherits Rectangle {
+    in property <string> text;
+    in property <string> label;
+    callback clicked;
+
+    height: Theme.control-height + 4px;
+    min-width: 120px;
+    border-radius: Theme.radius-control;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: touch.pressed ? Theme.pressed : touch.has-hover ? Theme.hover : Theme.card;
+    accessible-role: combobox;
+    accessible-label: root.label;
+    accessible-value: root.text;
+    accessible-action-default => {
+        clicked();
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 6px;
+        spacing: 6px;
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: Theme.font-small;
+            font-weight: 600;
+            horizontal-stretch: 1;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                icon: Icons.chevron-down;
+                width: 12px;
+                height: 12px;
+            }
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component MenuFrame inherits Rectangle {
+    border-radius: Theme.radius-control + 2px;
+    background: Theme.dark ? #2a221c : #ffffff;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: 8px;
+    drop-shadow-offset-y: 2px;
+    drop-shadow-color: #00000030;
+
+    VerticalLayout {
+        padding: 3px;
+        spacing: 1px;
+        @children
+    }
+}
+
+export component MenuItem inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked;
+
+    height: Theme.control-height + 2px;
+    border-radius: Theme.radius-control - 2px;
+    background: touch.has-hover ? Theme.hover : transparent;
+    accessible-role: list-item;
+    accessible-label: root.text;
+    accessible-item-selected: root.active;
+    accessible-action-default => {
+        clicked();
+    }
+
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 10px;
+        spacing: 6px;
+        Rectangle {
+            width: 14px;
+            if root.active: Icon {
+                icon: Icons.check;
+                color: Theme.accent;
+                width: 14px;
+                height: 14px;
+            }
+        }
+
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: Theme.font-small;
+            font-weight: root.active ? 600 : 400;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component CaptionButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> danger;
+    callback clicked;
+
+    width: 46px;
+    background: touch.has-hover ? (root.danger ? #c42b1c : touch.pressed ? Theme.pressed : Theme.hover) : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => {
+        clicked();
+    }
+
+    Icon {
+        icon: root.icon;
+        color: root.danger && touch.has-hover ? #ffffff : Theme.text-2;
+        width: 16px;
+        height: 16px;
+        stroke-width: 1.2px;
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// Minimize, maximize/restore and close, for the window without a system frame.
+export component WindowButtons inherits HorizontalLayout {
+    in property <bool> maximized;
+    callback minimize();
+    callback maximize();
+    callback close();
+
+    CaptionButton {
+        icon: Icons.minimize;
+        label: @tr("Minimize");
+        clicked => {
+            root.minimize();
+        }
+    }
+
+    CaptionButton {
+        icon: root.maximized ? Icons.restore : Icons.maximize;
+        label: root.maximized ? @tr("Restore") : @tr("Maximize");
+        clicked => {
+            root.maximize();
+        }
+    }
+
+    CaptionButton {
+        icon: Icons.close;
+        label: @tr("Close");
+        danger: true;
+        clicked => {
+            root.close();
+        }
+    }
+}

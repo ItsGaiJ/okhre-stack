@@ -1,0 +1,544 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { Theme } from "theme.slint";
+import { Texts } from "texts.slint";
+import { Group, Member, Conn, LogRow } from "types.slint";
+import { AgentBanner, Button, Dot, Icon, Icons, IconButton, MemberDots, Segmented, Switch } from "controls.slint";
+import { LogView } from "logs.slint";
+
+// Restart (only while on), the log, and the on/off switch, kept at the right edge.
+component Actions inherits HorizontalLayout {
+    in property <bool> on;
+    in property <string> label;
+    callback act(string);
+    callback logs();
+
+    spacing: 6px;
+    alignment: end;
+    if root.on: VerticalLayout {
+        alignment: center;
+        Button {
+            text: @tr("Restart");
+            clicked => {
+                root.act("restart");
+            }
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        IconButton {
+            icon: Icons.logs;
+            label: @tr("Open log");
+            clicked => {
+                root.logs();
+            }
+        }
+    }
+
+    VerticalLayout {
+        alignment: center;
+        Switch {
+            checked: root.on;
+            label: root.label;
+            toggled => {
+                root.act(root.on ? "stop" : "start");
+            }
+        }
+    }
+}
+
+component MemberRow inherits Rectangle {
+    in property <Member> member;
+    in property <bool> selected;
+    callback act(string, string);
+    callback select(string);
+    callback logs(string);
+
+    height: Theme.row-height - 4px;
+    border-radius: Theme.radius-control;
+    background: selected ? Theme.selected : touch.has-hover ? Theme.hover : transparent;
+    accessible-role: list-item;
+    accessible-label: root.member.name;
+    accessible-item-selected: root.selected;
+    accessible-action-default => {
+        root.select(root.member.name);
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.select(root.member.name);
+        }
+    }
+
+    // Indented under the pool; the shorter name column keeps the state
+    // column in line with the rows above.
+    HorizontalLayout {
+        padding-left: 54px;
+        padding-right: 6px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Dot {
+                tone: root.member.tone;
+            }
+        }
+
+        Text {
+            color: Theme.text;
+            text: root.member.name;
+            min-width: 60px;
+            vertical-alignment: center;
+        }
+
+        Text {
+            text: Texts.state-name(root.member.state);
+            color: Theme.text-2;
+            min-width: 92px;
+            vertical-alignment: center;
+        }
+
+        Text {
+            text: Texts.member-info(root.member);
+            color: Theme.muted;
+            font-size: Theme.font-small;
+            horizontal-stretch: 1;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+
+        Actions {
+            on: root.member.on;
+            label: root.member.name;
+            act(action) => {
+                root.act(action, root.member.name);
+            }
+            logs => {
+                root.logs(root.member.name);
+            }
+        }
+    }
+}
+
+component GroupRow inherits VerticalLayout {
+    in property <Group> group;
+    in property <bool> first;
+    // Individual processes can be shown (Settings > Advanced).
+    in property <bool> advanced;
+    in property <string> log-target;
+    in property <string> log-filter;
+    callback act(string, string);
+    callback select(string);
+    callback toggle(string);
+    callback logs(string);
+
+    property <bool> expandable: root.advanced && root.group.pool;
+    property <bool> selected: root.log-target == root.group.name && (root.log-filter == "" || !root.expandable);
+
+    if !root.first: Rectangle {
+        height: 5px;
+        Rectangle {
+            x: 6px;
+            width: parent.width - 12px;
+            height: 1px;
+            background: Theme.border;
+        }
+    }
+
+    Rectangle {
+        height: Theme.row-height;
+        border-radius: Theme.radius-control;
+        background: root.selected ? Theme.selected : touch.has-hover ? Theme.hover : transparent;
+        accessible-role: list-item;
+        accessible-label: root.group.title;
+        accessible-item-selected: root.selected;
+        accessible-expandable: root.expandable;
+        accessible-expanded: root.expandable && root.group.expanded;
+        accessible-action-default => {
+            touch.clicked();
+        }
+        // Slint has no collapse action; the default action toggles.
+        accessible-action-expand => {
+            if root.expandable && !root.group.expanded {
+                root.toggle(root.group.name);
+            }
+        }
+
+        touch := TouchArea {
+            clicked => {
+                root.select(root.group.name);
+                if root.expandable {
+                    root.toggle(root.group.name);
+                }
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 6px;
+            spacing: 8px;
+            if root.advanced: VerticalLayout {
+                alignment: center;
+                width: 16px;
+                if root.group.pool: Icon {
+                    icon: root.group.expanded ? Icons.chevron-down : Icons.chevron-right;
+                    width: 14px;
+                    height: 14px;
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                Dot {
+                    tone: root.group.tone;
+                }
+            }
+
+            Text {
+                color: Theme.text;
+                text: root.group.title;
+                font-weight: 600;
+                min-width: 84px;
+                vertical-alignment: center;
+            }
+
+            Text {
+                text: Texts.group-state(root.group);
+                color: Theme.text-2;
+                min-width: 92px;
+                vertical-alignment: center;
+            }
+
+            // Kept for single services too, so the ports line up.
+            Rectangle {
+                width: 36px;
+                if root.group.pool: MemberDots {
+                    members: root.group.members;
+                }
+            }
+
+            Text {
+                text: Texts.ports(root.group);
+                color: Theme.muted;
+                font-size: Theme.font-small;
+                horizontal-stretch: 1;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+
+            Actions {
+                on: root.group.on;
+                label: root.group.title;
+                act(action) => {
+                    root.act(action, root.group.name);
+                }
+                logs => {
+                    root.logs(root.group.name);
+                }
+            }
+        }
+    }
+
+    if root.expandable && root.group.expanded: Rectangle {
+        Rectangle {
+            x: 14px;
+            width: 1px;
+            background: Theme.border;
+        }
+
+        VerticalLayout {
+            for member in root.group.members: MemberRow {
+                member: member;
+                selected: root.log-filter == member.name;
+                act(action, target) => {
+                    root.act(action, target);
+                }
+                select(name) => {
+                    root.select(name);
+                }
+                logs(name) => {
+                    root.logs(name);
+                }
+            }
+        }
+    }
+}
+
+component Card inherits Rectangle {
+    in property <Group> group;
+    in property <bool> selected;
+    callback act(string, string);
+    callback select(string);
+    callback logs(string);
+
+    border-radius: Theme.radius-card;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: root.selected ? Theme.accent : Theme.border;
+    accessible-role: list-item;
+    accessible-label: root.group.title;
+    accessible-item-selected: root.selected;
+    accessible-action-default => {
+        root.select(root.group.name);
+    }
+
+    TouchArea {
+        clicked => {
+            root.select(root.group.name);
+        }
+    }
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                Dot {
+                    tone: root.group.tone;
+                }
+            }
+
+            Text {
+                color: Theme.text;
+                text: root.group.title;
+                font-weight: 600;
+                horizontal-stretch: 1;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+
+            Text {
+                text: Texts.ports(root.group);
+                color: Theme.muted;
+                font-size: Theme.font-small;
+                vertical-alignment: center;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: Texts.group-state(root.group) + (root.group.restarts > 0 ? "  ·  " + Texts.restarts(root.group.restarts) : "");
+                color: Theme.text-2;
+                font-size: Theme.font-small;
+                horizontal-stretch: 1;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+
+            if root.group.pool: MemberDots {
+                members: root.group.members;
+            }
+        }
+
+        Rectangle {
+            min-height: 8px;
+        }
+
+        Actions {
+            on: root.group.on;
+            label: root.group.title;
+            act(action) => {
+                root.act(action, root.group.name);
+            }
+            logs => {
+                root.logs(root.group.name);
+            }
+        }
+    }
+}
+
+export component Services inherits VerticalLayout {
+    in property <[Group]> groups;
+    in property <Conn> connection;
+    in property <bool> advanced;
+    in property <string> log-target;
+    in property <string> log-filter;
+    in-out property <int> view; // 0 list, 1 cards
+    // The log panel under the list, following the selected service.
+    in-out property <bool> log-open;
+    in property <Group> log-group;
+    in property <[LogRow]> log-rows;
+    callback act(string, string);
+    callback select(string);
+    callback toggle(string);
+    callback logs(string);
+    callback open-logs();
+    callback start-agent();
+
+    // Whether any group is on; decides between Stop all / Restart all and Start all.
+    in property <bool> any-on;
+    property <length> card-min: 190px;
+    property <length> card-height: 112px;
+    property <length> gap: 8px;
+
+    padding: 12px;
+    spacing: 8px;
+
+    HorizontalLayout {
+        spacing: 6px;
+        Text {
+            color: Theme.text;
+            text: @tr("Services");
+            font-size: Theme.font-heading;
+            font-weight: 600;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+
+        if root.connection == Conn.connected && root.any-on: VerticalLayout {
+            alignment: center;
+            Button {
+                text: @tr("Stop all");
+                clicked => {
+                    root.act("stop", "all");
+                }
+            }
+        }
+        if root.connection == Conn.connected && root.any-on: VerticalLayout {
+            alignment: center;
+            Button {
+                text: @tr("Restart all");
+                clicked => {
+                    root.act("restart", "all");
+                }
+            }
+        }
+        if root.connection == Conn.connected && !root.any-on && root.groups.length > 0: VerticalLayout {
+            alignment: center;
+            Button {
+                text: @tr("Start all");
+                clicked => {
+                    root.act("start", "all");
+                }
+            }
+        }
+
+        Rectangle {
+            width: 4px;
+        }
+
+        Segmented {
+            options: [@tr("List"), @tr("Cards")];
+            current <=> root.view;
+        }
+    }
+
+    if root.connection != Conn.connected: AgentBanner {
+        connection: root.connection;
+        start-agent => {
+            root.start-agent();
+        }
+    }
+
+    Rectangle {
+        vertical-stretch: 1;
+        if root.view == 0: Flickable {
+            content-width: self.width;
+            content-height: rows.preferred-height;
+            rows := VerticalLayout {
+                width: parent.width;
+                alignment: start;
+                for group[index] in root.groups: GroupRow {
+                    group: group;
+                    first: index == 0;
+                    advanced: root.advanced;
+                    log-target: root.log-target;
+                    log-filter: root.log-filter;
+                    act(action, target) => {
+                        root.act(action, target);
+                    }
+                    select(name) => {
+                        root.select(name);
+                    }
+                    toggle(name) => {
+                        root.toggle(name);
+                    }
+                    logs(name) => {
+                        root.logs(name);
+                    }
+                }
+            }
+        }
+
+        if root.view == 1: Flickable {
+            property <int> columns: Math.max(1, Math.floor((self.width + root.gap) / (root.card-min + root.gap)));
+            property <length> card-width: (self.width - (columns - 1) * root.gap) / columns;
+            content-width: self.width;
+            content-height: Math.ceil(root.groups.length / columns) * (root.card-height + root.gap);
+            for group[index] in root.groups: Card {
+                x: Math.mod(index, columns) * (card-width + root.gap);
+                y: Math.floor(index / columns) * (root.card-height + root.gap);
+                width: card-width;
+                height: root.card-height;
+                group: group;
+                selected: root.log-target == group.name;
+                act(action, target) => {
+                    root.act(action, target);
+                }
+                select(name) => {
+                    root.select(name);
+                }
+                logs(name) => {
+                    root.logs(name);
+                }
+            }
+        }
+    }
+
+    if root.log-open: Rectangle {
+        height: 150px;
+        VerticalLayout {
+            spacing: 4px;
+            HorizontalLayout {
+                spacing: 6px;
+                VerticalLayout {
+                    alignment: center;
+                    Icon {
+                        icon: Icons.logs;
+                        width: 14px;
+                        height: 14px;
+                    }
+                }
+
+                Text {
+                    text: root.log-filter != "" ? root.log-filter : root.log-group.title;
+                    color: Theme.text;
+                    font-size: Theme.font-small;
+                    font-weight: 600;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    Button {
+                        text: @tr("Open in Logs");
+                        clicked => {
+                            root.open-logs();
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        icon: Icons.close;
+                        label: @tr("Close log");
+                        clicked => {
+                            root.log-open = false;
+                        }
+                    }
+                }
+            }
+
+            LogView {
+                vertical-stretch: 1;
+                rows: root.log-rows;
+                target: root.log-target;
+            }
+        }
+    }
+}

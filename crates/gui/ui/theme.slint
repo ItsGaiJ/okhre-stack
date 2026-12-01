@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Every colour and size the views use. Switching style, light/dark or density
+// means changing these values, never the components.
+
+import { Palette } from "std-widgets.slint";
+import { Tone } from "types.slint";
+
+export enum Appearance { system, light, dark }
+
+export global Theme {
+    in-out property <Appearance> appearance: Appearance.system;
+    out property <bool> dark: appearance == Appearance.system ? Palette.color-scheme == ColorScheme.dark : appearance == Appearance.dark;
+
+    out property <color> window: dark ? #1d1713 : #f6f2ee;
+    out property <color> panel: dark ? #fff5eb0b : #ffffffb8;
+    out property <color> card: dark ? #fff5eb0d : #ffffff;
+    out property <color> raised: dark ? #fff5eb1a : #ffffff;
+    out property <color> border: dark ? #fff5eb17 : #3c230f1a;
+    out property <color> hover: dark ? #fff5eb12 : #3c230f0d;
+    out property <color> pressed: dark ? #fff5eb1f : #3c230f1a;
+    out property <color> selected: dark ? #f28c281f : #a34e0a17;
+    out property <color> text: dark ? #f5ede6 : #1f1712;
+    out property <color> text-2: dark ? #d8ccc0 : #4a3b30;
+    out property <color> muted: dark ? #b8aa9c : #66554a;
+    // Light mode needs the dark ochre: #F28C28 is 2.45:1 on white.
+    out property <color> accent: dark ? #f28c28 : #a34e0a;
+    out property <color> on-accent: dark ? #1c1410 : #ffffff;
+    out property <color> log-bg: dark ? #161210 : #efe9e3;
+    out property <color> notice-bg: dark ? #e5534b26 : #d6453517;
+
+    out property <color> ok: dark ? #5fd38a : #2fb365;
+    out property <color> busy: dark ? #6aa8f0 : #2f7fd6;
+    out property <color> warn: dark ? #f2c94c : #e0a91c;
+    out property <color> bad: dark ? #f2705f : #d64535;
+    out property <color> off: dark ? #8a7c70 : #9a8a7c;
+
+    out property <length> radius-control: 6px;
+    out property <length> radius-card: 10px;
+    out property <length> row-height: 32px;
+    out property <length> control-height: 24px;
+    out property <length> font-body: 13px;
+    out property <length> font-small: 12px;
+    out property <length> font-heading: 15px;
+    out property <length> font-log: 11px;
+    out property <string> font-mono: "Consolas";
+
+    public pure function tone-color(tone: Tone) -> color {
+        if tone == Tone.ok {
+            return ok;
+        }
+        if tone == Tone.busy {
+            return busy;
+        }
+        if tone == Tone.warn {
+            return warn;
+        }
+        if tone == Tone.bad {
+            return bad;
+        }
+        return off;
+    }
+}

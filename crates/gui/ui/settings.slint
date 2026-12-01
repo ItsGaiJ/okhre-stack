@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { Theme, Appearance } from "theme.slint";
+import { Segmented, Switch } from "controls.slint";
+import { Conn } from "types.slint";
+
+component SettingRow inherits HorizontalLayout {
+    in property <string> label;
+    spacing: 12px;
+    alignment: start;
+    Text {
+        text: root.label;
+        color: Theme.text-2;
+        min-width: 110px;
+        vertical-alignment: center;
+    }
+
+    @children
+}
+
+export component Settings inherits VerticalLayout {
+    in-out property <int> language; // 0 English, 1 French
+    in-out property <int> navigation; // 0 sidebar, 1 top bar
+    in-out property <bool> advanced;
+    in property <string> app-version;
+    in property <string> build;
+    in property <string> agent-version;
+    in property <Conn> connection;
+    callback language-selected(int);
+
+    padding: 12px;
+    spacing: 10px;
+    alignment: start;
+
+    Text {
+        color: Theme.text;
+        text: @tr("Settings");
+        font-size: Theme.font-heading;
+        font-weight: 600;
+    }
+
+    SettingRow {
+        label: @tr("Language");
+        Segmented {
+            // Each language under its own name, never translated.
+            options: ["English", "Français"];
+            current <=> root.language;
+            selected(index) => {
+                root.language-selected(index);
+            }
+        }
+    }
+
+    SettingRow {
+        label: @tr("Appearance");
+        Segmented {
+            options: [@tr("System"), @tr("Light"), @tr("Dark")];
+            current: Theme.appearance == Appearance.system ? 0 : Theme.appearance == Appearance.light ? 1 : 2;
+            selected(index) => {
+                Theme.appearance = index == 0 ? Appearance.system : index == 1 ? Appearance.light : Appearance.dark;
+            }
+        }
+    }
+
+    SettingRow {
+        label: @tr("Navigation");
+        Segmented {
+            options: [@tr("Sidebar"), @tr("Top bar")];
+            current <=> root.navigation;
+        }
+    }
+
+    SettingRow {
+        label: @tr("Advanced");
+        VerticalLayout {
+            alignment: center;
+            Switch {
+                checked: root.advanced;
+                label: @tr("Show individual PHP processes");
+                toggled => {
+                    root.advanced = !root.advanced;
+                }
+            }
+        }
+
+        Text {
+            text: @tr("Show individual PHP processes");
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+    }
+
+    SettingRow {
+        label: @tr("About");
+        Text {
+            text: (root.build == "" ? @tr("Ochre Stack {}", root.app-version) : @tr("Ochre Stack {} (build {})", root.app-version, root.build))
+                + "  ·  " + (root.connection == Conn.connected ? @tr("agent {}", root.agent-version) : @tr("agent not running"));
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+    }
+}

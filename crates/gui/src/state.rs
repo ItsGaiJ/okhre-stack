@@ -1,0 +1,659 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! What the window shows, kept in plain Rust: the services as the agent last
+//! reported them, grouped for display, and the log being followed. No Slint
+//! types here.
+
+use std::collections::{HashSet, VecDeque};
+
+use ochre_core::time::parse_rfc3339;
+use ochre_proto::{ServiceState, ServiceStatus};
+
+/// Log entries kept for the followed service or pool, all members together.
+pub const LOG_ENTRIES: usize = 500;
+/// Most history lines asked from the agent for one service.
+pub const LOG_LINES: usize = 200;
+
+/// The colour family of a status dot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Ok,
+    Busy,
+    Warn,
+    Bad,
+    Off,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberView {
+    pub name: String,
+    pub state: ServiceState,
+    pub tone: Tone,
+    pub pid: Option<u32>,
+    pub port: u16,
+    pub restarts: u32,
+}
+
+/// One row of the Services page: a pool (`php84`) or a single service (`nginx`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupView {
+    /// What start/stop/restart target: the group or the service name.
+    pub name: String,
+    pub title: String,
+    pub pool: bool,
+    pub running: usize,
+    pub tone: Tone,
+    pub restarts: u32,
+    /// Lowest and highest member port.
+    pub ports: (u16, u16),
+    pub expanded: bool,
+    pub members: Vec<MemberView>,
+}
+
+/// What the Overview page shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Summary {
+    /// Groups with at least one member on.
+    pub on: usize,
+    /// Groups with at least one member running.
+    pub active: Vec<GroupView>,
+    /// Members that failed or wait to be restarted.
+    pub attention: Vec<MemberView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LogKind {
+    Line(String),
+    /// The service entered this state while the log was followed.
+    Status(ServiceState),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogRow {
+    /// The pool member that wrote it (`2` for `php84-2`); empty for a single service.
+    pub tag: String,
+    pub kind: LogKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LogChange {
+    Reset(Vec<LogRow>),
+    Append(Vec<LogRow>),
+}
+
+#[derive(Debug, Clone)]
+struct LogEntry {
+    service: String,
+    kind: LogKind,
+}
+
+#[derive(Debug, Default)]
+struct Log {
+    /// A group or a single service.
+    target: Option<String>,
+    /// One member of a pool target; None shows them all.
+    filter: Option<String>,
+    entries: VecDeque<LogEntry>,
+    reset: bool,
+    appended: Vec<LogRow>,
+}
+
+#[derive(Debug, Default)]
+pub struct State {
+    services: Vec<ServiceStatus>,
+    expanded: HashSet<String>,
+    log: Log,
+}
+
+impl State {
+    /// Takes a fresh `status.list` answer; members of the followed log that
+    /// changed state meanwhile get a status line.
+    pub fn replace_all(&mut self, services: Vec<ServiceStatus>) {
+        let changed: Vec<(String, ServiceState)> = services
+            .iter()
+            .filter(|status| {
+                self.status_of(&status.service)
+                    .is_some_and(|known| known.state != status.state)
+            })
+            .map(|status| (status.service.clone(), status.state))
+            .collect();
+        self.services = services;
+        for (service, state) in changed {
+            self.log_status(&service, state);
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.services.clear();
+    }
+
+    pub fn update(&mut self, status: ServiceStatus) {
+        let changed = match self
+            .services
+            .iter_mut()
+            .find(|known| known.service == status.service)
+        {
+            Some(known) => {
+                if is_older(&status.since, &known.since) {
+                    return;
+                }
+                let changed = known.state != status.state;
+                *known = status.clone();
+                changed
+            }
+            None => {
+                self.services.push(status.clone());
+                true
+            }
+        };
+        if changed {
+            self.log_status(&status.service, status.state);
+        }
+    }
+
+    pub fn toggle(&mut self, group: &str) {
+        if !self.expanded.remove(group) {
+            self.expanded.insert(group.to_owned());
+        }
+    }
+
+    fn status_of(&self, service: &str) -> Option<&ServiceStatus> {
+        self.services
+            .iter()
+            .find(|status| status.service == service)
+    }
+
+    /// The group or service a name belongs to: `php84-2` → `php84`.
+    fn group_of(&self, name: &str) -> String {
+        self.status_of(name)
+            .and_then(|status| status.group.clone())
+            .unwrap_or_else(|| name.to_owned())
+    }
+
+    pub fn log_target(&self) -> Option<&str> {
+        self.log.target.as_deref()
+    }
+
+    pub fn log_filter(&self) -> Option<&str> {
+        self.log.filter.as_deref()
+    }
+
+    /// Follows a group, a single service, or one member of a pool (which
+    /// follows the whole pool, filtered). Returns true when the history must
+    /// be loaded again.
+    pub fn select_log(&mut self, name: &str) -> bool {
+        let group = self.group_of(name);
+        let filter = (group != name).then(|| name.to_owned());
+        self.log.reset = true;
+        self.log.appended.clear();
+        self.log.filter = filter;
+        if self.log.target.as_deref() == Some(group.as_str()) {
+            return false;
+        }
+        self.log.target = Some(group);
+        self.log.entries.clear();
+        true
+    }
+
+    /// Empties the followed log before its history is loaded again.
+    pub fn restart_log(&mut self) {
+        self.log.entries.clear();
+        self.log.appended.clear();
+        self.log.reset = true;
+    }
+
+    /// The services whose lines the followed log shows, in the agent's order.
+    pub fn log_members(&self) -> Vec<String> {
+        let Some(target) = self.log.target.as_deref() else {
+            return Vec::new();
+        };
+        let members: Vec<String> = self
+            .services
+            .iter()
+            .filter(|status| status.service == target || status.group.as_deref() == Some(target))
+            .map(|status| status.service.clone())
+            .collect();
+        if members.is_empty() {
+            vec![target.to_owned()]
+        } else {
+            members
+        }
+    }
+
+    /// History lines to ask for each member, so the whole pool fits.
+    pub fn history_lines(&self) -> u32 {
+        let per_member = LOG_ENTRIES / self.log_members().len().max(1);
+        u32::try_from(per_member.min(LOG_LINES)).unwrap_or(u32::MAX)
+    }
+
+    pub fn push_line(&mut self, service: &str, line: String) {
+        if self.follows(service) {
+            self.push_entry(service, LogKind::Line(line));
+        }
+    }
+
+    fn log_status(&mut self, service: &str, state: ServiceState) {
+        if self.follows(service) {
+            self.push_entry(service, LogKind::Status(state));
+        }
+    }
+
+    fn follows(&self, service: &str) -> bool {
+        self.log
+            .target
+            .as_deref()
+            .is_some_and(|target| self.group_of(service) == target)
+    }
+
+    fn push_entry(&mut self, service: &str, kind: LogKind) {
+        if self.log.entries.len() == LOG_ENTRIES {
+            self.log.entries.pop_front();
+        }
+        let entry = LogEntry {
+            service: service.to_owned(),
+            kind,
+        };
+        if !self.log.reset
+            && let Some(row) = self.row(&entry)
+        {
+            self.log.appended.push(row);
+        }
+        self.log.entries.push_back(entry);
+    }
+
+    /// The entry as shown, or None when the member filter hides it.
+    fn row(&self, entry: &LogEntry) -> Option<LogRow> {
+        if self
+            .log
+            .filter
+            .as_deref()
+            .is_some_and(|filter| filter != entry.service)
+        {
+            return None;
+        }
+        let pooled = self.log.target.as_deref() != Some(entry.service.as_str());
+        let tag = if pooled {
+            member_number(&entry.service)
+        } else {
+            ""
+        };
+        Some(LogRow {
+            tag: tag.to_owned(),
+            kind: entry.kind.clone(),
+        })
+    }
+
+    /// What the log view must do since the last call: rebuild or append.
+    pub fn take_log_change(&mut self) -> Option<LogChange> {
+        if self.log.reset {
+            self.log.reset = false;
+            self.log.appended.clear();
+            let rows = self
+                .log
+                .entries
+                .iter()
+                .filter_map(|entry| self.row(entry))
+                .collect();
+            return Some(LogChange::Reset(rows));
+        }
+        if self.log.appended.is_empty() {
+            return None;
+        }
+        Some(LogChange::Append(std::mem::take(&mut self.log.appended)))
+    }
+
+    /// Rows in the agent's order; a pool takes the place of its first member.
+    pub fn groups(&self) -> Vec<GroupView> {
+        let mut groups: Vec<GroupView> = Vec::new();
+        for status in &self.services {
+            let member = MemberView {
+                name: status.service.clone(),
+                state: status.state,
+                tone: tone(status.state),
+                pid: status.pid,
+                port: status.port,
+                restarts: status.restarts,
+            };
+            let key = status.group.as_deref().unwrap_or(&status.service);
+            match groups.iter_mut().find(|group| group.name == key) {
+                Some(group) => group.members.push(member),
+                None => groups.push(GroupView {
+                    name: key.to_owned(),
+                    title: title(key),
+                    pool: status.group.is_some(),
+                    running: 0,
+                    tone: Tone::Off,
+                    restarts: 0,
+                    ports: (0, 0),
+                    expanded: self.expanded.contains(key),
+                    members: vec![member],
+                }),
+            }
+        }
+        for group in &mut groups {
+            group.running = group
+                .members
+                .iter()
+                .filter(|member| member.state == ServiceState::Running)
+                .count();
+            group.tone = group_tone(&group.members);
+            group.restarts = group.members.iter().map(|member| member.restarts).sum();
+            let ports = group.members.iter().map(|member| member.port);
+            group.ports = (ports.clone().min().unwrap_or(0), ports.max().unwrap_or(0));
+        }
+        groups
+    }
+
+    pub fn summary(&self, groups: &[GroupView]) -> Summary {
+        let members = groups.iter().flat_map(|group| &group.members);
+        Summary {
+            on: groups
+                .iter()
+                .filter(|group| group.members.iter().any(|member| is_on(member.state)))
+                .count(),
+            active: groups
+                .iter()
+                .filter(|group| group.running > 0)
+                .cloned()
+                .collect(),
+            attention: members
+                .filter(|member| {
+                    matches!(member.state, ServiceState::Failed | ServiceState::Backoff)
+                })
+                .cloned()
+                .collect(),
+        }
+    }
+}
+
+/// An event queued before a fresher `status.list` answer must not undo it.
+fn is_older(since: &str, known: &str) -> bool {
+    match (parse_rfc3339(since), parse_rfc3339(known)) {
+        (Some(since), Some(known)) => since < known,
+        _ => false,
+    }
+}
+
+pub fn tone(state: ServiceState) -> Tone {
+    match state {
+        ServiceState::Running => Tone::Ok,
+        ServiceState::Starting | ServiceState::Stopping => Tone::Busy,
+        ServiceState::Backoff => Tone::Warn,
+        ServiceState::Failed => Tone::Bad,
+        ServiceState::Stopped => Tone::Off,
+    }
+}
+
+/// What the on/off switch shows: on while running or on the way there.
+pub fn is_on(state: ServiceState) -> bool {
+    matches!(
+        state,
+        ServiceState::Running | ServiceState::Starting | ServiceState::Backoff
+    )
+}
+
+/// The worst member wins; a pool partly stopped is a warning.
+fn group_tone(members: &[MemberView]) -> Tone {
+    let has = |wanted: Tone| members.iter().any(|member| member.tone == wanted);
+    if has(Tone::Bad) {
+        Tone::Bad
+    } else if has(Tone::Warn) {
+        Tone::Warn
+    } else if has(Tone::Busy) {
+        Tone::Busy
+    } else if !has(Tone::Off) {
+        Tone::Ok
+    } else if has(Tone::Ok) {
+        Tone::Warn
+    } else {
+        Tone::Off
+    }
+}
+
+/// `php84` → `PHP 8.4`; other names unchanged.
+pub fn title(group: &str) -> String {
+    if let Some(digits) = group.strip_prefix("php")
+        && digits.len() >= 2
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return format!("PHP {}.{}", &digits[..1], &digits[1..]);
+    }
+    group.to_owned()
+}
+
+/// `php84-2` → `2`.
+pub fn member_number(service: &str) -> &str {
+    service.rsplit('-').next().unwrap_or(service)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn status(service: &str, group: Option<&str>, state: ServiceState, port: u16) -> ServiceStatus {
+        ServiceStatus {
+            service: service.to_owned(),
+            group: group.map(str::to_owned),
+            state,
+            pid: Some(100),
+            port,
+            restarts: 1,
+            since: "2026-12-01T10:00:00Z".to_owned(),
+        }
+    }
+
+    fn php(n: u16, state: ServiceState) -> ServiceStatus {
+        status(&format!("php84-{n}"), Some("php84"), state, 15839 + n)
+    }
+
+    fn sample() -> State {
+        let mut state = State::default();
+        state.replace_all(vec![
+            status("nginx", None, ServiceState::Running, 15080),
+            php(1, ServiceState::Running),
+            php(2, ServiceState::Running),
+            php(3, ServiceState::Running),
+        ]);
+        state
+    }
+
+    fn line(tag: &str, text: &str) -> LogRow {
+        LogRow {
+            tag: tag.to_owned(),
+            kind: LogKind::Line(text.to_owned()),
+        }
+    }
+
+    fn reset_rows(state: &mut State) -> Vec<LogRow> {
+        match state.take_log_change() {
+            Some(LogChange::Reset(rows)) => rows,
+            other => panic!("expected a reset, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn pools_become_one_row() {
+        let groups = sample().groups();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].name, "nginx");
+        assert!(!groups[0].pool);
+        assert_eq!(groups[1].title, "PHP 8.4");
+        assert!(groups[1].pool);
+        assert_eq!(groups[1].members.len(), 3);
+        assert_eq!(groups[1].running, 3);
+        assert_eq!(groups[1].restarts, 3);
+        assert_eq!(groups[1].ports, (15840, 15842));
+        assert_eq!(groups[1].tone, Tone::Ok);
+    }
+
+    #[test]
+    fn worst_member_sets_the_tone() {
+        let mut state = sample();
+        state.update(php(2, ServiceState::Backoff));
+        let groups = state.groups();
+        assert_eq!(groups[1].running, 2);
+        assert_eq!(groups[1].tone, Tone::Warn);
+
+        state.update(php(3, ServiceState::Failed));
+        assert_eq!(state.groups()[1].tone, Tone::Bad);
+    }
+
+    #[test]
+    fn partly_stopped_pool_warns_fully_stopped_is_off() {
+        let mut state = sample();
+        state.update(php(1, ServiceState::Stopped));
+        assert_eq!(state.groups()[1].tone, Tone::Warn);
+        state.update(php(2, ServiceState::Stopped));
+        state.update(php(3, ServiceState::Stopped));
+        assert_eq!(state.groups()[1].tone, Tone::Off);
+    }
+
+    #[test]
+    fn update_keeps_order_and_adds_new_services() {
+        let mut state = sample();
+        state.update(php(4, ServiceState::Starting));
+        let groups = state.groups();
+        assert_eq!(
+            groups[1].members.last().map(|m| m.name.as_str()),
+            Some("php84-4")
+        );
+        assert_eq!(groups[1].tone, Tone::Busy);
+    }
+
+    #[test]
+    fn stale_events_are_ignored() {
+        let mut state = sample();
+        let mut fresh = status("nginx", None, ServiceState::Running, 15080);
+        fresh.since = "2026-12-01T10:05:00Z".to_owned();
+        state.update(fresh);
+        let mut stale = status("nginx", None, ServiceState::Starting, 15080);
+        stale.since = "2026-12-01T10:04:59Z".to_owned();
+        state.update(stale);
+        assert_eq!(state.groups()[0].members[0].state, ServiceState::Running);
+    }
+
+    #[test]
+    fn expanded_survives_updates() {
+        let mut state = sample();
+        state.toggle("php84");
+        state.update(php(1, ServiceState::Running));
+        assert!(state.groups()[1].expanded);
+        state.toggle("php84");
+        assert!(!state.groups()[1].expanded);
+    }
+
+    #[test]
+    fn summary_counts_a_pool_as_one_service() {
+        let mut state = sample();
+        state.update(php(2, ServiceState::Backoff));
+        state.update(status("nginx", None, ServiceState::Stopped, 15080));
+        let summary = state.summary(&state.groups());
+        assert_eq!(summary.on, 1);
+        let active: Vec<&str> = summary.active.iter().map(|g| g.name.as_str()).collect();
+        assert_eq!(active, ["php84"]);
+        let attention: Vec<&str> = summary.attention.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(attention, ["php84-2"]);
+    }
+
+    #[test]
+    fn a_pool_log_tags_each_line_with_its_member() {
+        let mut state = sample();
+        assert!(state.select_log("php84"));
+        assert_eq!(state.log_members(), ["php84-1", "php84-2", "php84-3"]);
+        state.push_line("php84-1", "a".to_owned());
+        state.push_line("nginx", "not this one".to_owned());
+        state.push_line("php84-3", "b".to_owned());
+        assert_eq!(reset_rows(&mut state), [line("1", "a"), line("3", "b")]);
+
+        state.push_line("php84-2", "c".to_owned());
+        assert_eq!(
+            state.take_log_change(),
+            Some(LogChange::Append(vec![line("2", "c")]))
+        );
+        assert_eq!(state.take_log_change(), None);
+    }
+
+    #[test]
+    fn a_single_service_log_has_no_tags() {
+        let mut state = sample();
+        state.select_log("nginx");
+        assert_eq!(state.log_members(), ["nginx"]);
+        state.push_line("nginx", "GET /".to_owned());
+        assert_eq!(reset_rows(&mut state), [line("", "GET /")]);
+    }
+
+    #[test]
+    fn selecting_a_member_filters_the_pool_without_reloading() {
+        let mut state = sample();
+        state.select_log("php84");
+        state.push_line("php84-1", "a".to_owned());
+        state.push_line("php84-2", "b".to_owned());
+
+        assert!(!state.select_log("php84-2"));
+        assert_eq!(state.log_target(), Some("php84"));
+        assert_eq!(state.log_filter(), Some("php84-2"));
+        assert_eq!(reset_rows(&mut state), [line("2", "b")]);
+
+        state.push_line("php84-1", "hidden".to_owned());
+        assert_eq!(state.take_log_change(), None);
+
+        assert!(!state.select_log("php84"));
+        assert_eq!(reset_rows(&mut state).len(), 3);
+
+        assert!(state.select_log("nginx"));
+        assert!(reset_rows(&mut state).is_empty());
+    }
+
+    #[test]
+    fn state_changes_of_followed_services_become_log_rows() {
+        let mut state = sample();
+        state.select_log("php84");
+        state.take_log_change();
+
+        state.update(php(2, ServiceState::Backoff));
+        state.update(php(2, ServiceState::Backoff));
+        state.update(status("nginx", None, ServiceState::Stopped, 15080));
+        state.replace_all(vec![
+            status("nginx", None, ServiceState::Stopped, 15080),
+            php(1, ServiceState::Running),
+            php(2, ServiceState::Running),
+            php(3, ServiceState::Running),
+        ]);
+        let status_row = |tag: &str, state| LogRow {
+            tag: tag.to_owned(),
+            kind: LogKind::Status(state),
+        };
+        assert_eq!(
+            state.take_log_change(),
+            Some(LogChange::Append(vec![
+                status_row("2", ServiceState::Backoff),
+                status_row("2", ServiceState::Running),
+            ]))
+        );
+    }
+
+    #[test]
+    fn the_log_keeps_the_last_entries_and_shares_them_across_members() {
+        let mut state = sample();
+        state.select_log("php84");
+        assert_eq!(state.history_lines(), 166);
+        for i in 0..LOG_ENTRIES + 5 {
+            state.push_line("php84-1", format!("line {i}"));
+        }
+        let rows = reset_rows(&mut state);
+        assert_eq!(rows.len(), LOG_ENTRIES);
+        assert_eq!(rows[0], line("1", "line 5"));
+
+        state.select_log("nginx");
+        assert_eq!(state.history_lines(), LOG_LINES as u32);
+    }
+
+    #[test]
+    fn titles() {
+        assert_eq!(title("php84"), "PHP 8.4");
+        assert_eq!(title("php810"), "PHP 8.10");
+        assert_eq!(title("nginx"), "nginx");
+        assert_eq!(title("php"), "php");
+        assert_eq!(member_number("php84-12"), "12");
+    }
+}

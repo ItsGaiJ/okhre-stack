@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The one place where agent codes become translated sentences.
+
+import { SvcState, Notice, Group, Member } from "types.slint";
+
+export global Texts {
+    public pure function ports(group: Group) -> string {
+        if group.port-low == group.port-high {
+            return ":" + group.port-low;
+        }
+        return ":" + group.port-low + "–" + group.port-high;
+    }
+
+    public pure function group-state(group: Group) -> string {
+        if group.pool {
+            return @tr("{}/{} running", group.running, group.total);
+        }
+        return state-name(group.state);
+    }
+
+    public pure function restarts(count: int) -> string {
+        return @tr("{n} restart" | "{n} restarts" % count);
+    }
+
+    public pure function member-info(member: Member) -> string {
+        if member.pid > 0 {
+            return @tr("PID {}", member.pid) + "  ·  :" + member.port + "  ·  " + restarts(member.restarts);
+        }
+        return ":" + member.port + "  ·  " + restarts(member.restarts);
+    }
+
+    public pure function state-name(state: SvcState) -> string {
+        if state == SvcState.running {
+            return @tr("running");
+        }
+        if state == SvcState.starting {
+            return @tr("starting");
+        }
+        if state == SvcState.stopping {
+            return @tr("stopping");
+        }
+        if state == SvcState.backoff {
+            return @tr("restarting soon");
+        }
+        if state == SvcState.failed {
+            return @tr("failed");
+        }
+        return @tr("stopped");
+    }
+
+    public pure function notice-text(notice: Notice) -> string {
+        if notice.code == "protocol_mismatch" {
+            return @tr("The agent speaks another protocol version. Update Ochre and the agent together.");
+        }
+        if notice.code == "unknown_method" {
+            return @tr("The agent does not know the request {}.", notice.first);
+        }
+        if notice.code == "invalid_params" {
+            return @tr("The agent rejected the request: {}", notice.first);
+        }
+        if notice.code == "service_not_found" {
+            return @tr("No service or group named {}.", notice.first);
+        }
+        if notice.code == "service_already_running" {
+            return @tr("{} is already running.", notice.first);
+        }
+        if notice.code == "port_unavailable" {
+            return @tr("No free port for {} (tried {}).", notice.first, notice.second);
+        }
+        if notice.code == "nginx_config_invalid" {
+            return @tr("nginx rejected the new configuration; the running one is unchanged. {}", notice.first);
+        }
+        if notice.code == "vc_runtime_missing" {
+            return @tr("{} cannot start: the Visual C++ runtime is missing.", notice.first);
+        }
+        if notice.code == "binary_not_found" {
+            return @tr("{} does not exist.", notice.first);
+        }
+        if notice.code == "agent_already_running" {
+            return @tr("The agent is already running.");
+        }
+        if notice.code == "agent_start_failed" {
+            return @tr("The agent did not start: {}", notice.first);
+        }
+        if notice.code == "connection_failed" {
+            return @tr("Cannot talk to the agent: {}", notice.first);
+        }
+        return @tr("The agent failed: {}", notice.first);
+    }
+}

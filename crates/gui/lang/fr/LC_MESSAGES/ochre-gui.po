@@ -1,0 +1,238 @@
+# French translation of the Ochre Stack GUI.
+# SPDX-License-Identifier: GPL-3.0-or-later
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: fr\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+msgid "Ochre Stack"
+msgstr "Ochre Stack"
+
+msgid "Expand sidebar"
+msgstr "Déplier la barre latérale"
+
+msgid "Collapse sidebar"
+msgstr "Replier la barre latérale"
+
+msgid "Overview"
+msgstr "Vue d'ensemble"
+
+msgid "Settings"
+msgstr "Réglages"
+
+msgid "Dismiss"
+msgstr "Fermer"
+
+msgid "Starting the agent…"
+msgstr "Démarrage de l'agent…"
+
+msgid "{}/{} running"
+msgstr "{}/{} en marche"
+
+msgid "{n} restart"
+msgid_plural "{n} restarts"
+msgstr[0] "{n} redémarrage"
+msgstr[1] "{n} redémarrages"
+
+msgid "PID {}"
+msgstr "PID {}"
+
+
+
+msgid "Restart"
+msgstr "Redémarrer"
+
+
+
+
+
+msgid "Services"
+msgstr "Services"
+
+msgid "List"
+msgstr "Liste"
+
+msgid "Cards"
+msgstr "Cartes"
+
+msgid "Connecting to the agent…"
+msgstr "Connexion à l'agent…"
+
+msgid "The agent is not running."
+msgstr "L'agent n'est pas lancé."
+
+msgid "Start agent"
+msgstr "Lancer l'agent"
+
+msgid "Language"
+msgstr "Langue"
+
+msgid "Appearance"
+msgstr "Apparence"
+
+msgid "System"
+msgstr "Système"
+
+msgid "Light"
+msgstr "Clair"
+
+msgid "Dark"
+msgstr "Sombre"
+
+
+msgid "running"
+msgstr "en marche"
+
+msgid "starting"
+msgstr "démarrage"
+
+msgid "stopping"
+msgstr "arrêt en cours"
+
+msgid "restarting soon"
+msgstr "redémarrage imminent"
+
+msgid "failed"
+msgstr "en échec"
+
+msgid "stopped"
+msgstr "arrêté"
+
+msgid "The agent speaks another protocol version. Update Ochre and the agent together."
+msgstr "L'agent utilise une autre version du protocole. Mettez à jour Ochre et l'agent ensemble."
+
+msgid "The agent does not know the request {}."
+msgstr "L'agent ne connaît pas la requête {}."
+
+msgid "The agent rejected the request: {}"
+msgstr "L'agent a refusé la requête : {}"
+
+msgid "No service or group named {}."
+msgstr "Aucun service ou groupe nommé {}."
+
+msgid "{} is already running."
+msgstr "{} est déjà en marche."
+
+msgid "No free port for {} (tried {})."
+msgstr "Aucun port libre pour {} (essayés : {})."
+
+msgid "nginx rejected the new configuration; the running one is unchanged. {}"
+msgstr "nginx a refusé la nouvelle configuration ; celle en service n'a pas changé. {}"
+
+msgid "{} cannot start: the Visual C++ runtime is missing."
+msgstr "{} ne peut pas démarrer : le runtime Visual C++ est absent."
+
+msgid "{} does not exist."
+msgstr "{} n'existe pas."
+
+msgid "The agent is already running."
+msgstr "L'agent est déjà lancé."
+
+msgid "The agent did not start: {}"
+msgstr "L'agent n'a pas démarré : {}"
+
+msgid "Cannot talk to the agent: {}"
+msgstr "Impossible de communiquer avec l'agent : {}"
+
+msgid "The agent failed: {}"
+msgstr "Erreur de l'agent : {}"
+
+msgid "Services running"
+msgstr "Services en marche"
+
+msgid "Need attention"
+msgstr "À surveiller"
+
+msgid "Active services"
+msgstr "Services actifs"
+
+msgid "No service is running."
+msgstr "Aucun service en marche."
+
+msgid "Nothing needs attention."
+msgstr "Rien à signaler."
+
+msgid "Open log"
+msgstr "Ouvrir le journal"
+
+msgid "Logs"
+msgstr "Journaux"
+
+msgid "All"
+msgstr "Tous"
+
+msgid "No log lines yet."
+msgstr "Aucune ligne pour le moment."
+
+msgid "Pick a service to follow its log."
+msgstr "Choisissez un service pour suivre son journal."
+
+msgid "Stop all"
+msgstr "Tout arrêter"
+
+msgid "Restart all"
+msgstr "Tout redémarrer"
+
+msgid "Start all"
+msgstr "Tout démarrer"
+
+msgid "Navigation"
+msgstr "Navigation"
+
+msgid "Sidebar"
+msgstr "Barre latérale"
+
+msgid "Top bar"
+msgstr "Barre du haut"
+
+msgid "Advanced"
+msgstr "Avancé"
+
+msgid "Show individual PHP processes"
+msgstr "Afficher chaque processus PHP"
+
+msgid "About"
+msgstr "À propos"
+
+msgid "Ochre Stack {}"
+msgstr "Ochre Stack {}"
+
+msgid "Ochre Stack {} (build {})"
+msgstr "Ochre Stack {} (build {})"
+
+msgid "agent {}"
+msgstr "agent {}"
+
+msgid "agent not running"
+msgstr "agent arrêté"
+
+msgid "© 2026 ItsGaiJ · GPL-3.0-or-later"
+msgstr "© 2026 ItsGaiJ · GPL-3.0-or-later"
+
+msgid "Version {}"
+msgstr "Version {}"
+
+msgid "Version {} · build {}"
+msgstr "Version {} · build {}"
+
+msgid "Minimize"
+msgstr "Réduire"
+
+msgid "Maximize"
+msgstr "Agrandir"
+
+msgid "Restore"
+msgstr "Niveau inférieur"
+
+msgid "Close"
+msgstr "Fermer"
+
+msgid "Service"
+msgstr "Service"
+
+msgid "Open in Logs"
+msgstr "Ouvrir dans Journaux"
+
+msgid "Close log"
+msgstr "Fermer le journal"
