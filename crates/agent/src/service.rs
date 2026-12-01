@@ -16,12 +16,14 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use crate::events::{Event, EventSender, ServiceState, Snapshot, wire_state};
+use crate::logs::Follower;
 use crate::ports::accepts_connection;
 use crate::process::{Spawner, start_log_writer};
 use crate::state::{StateSender, StateUpdate};
 
 const HEALTH_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 const STOP_COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
+const FOLLOW_INTERVAL: Duration = Duration::from_millis(500);
 
 /// How to ask a service to stop before killing it.
 #[derive(Debug, Clone)]
@@ -124,6 +126,9 @@ pub fn spawn_service(
     };
 
     let log = start_log_writer(spec.name.clone(), spec.log_file.clone(), ctx.events.clone());
+    for path in &spec.followed_logs {
+        follow_log(path.clone(), log.clone(), handle.status.clone());
+    }
     let actor = Actor {
         spec,
         graceful,
@@ -140,6 +145,43 @@ pub fn spawn_service(
     };
     tokio::spawn(actor.run(commands_rx));
     handle
+}
+
+/// Copies new lines of `path` into the service's log until the service task
+/// ends (its status channel closes).
+fn follow_log(path: PathBuf, log: mpsc::Sender<String>, mut status: watch::Receiver<Snapshot>) {
+    tokio::spawn(async move {
+        let mut follower = Follower::at_end(path);
+        let mut tick = tokio::time::interval(FOLLOW_INTERVAL);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut warned = false;
+        loop {
+            tokio::select! {
+                _ = tick.tick() => {}
+                changed = status.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                    continue;
+                }
+            }
+            match follower.read_new() {
+                Ok(lines) => {
+                    warned = false;
+                    for line in lines {
+                        if log.send(line).await.is_err() {
+                            return;
+                        }
+                    }
+                }
+                Err(err) if !warned => {
+                    tracing::warn!(%err, "cannot read a followed log");
+                    warned = true;
+                }
+                Err(_) => {}
+            }
+        }
+    });
 }
 
 #[derive(Debug, Clone, Copy)]

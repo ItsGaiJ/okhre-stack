@@ -43,6 +43,7 @@ pub fn php_member_spec(layout: &Layout, pool: &PhpPool, instance: u8, port: u16)
         cwd: php_dir,
         port,
         log_file: layout.php_log_file(pool.slot, instance),
+        followed_logs: Vec::new(),
         recycles: pool.max_requests > 0,
     }
 }
@@ -93,6 +94,7 @@ pub fn nginx_spec(layout: &Layout, nginx: &NginxConfig, port: u16) -> ServiceSpe
         cwd: layout.root().to_path_buf(),
         port,
         log_file: layout.nginx_log_file(),
+        followed_logs: vec![layout.nginx_error_log(), layout.nginx_access_log()],
         recycles: false,
     }
 }

@@ -52,9 +52,19 @@ impl Layout {
             .join(format!("{instance}.log"))
     }
 
-    /// nginx's console output; its own error.log and access.log sit next to it.
+    /// The nginx service's log: its console output, plus the lines the agent
+    /// follows in error.log and access.log, in the order they appeared.
     pub fn nginx_log_file(&self) -> PathBuf {
         self.root.join("logs").join("nginx").join("console.log")
+    }
+
+    pub fn nginx_error_log(&self) -> PathBuf {
+        self.root.join(Self::NGINX_ERROR_LOG_REL)
+    }
+
+    /// Where nginx.conf.j2 sends the access log.
+    pub fn nginx_access_log(&self) -> PathBuf {
+        self.root.join("logs").join("nginx").join("access.log")
     }
 
     /// nginx is always started with `-p <root>/ -e <this> -c <nginx_conf_rel>`.

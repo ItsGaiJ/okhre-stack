@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// More would only make a response huge; the GUI pages through events instead.
 pub const MAX_TAIL_LINES: usize = 10_000;
@@ -43,6 +43,68 @@ pub fn tail(path: &Path, lines: usize) -> std::io::Result<Vec<String>> {
     Ok(all[skip..].iter().map(|line| (*line).to_owned()).collect())
 }
 
+/// At most this much of a followed file is read per poll.
+const FOLLOW_CHUNK: u64 = 1024 * 1024;
+
+/// Reads the lines appended to a file another process writes (nginx's
+/// error.log and access.log).
+pub struct Follower {
+    path: PathBuf,
+    pos: u64,
+    partial: Vec<u8>,
+}
+
+impl Follower {
+    /// Starts at the current end: lines written before are not replayed.
+    pub fn at_end(path: PathBuf) -> Self {
+        let pos = std::fs::metadata(&path).map_or(0, |meta| meta.len());
+        Follower {
+            path,
+            pos,
+            partial: Vec::new(),
+        }
+    }
+
+    /// The complete lines added since the last call. A file that shrank was
+    /// truncated or replaced, and is read again from its start.
+    pub fn read_new(&mut self) -> std::io::Result<Vec<String>> {
+        let mut file = match std::fs::File::open(&self.path) {
+            Ok(file) => file,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                self.pos = 0;
+                self.partial.clear();
+                return Ok(Vec::new());
+            }
+            Err(err) => return Err(err),
+        };
+        let len = file.metadata()?.len();
+        if len < self.pos {
+            self.pos = 0;
+            self.partial.clear();
+        }
+        if len == self.pos {
+            return Ok(Vec::new());
+        }
+        file.seek(SeekFrom::Start(self.pos))?;
+        let mut chunk = Vec::new();
+        let read = file
+            .take((len - self.pos).min(FOLLOW_CHUNK))
+            .read_to_end(&mut chunk)?;
+        self.pos += read as u64;
+        self.partial.extend_from_slice(&chunk);
+
+        let Some(last) = self.partial.iter().rposition(|&b| b == b'\n') else {
+            return Ok(Vec::new());
+        };
+        let rest = self.partial.split_off(last + 1);
+        let complete = std::mem::replace(&mut self.partial, rest);
+        Ok(String::from_utf8_lossy(&complete)
+            .lines()
+            .map(str::to_owned)
+            .collect())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -69,6 +131,34 @@ mod tests {
         let lines = tail(&path, 3).unwrap();
         assert_eq!(lines, ["line 19997", "line 19998", "line 19999"]);
         assert_eq!(tail(&path, 20_000).unwrap().len(), MAX_TAIL_LINES);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_follower_reads_only_new_complete_lines() {
+        let path = file_with("follow", "old\n");
+        let mut follower = Follower::at_end(path.clone());
+        assert!(follower.read_new().unwrap().is_empty());
+
+        let append = |text: &str| {
+            use std::io::Write;
+            let mut file = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap();
+            file.write_all(text.as_bytes()).unwrap();
+        };
+        append("one\r\ntw");
+        assert_eq!(follower.read_new().unwrap(), ["one"]);
+        append("o\nthree\n");
+        assert_eq!(follower.read_new().unwrap(), ["two", "three"]);
+
+        std::fs::write(&path, "fresh\n").unwrap();
+        assert_eq!(follower.read_new().unwrap(), ["fresh"]);
+        std::fs::remove_file(&path).unwrap();
+        assert!(follower.read_new().unwrap().is_empty());
+        std::fs::write(&path, "again\n").unwrap();
+        assert_eq!(follower.read_new().unwrap(), ["again"]);
         std::fs::remove_file(path).unwrap();
     }
 
