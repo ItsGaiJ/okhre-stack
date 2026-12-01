@@ -15,7 +15,7 @@ ochre-core = { path = "crates/core" }
 ochre-platform = { path = "crates/platform" }
 ochre-proto = { path = "crates/proto" }
 
-# External crates (Phase 0 spec, Task 0). Ask the owner before adding to this list.
+# External crates (Phase 0 and Phase 1 specs, Task 0). Ask the owner before adding to this list.
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "process", "io-util", "sync", "time", "signal"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
@@ -35,6 +35,11 @@ windows = { version = "0.62", features = [
     "Win32_Security_Authorization",
     "Win32_System_Console",
     "Win32_System_Pipes",
+    "Win32_System_Com",
+    "Win32_UI_Shell",
+    "Win32_Security_Cryptography",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_Networking_WinSock",
 ] }
 # Software renderer only: it needs no GPU driver, so it runs on any machine,
 # including VMs and Remote Desktop.
@@ -47,7 +52,13 @@ slint = { version = "1.19", default-features = false, features = [
 ] }
 slint-build = "1.19"
 # reqwest 0.13 renamed the `rustls-tls` feature to `rustls`.
-reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream", "system-proxy"] }
+sha2 = "0.11"
+# Extraction only: PHP and nginx zips use deflate.
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+# Same crypto backend as reqwest's rustls (aws-lc-rs), instead of a second one (ring).
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+toml_edit = "0.25"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
