@@ -15,7 +15,7 @@ path = "src/main.rs"
 [dependencies]
 ochre-core.workspace = true
 ochre-platform.workspace = true
-ochre-proto.workspace = true
+ochre-proto = { workspace = true, features = ["client"] }
 tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true

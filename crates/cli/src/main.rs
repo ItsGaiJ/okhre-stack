@@ -7,7 +7,7 @@ mod client;
 mod output;
 
 use std::path::PathBuf;
-use std::process::{ExitCode, Stdio};
+use std::process::ExitCode;
 use std::time::{Duration, SystemTime};
 
 use clap::{Parser, Subcommand};
@@ -18,7 +18,7 @@ use ochre_proto::{
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::client::{Client, ClientError};
+use ochre_proto::client::ClientError;
 
 const AGENT_EXE: &str = "ochre-agent.exe";
 const START_TIMEOUT: Duration = Duration::from_secs(10);
@@ -153,7 +153,7 @@ async fn run(command: Command) -> Result<ExitCode, Failure> {
         Command::Agent(AgentCommand::Start { root }) => agent_start(root).await,
         Command::Agent(AgentCommand::Stop) => agent_stop().await,
         Command::Status { json } => {
-            let value = Client::connect().await?.call(Call::StatusList).await?;
+            let value = client::connect().await?.call(Call::StatusList).await?;
             if json {
                 print_json(&value);
             } else {
@@ -164,7 +164,7 @@ async fn run(command: Command) -> Result<ExitCode, Failure> {
         }
         Command::Start { name } => {
             let call = Call::ServiceStart(Target { name: name.clone() });
-            let started: Started = parse(Client::connect().await?.call(call).await?)?;
+            let started: Started = parse(client::connect().await?.call(call).await?)?;
             print_names(
                 "Started",
                 &started.started,
@@ -174,18 +174,18 @@ async fn run(command: Command) -> Result<ExitCode, Failure> {
         }
         Command::Stop { name } => {
             let call = Call::ServiceStop(Target { name });
-            let stopped: Stopped = parse(Client::connect().await?.call(call).await?)?;
+            let stopped: Stopped = parse(client::connect().await?.call(call).await?)?;
             print_names("Stopped", &stopped.stopped, "Nothing to stop.");
             Ok(ExitCode::SUCCESS)
         }
         Command::Restart { name } => {
             let call = Call::ServiceRestart(Target { name });
-            let restarted: Restarted = parse(Client::connect().await?.call(call).await?)?;
+            let restarted: Restarted = parse(client::connect().await?.call(call).await?)?;
             print_names("Restarted", &restarted.restarted, "Nothing restarted.");
             Ok(ExitCode::SUCCESS)
         }
         Command::Reload => {
-            Client::connect().await?.call(Call::ConfigReload).await?;
+            client::connect().await?.call(Call::ConfigReload).await?;
             println!("Configuration reloaded.");
             Ok(ExitCode::SUCCESS)
         }
@@ -219,7 +219,7 @@ fn print_names(verb: &str, names: &[String], when_empty: &str) {
 }
 
 async fn logs(service: String, lines: u32, follow: bool, json: bool) -> Result<ExitCode, Failure> {
-    let mut client = Client::connect().await?;
+    let mut client = client::connect().await?;
     if follow {
         // Subscribed before the tail is read, so no line falls in between; a
         // line written in that instant may show twice.
@@ -248,7 +248,7 @@ async fn logs(service: String, lines: u32, follow: bool, json: bool) -> Result<E
     }
     loop {
         let event = tokio::select! {
-            event = client.next_event() => event?,
+            event = client.next_event() => event,
             _ = tokio::signal::ctrl_c() => return Ok(ExitCode::SUCCESS),
         };
         match event {
@@ -322,7 +322,7 @@ async fn agent_run(root: Option<PathBuf>, verbose: bool) -> Result<ExitCode, Fai
 }
 
 async fn agent_start(root: Option<PathBuf>) -> Result<ExitCode, Failure> {
-    match Client::connect().await {
+    match client::connect().await {
         Ok(_) => {
             println!("The agent is already running.");
             return Ok(ExitCode::SUCCESS);
@@ -331,32 +331,12 @@ async fn agent_start(root: Option<PathBuf>) -> Result<ExitCode, Failure> {
         Err(err) => return Err(err.into()),
     }
     let exe = agent_exe()?;
-    ochre_platform::launch::keep_std_handles_private();
-    let spawn = |breakaway: bool| {
-        let mut cmd = std::process::Command::new(&exe);
-        cmd.args(agent_args(root.clone(), false))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        ochre_platform::launch::detach(&mut cmd, breakaway);
-        cmd.spawn()
-    };
-    let mut child = match spawn(true) {
-        Ok(child) => child,
-        // The job this console runs in does not allow breakaway.
-        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => spawn(false)
-            .map_err(|err| Failure::Local(format!("cannot start {}: {err}", exe.display())))?,
-        Err(err) => {
-            return Err(Failure::Local(format!(
-                "cannot start {}: {err}",
-                exe.display()
-            )));
-        }
-    };
+    let mut child = ochre_platform::launch::spawn_detached(&exe, &agent_args(root, false))
+        .map_err(|err| Failure::Local(format!("cannot start {}: {err}", exe.display())))?;
 
     let deadline = tokio::time::Instant::now() + START_TIMEOUT;
     loop {
-        match Client::connect().await {
+        match client::connect().await {
             Ok(_) => {
                 println!("Agent started (PID {}).", child.id());
                 return Ok(ExitCode::SUCCESS);
@@ -380,7 +360,7 @@ async fn agent_start(root: Option<PathBuf>) -> Result<ExitCode, Failure> {
 }
 
 async fn agent_stop() -> Result<ExitCode, Failure> {
-    let mut client = Client::connect().await?;
+    let mut client = client::connect().await?;
     client.call(Call::AgentShutdown).await?;
     if tokio::time::timeout(STOP_TIMEOUT, client.closed())
         .await

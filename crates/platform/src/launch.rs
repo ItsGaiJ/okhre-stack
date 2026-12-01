@@ -2,8 +2,10 @@
 
 //! Starting a process that must outlive the command that launched it.
 
+use std::ffi::OsString;
 use std::os::windows::process::CommandExt;
-use std::process::Command;
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
 
 use windows::Win32::Foundation::{HANDLE_FLAG_INHERIT, HANDLE_FLAGS, SetHandleInformation};
 use windows::Win32::System::Console::{
@@ -13,6 +15,25 @@ use windows::Win32::System::Threading::{
     CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS,
 };
 
+/// Starts `exe` with no console and no stdio, outside the launcher's job when
+/// that job allows it.
+pub fn spawn_detached(exe: &Path, args: &[OsString]) -> std::io::Result<Child> {
+    keep_std_handles_private();
+    let spawn = |breakaway: bool| {
+        let mut cmd = Command::new(exe);
+        cmd.args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        detach(&mut cmd, breakaway);
+        cmd.spawn()
+    };
+    match spawn(true) {
+        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => spawn(false),
+        other => other,
+    }
+}
+
 /// No console and its own process group, so the launcher's console and its
 /// Ctrl+C never reach it. With `breakaway`, it also leaves the launcher's job:
 /// some terminals and IDEs kill everything in their job when they close.
@@ -20,7 +41,7 @@ use windows::Win32::System::Threading::{
 ///
 /// Call [`keep_std_handles_private`] first: std passes every inheritable
 /// handle to the child, whatever its own stdio is.
-pub fn detach(cmd: &mut Command, breakaway: bool) {
+fn detach(cmd: &mut Command, breakaway: bool) {
     let mut flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW;
     if breakaway {
         flags |= CREATE_BREAKAWAY_FROM_JOB;
@@ -31,7 +52,7 @@ pub fn detach(cmd: &mut Command, breakaway: bool) {
 /// Stops this process's stdin, stdout and stderr from being inherited. A
 /// detached child holding them would keep the caller's pipes open, and a
 /// script reading our output would wait until that child exits.
-pub fn keep_std_handles_private() {
+fn keep_std_handles_private() {
     for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
         // SAFETY: GetStdHandle only reads the process's standard handle table.
         let Ok(handle) = (unsafe { GetStdHandle(which) }) else {
