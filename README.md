@@ -83,7 +83,11 @@ cargo build --workspace
 | `ochre logs <service> [-n 100] [-f] [--json]` | Last lines of a service's log; `-f` keeps following. nginx's log includes its `error.log` and `access.log` lines. |
 
 The root can also come from the `OCHRE_ROOT` environment variable. Exit codes:
-0 success, 1 error reported by the agent, 2 agent not running, 3 usage error.
+0 success, 1 error reported by the agent, 2 agent not running (or its pipe belongs to
+another Windows user), 3 usage error.
+
+When the agent cannot start, `ochre agent start` and the window's *Start agent* say
+why; for a broken `app.toml`, with the file, the line and the key.
 
 `.\target\debug\ochre-gui.exe` opens the window. It connects to the running agent, or
 offers to start it (the agent then reads its root from `OCHRE_ROOT` or its own folder).
