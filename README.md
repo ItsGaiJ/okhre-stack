@@ -14,6 +14,9 @@ What works today:
   it when it dies (Windows Job Object).
 - nginx config generated from templates, checked with `nginx -t` before it replaces
   the running one.
+- PHP versions downloaded from php.net (`ochre php install 8.4`), checked against the
+  published SHA-256, updated with an automatic rollback when the new build does not start,
+  and builds placed by hand under `bin\php\` picked up as they are.
 - A per-user named pipe speaking newline-delimited JSON, and the `ochre` command-line
   client on top of it.
 - A small Slint window (`ochre-gui`) with its own title bar: an overview of what runs, a
@@ -22,8 +25,8 @@ What works today:
   line tagged by its process, and a button to start the agent. Sidebar or top bar, English
   and French, light and dark.
 
-Not there yet: downloads (binaries are placed by hand), MySQL and the other services,
-the tray icon.
+Not there yet: nginx downloads (nginx is placed by hand), projects, MySQL and the other
+services, the tray icon.
 
 ## Requirements
 
@@ -33,13 +36,15 @@ the tray icon.
 
 ## Setting up a root folder
 
-Everything Ochre writes stays in one root folder. Place the official zips by hand:
+Everything Ochre writes stays in one root folder. On first start the agent writes a
+commented `etc\app.toml`. Install PHP with `ochre php install 8.4`; nginx is still placed
+by hand:
 
 ```
 D:\ochre-dev\
   bin\nginx\1.30.8\        nginx.exe from the nginx.org zip
-  bin\php\8.4.28\          php-cgi.exe from the php.net zip (x64, Non Thread Safe)
-  etc\app.toml             written by you, see below
+  bin\php\8.4.29\          installed by `ochre php install` (or a php.net zip, x64 NTS, unpacked by hand)
+  etc\app.toml
 ```
 
 `etc\app.toml`:
@@ -49,10 +54,10 @@ D:\ochre-dev\
 path = "bin/nginx/1.30.8"
 http_port = 80            # falls back to 15080 when 80 is taken
 
-[php."8.4"]
-path = "bin/php/8.4.28"
+[php."8.4"]               # optional, only to change the defaults
 instances = 3             # php-cgi processes behind nginx
 max_requests = 0          # 0: never recycle
+hold = false              # true: `ochre php update` leaves 8.4 alone
 
 [[site]]
 name   = "myapp"
@@ -61,8 +66,10 @@ domain = "localhost"
 php    = "8.4"
 ```
 
-The agent creates the rest (`etc\nginx`, `etc\php\8.4\php.ini`, `logs`, `run`, `temp`)
-on first start. Every service binds 127.0.0.1 only.
+A PHP version runs while a site uses it. The agent creates the rest (`etc\nginx`,
+`etc\php\8.4\php.ini`, `logs`, `run`, `temp`, `downloads`) on first start. Every service
+binds 127.0.0.1 only. A Phase 0 `app.toml` with `path` under `[php."8.4"]` is refused:
+remove that line, and the folder in `bin\php\` is found on its own.
 
 ## Using it
 
@@ -81,6 +88,13 @@ cargo build --workspace
 | `ochre start \| stop \| restart <name>` | A service (`php84-2`), a group (`php84`) or `all`. |
 | `ochre reload` | Re-reads `etc\app.toml` and applies it without a full restart. |
 | `ochre logs <service> [-n 100] [-f] [--json]` | Last lines of a service's log; `-f` keeps following. nginx's log includes its `error.log` and `access.log` lines. |
+| `ochre php list [--json]` | Installed PHP versions: active patch, other patches, previous, used by. |
+| `ochre php available [--all] [--json]` | What php.net offers, with each version's support state. |
+| `ochre php install <8.4\|8.4.29> [--unverified]` | Downloads, verifies and registers PHP. Old patches have no published checksum and need `--unverified`. |
+| `ochre php update <8.4> [--unverified]` | Installs the newest patch and switches to it; rolls back when it does not start. The old patch stays 7 days. |
+| `ochre php rollback <8.4>` | Switches back to the patch active before the last update. |
+| `ochre php remove <8.4>` | Uninstalls a version no site uses; folders placed by hand are left on disk. |
+| `ochre rescan [--json]` | Registers builds copied into `bin\php\` by hand. |
 
 The root can also come from the `OCHRE_ROOT` environment variable. Exit codes:
 0 success, 1 error reported by the agent, 2 agent not running (or its pipe belongs to
