@@ -4,8 +4,9 @@
 //! what changed to the window. It never touches Slint types itself; see
 //! `view` for that.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
+use ochre_core::layout::{Layout, agent_root};
 use ochre_proto::client::{Caller, Client, ClientError};
 use ochre_proto::{
     Call, ErrorBody, ErrorCode, Event, Hello, LogLines, LogsTail, PROTOCOL_VERSION, ServiceStatus,
@@ -252,6 +253,12 @@ impl Backend {
                 return None;
             }
         };
+        // Started without --root, the agent takes OCHRE_ROOT or its own folder.
+        let startup_error = exe
+            .parent()
+            .and_then(|dir| agent_root(None, dir).ok())
+            .map(|root| Layout::new(root).startup_error_file());
+        let launched = SystemTime::now();
         let mut child = match ochre_platform::launch::spawn_detached(&exe, &[]) {
             Ok(child) => child,
             Err(err) => {
@@ -270,7 +277,13 @@ impl Backend {
                 }
             }
             if let Ok(Some(status)) = child.try_wait() {
-                self.ui.notice(failed(status.to_string()));
+                let saved = startup_error
+                    .as_deref()
+                    .and_then(|path| ochre_proto::read_startup_error(path, launched));
+                self.ui.notice(match saved {
+                    Some(body) => agent_notice(&body),
+                    None => failed(status.to_string()),
+                });
                 return None;
             }
             if tokio::time::Instant::now() >= deadline {

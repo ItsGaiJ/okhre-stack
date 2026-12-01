@@ -6,6 +6,9 @@
 #[cfg(all(feature = "client", windows))]
 pub mod client;
 
+use std::path::Path;
+use std::time::SystemTime;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -374,6 +377,27 @@ impl ErrorBody {
     }
 }
 
+/// An agent that stops during startup cannot answer on the pipe, so it leaves
+/// its error in `run/startup-error.json` for the client that launched it.
+/// Written through a temp file, so a reader never sees half of it.
+pub fn write_startup_error(path: &Path, error: &ErrorBody) -> std::io::Result<()> {
+    let partial = path.with_extension("json.partial");
+    std::fs::write(&partial, to_line(error))?;
+    std::fs::rename(&partial, path)
+}
+
+/// The startup error of an agent launched at `launched`; an older file is
+/// from an earlier run and is ignored.
+pub fn read_startup_error(path: &Path, launched: SystemTime) -> Option<ErrorBody> {
+    let modified = std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()?;
+    if modified < launched {
+        return None;
+    }
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
 fn to_line(value: &impl Serialize) -> String {
     // Serialising these types cannot fail: every map key is a string.
     serde_json::to_string(value).unwrap_or_default()
@@ -655,6 +679,22 @@ mod tests {
         for (code, name) in codes {
             assert_eq!(serde_json::to_value(code).unwrap(), name);
         }
+    }
+
+    #[test]
+    fn startup_errors_are_read_only_when_new() {
+        let dir = std::env::temp_dir().join(format!("ochre-startup-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("startup-error.json");
+        let before = SystemTime::now() - std::time::Duration::from_secs(5);
+        assert_eq!(read_startup_error(&path, before), None);
+
+        let error = ErrorBody::new(ErrorCode::ConfigInvalid).with("reason", "syntax");
+        write_startup_error(&path, &error).unwrap();
+        assert_eq!(read_startup_error(&path, before), Some(error));
+        let later = SystemTime::now() + std::time::Duration::from_secs(5);
+        assert_eq!(read_startup_error(&path, later), None);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

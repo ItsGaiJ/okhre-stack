@@ -11,6 +11,17 @@ pub struct Layout {
     root: PathBuf,
 }
 
+/// The root the agent uses: `explicit` (`--root`), else `OCHRE_ROOT`, else
+/// `agent_dir`, the folder holding the agent's exe. Clients that launch the
+/// agent call it too, to find the agent's startup error.
+pub fn agent_root(explicit: Option<PathBuf>, agent_dir: &Path) -> std::io::Result<PathBuf> {
+    let root = explicit
+        .or_else(|| std::env::var_os("OCHRE_ROOT").map(PathBuf::from))
+        .unwrap_or_else(|| agent_dir.to_path_buf());
+    // Not canonicalize(): its \\?\ prefix breaks nginx paths.
+    std::path::absolute(root)
+}
+
 impl Layout {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Layout { root: root.into() }
@@ -31,6 +42,10 @@ impl Layout {
 
     pub fn state_file(&self) -> PathBuf {
         self.root.join("run").join("state.json")
+    }
+
+    pub fn startup_error_file(&self) -> PathBuf {
+        self.root.join("run").join("startup-error.json")
     }
 
     pub fn agent_log_dir(&self) -> PathBuf {

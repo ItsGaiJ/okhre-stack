@@ -11,6 +11,7 @@ use std::process::ExitCode;
 use std::time::{Duration, SystemTime};
 
 use clap::{Parser, Subcommand};
+use ochre_core::layout::{Layout, agent_root};
 use ochre_platform::launch::ProcessWatch;
 use ochre_proto::{
     Call, DEFAULT_TAIL_LINES, Event, LogLines, LogsTail, Restarted, ServiceStatus, Started,
@@ -342,6 +343,11 @@ async fn agent_start(root: Option<PathBuf>) -> Result<ExitCode, Failure> {
         Err(err) => return Err(err.into()),
     }
     let exe = agent_exe()?;
+    let agent_dir = exe.parent().unwrap_or(&exe).to_path_buf();
+    let startup_error = agent_root(root.clone(), &agent_dir)
+        .ok()
+        .map(|root| Layout::new(root).startup_error_file());
+    let launched = SystemTime::now();
     let mut child = ochre_platform::launch::spawn_detached(&exe, &agent_args(root, false))
         .map_err(|err| Failure::Local(format!("cannot start {}: {err}", exe.display())))?;
 
@@ -356,6 +362,12 @@ async fn agent_start(root: Option<PathBuf>) -> Result<ExitCode, Failure> {
             Err(err) => return Err(err.into()),
         }
         if let Ok(Some(status)) = child.try_wait() {
+            if let Some(error) = startup_error
+                .as_deref()
+                .and_then(|path| ochre_proto::read_startup_error(path, launched))
+            {
+                return Err(Failure::Agent(error));
+            }
             return Err(Failure::Local(format!(
                 "the agent exited during startup ({status}); its log is in the logs folder of the root"
             )));

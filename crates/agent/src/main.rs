@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, anyhow};
 use clap::Parser;
-use ochre_core::layout::Layout;
+use ochre_core::layout::{Layout, agent_root};
 use ochre_platform::pipe::{PipeAcl, current_user_sid};
 use ochre_platform::{Native, Platform};
 use tokio::sync::Notify;
@@ -26,6 +26,7 @@ use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
+use crate::error::error_body;
 use crate::process::{Containment, Spawner};
 use crate::server::Api;
 use crate::supervisor::{ALL, Supervisor};
@@ -70,10 +71,18 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let startup_error = layout.startup_error_file();
     match runtime.block_on(run(layout)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             tracing::error!("{err:#}");
+            let written = startup_error
+                .parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| ochre_proto::write_startup_error(&startup_error, &error_body(&err)));
+            if let Err(write_err) = written {
+                tracing::warn!(%write_err, path = %startup_error.display(), "cannot save the startup error");
+            }
             ExitCode::FAILURE
         }
     }
@@ -88,6 +97,7 @@ async fn run(layout: Layout) -> anyhow::Result<()> {
     let pipe_name = ochre_proto::pipe_name(&sid);
     let acl = PipeAcl::current_user_only(&sid).context("cannot build the pipe ACL")?;
     let first_pipe = server::claim(&acl, &pipe_name)?;
+    let _ = std::fs::remove_file(layout.startup_error_file());
     let platform = contain_children()?;
     let spawner = Spawner {
         platform: platform.0,
@@ -128,16 +138,11 @@ async fn run(layout: Layout) -> anyhow::Result<()> {
 }
 
 fn resolve_root(arg: Option<PathBuf>) -> anyhow::Result<PathBuf> {
-    let root = match arg.or_else(|| std::env::var_os("OCHRE_ROOT").map(PathBuf::from)) {
-        Some(root) => root,
-        None => std::env::current_exe()
-            .context("cannot locate the agent executable")?
-            .parent()
-            .map(PathBuf::from)
-            .ok_or_else(|| anyhow!("the agent executable has no parent folder"))?,
-    };
-    // Not canonicalize(): its \\?\ prefix breaks nginx paths.
-    std::path::absolute(&root).with_context(|| format!("invalid root {}", root.display()))
+    let exe = std::env::current_exe().context("cannot locate the agent executable")?;
+    let dir = exe
+        .parent()
+        .ok_or_else(|| anyhow!("the agent executable has no parent folder"))?;
+    agent_root(arg, dir).context("invalid root folder")
 }
 
 fn init_logging(
