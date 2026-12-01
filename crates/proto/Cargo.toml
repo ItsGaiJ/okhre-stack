@@ -15,10 +15,11 @@ thiserror.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 tokio = { workspace = true, optional = true }
+ochre-platform = { workspace = true, optional = true }
 
 [features]
 # The pipe client used by the CLI and the GUI.
-client = ["dep:tokio"]
+client = ["dep:tokio", "dep:ochre-platform"]
 
 [lints]
 workspace = true

@@ -11,6 +11,7 @@ use std::process::ExitCode;
 use std::time::{Duration, SystemTime};
 
 use clap::{Parser, Subcommand};
+use ochre_platform::launch::ProcessWatch;
 use ochre_proto::{
     Call, DEFAULT_TAIL_LINES, Event, LogLines, LogsTail, Restarted, ServiceStatus, Started,
     Stopped, Subscribe, Target, Topic,
@@ -361,11 +362,30 @@ async fn agent_start(root: Option<PathBuf>) -> Result<ExitCode, Failure> {
 
 async fn agent_stop() -> Result<ExitCode, Failure> {
     let mut client = client::connect().await?;
+    // The pipe closes slightly before the process ends and releases its job
+    // object; an `agent start` in between would fail. Opened before the
+    // shutdown so the ID cannot be reused meanwhile.
+    // Without a watch, the closed pipe is all there is to wait for.
+    let watch = client
+        .server_pid()
+        .and_then(|pid| ProcessWatch::open(pid).ok().flatten());
+    let deadline = tokio::time::Instant::now() + STOP_TIMEOUT;
     client.call(Call::AgentShutdown).await?;
-    if tokio::time::timeout(STOP_TIMEOUT, client.closed())
+    let closed = tokio::time::timeout_at(deadline, client.closed())
         .await
-        .is_err()
-    {
+        .is_ok();
+    let exited = closed
+        && match watch {
+            Some(watch) => {
+                let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+                tokio::task::spawn_blocking(move || watch.wait(left))
+                    .await
+                    .map_err(|err| Failure::Local(err.to_string()))?
+                    .map_err(|err| Failure::Local(err.to_string()))?
+            }
+            None => true,
+        };
+    if !exited {
         return Err(Failure::Local(format!(
             "the agent did not exit within {} s",
             STOP_TIMEOUT.as_secs()

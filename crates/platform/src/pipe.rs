@@ -3,8 +3,9 @@
 //! The agent's named pipe, readable and writable by the current user only.
 
 use std::ffi::c_void;
+use std::os::windows::io::AsRawHandle;
 
-use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
+use tokio::net::windows::named_pipe::{NamedPipeClient, NamedPipeServer, ServerOptions};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
 use windows::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -13,6 +14,7 @@ use windows::Win32::Security::{
     GetTokenInformation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
     TokenUser,
 };
+use windows::Win32::System::Pipes::GetNamedPipeServerProcessId;
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::core::{HSTRING, PWSTR};
 
@@ -76,6 +78,16 @@ fn token_user_sid(token: HANDLE) -> Result<String, PlatformError> {
         call: "ConvertSidToStringSidW",
         source: std::io::Error::other(err),
     })
+}
+
+/// The ID of the process serving the other end of `pipe`.
+pub fn server_process_id(pipe: &NamedPipeClient) -> Result<u32, PlatformError> {
+    let mut pid = 0u32;
+    // SAFETY: the handle belongs to `pipe`, which outlives the call; `pid`
+    // receives the ID.
+    unsafe { GetNamedPipeServerProcessId(HANDLE(pipe.as_raw_handle()), &mut pid) }
+        .map_err(os_error("GetNamedPipeServerProcessId"))?;
+    Ok(pid)
 }
 
 /// Security descriptor `D:P(A;;GA;;;<user SID>)`: only the current user may

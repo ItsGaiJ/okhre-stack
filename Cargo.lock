@@ -3506,6 +3506,7 @@ dependencies = [
 name = "ochre-proto"
 version = "0.0.1"
 dependencies = [
+ "ochre-platform",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

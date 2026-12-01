@@ -47,6 +47,7 @@ pub struct Client {
     caller: Caller,
     events: mpsc::UnboundedReceiver<Event>,
     hello: HelloResult,
+    server_pid: Option<u32>,
 }
 
 impl Client {
@@ -68,6 +69,7 @@ impl Client {
                 Err(err) => return Err(ClientError::Connection(format!("{pipe_name}: {err}"))),
             }
         };
+        let server_pid = ochre_platform::pipe::server_process_id(&pipe).ok();
         let (read, write) = tokio::io::split(pipe);
         let waiters = Arc::new(Waiters::default());
         let (events_tx, events) = mpsc::unbounded_channel();
@@ -84,11 +86,17 @@ impl Client {
             caller,
             events,
             hello,
+            server_pid,
         })
     }
 
     pub fn hello(&self) -> &HelloResult {
         &self.hello
+    }
+
+    /// The agent's process ID, as Windows reports it for the pipe.
+    pub fn server_pid(&self) -> Option<u32> {
+        self.server_pid
     }
 
     pub fn caller(&self) -> Caller {
