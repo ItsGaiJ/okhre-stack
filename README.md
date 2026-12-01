@@ -22,7 +22,7 @@ What works today:
   and French, light and dark.
 
 Not there yet: downloads (binaries are placed by hand), MySQL and the other services,
-saved GUI settings, the tray icon.
+the tray icon.
 
 ## Requirements
 
@@ -86,7 +86,9 @@ The root can also come from the `OCHRE_ROOT` environment variable. Exit codes:
 
 `.\target\debug\ochre-gui.exe` opens the window. It connects to the running agent, or
 offers to start it (the agent then reads its root from `OCHRE_ROOT` or its own folder).
-Closing the window leaves the agent and its services running.
+Closing the window leaves the agent and its services running. The window's own settings
+(language, appearance, navigation, list or cards, advanced) are kept per Windows user in
+`%APPDATA%\Ochre Stack\gui.toml`, the one file Ochre writes outside the root folder.
 
 ## Development
 
