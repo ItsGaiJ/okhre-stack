@@ -17,7 +17,7 @@ use tokio::time::Instant;
 
 use crate::events::{Event, EventSender, ServiceState, Snapshot, wire_state};
 use crate::logs::Follower;
-use crate::ports::accepts_connection;
+use crate::ports::{accepts_connection, probe};
 use crate::process::{Spawner, start_log_writer};
 use crate::state::{StateSender, StateUpdate};
 
@@ -279,11 +279,12 @@ impl Actor {
                 }
             }
             Timer::HealthCheck => {
-                let input = if accepts_connection(self.spec.port, HEALTH_PROBE_TIMEOUT).await {
-                    Input::HealthPassed
-                } else {
-                    tracing::warn!(service = %self.spec.name, "health check failed");
-                    Input::HealthFailed
+                let input = match probe(self.spec.port, HEALTH_PROBE_TIMEOUT).await {
+                    Ok(()) => Input::HealthPassed,
+                    Err(err) => {
+                        tracing::warn!(service = %self.spec.name, port = self.spec.port, %err, "health check failed");
+                        Input::HealthFailed
+                    }
                 };
                 self.apply(input).await;
             }

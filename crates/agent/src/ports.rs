@@ -8,13 +8,18 @@ use tokio::net::TcpStream;
 
 const BUSY_PROBE_TIMEOUT: Duration = Duration::from_millis(200);
 
-/// True when something accepts TCP connections on 127.0.0.1:`port`.
+/// Connects to 127.0.0.1:`port`; a timeout is reported as `TimedOut`.
 /// A refused connect can take ~1 s on Windows (SYN retries), hence the timeout.
+pub async fn probe(port: u16, timeout: Duration) -> std::io::Result<()> {
+    match tokio::time::timeout(timeout, TcpStream::connect((Ipv4Addr::LOCALHOST, port))).await {
+        Ok(connected) => connected.map(drop),
+        Err(_) => Err(std::io::ErrorKind::TimedOut.into()),
+    }
+}
+
+/// True when something accepts TCP connections on 127.0.0.1:`port`.
 pub async fn accepts_connection(port: u16, timeout: Duration) -> bool {
-    matches!(
-        tokio::time::timeout(timeout, TcpStream::connect((Ipv4Addr::LOCALHOST, port))).await,
-        Ok(Ok(_))
-    )
+    probe(port, timeout).await.is_ok()
 }
 
 /// A port is free when we can bind it on 127.0.0.1 and nobody answers on it.
