@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use slint_build::{CompilerConfiguration, DefaultTranslationContext};
+use slint_build::{CompilerConfiguration, DefaultTranslationContext, EmbedResourcesKind};
 
 fn main() {
     build_id();
@@ -8,7 +8,9 @@ fn main() {
     // its translation.
     let config = CompilerConfiguration::new()
         .with_bundled_translations("lang")
-        .with_default_translation_context(DefaultTranslationContext::None);
+        .with_default_translation_context(DefaultTranslationContext::None)
+        // The fonts go into the exe as they are, with every glyph.
+        .embed_resources(EmbedResourcesKind::EmbedFiles);
     slint_build::compile_with_config("ui/app-window.slint", config)
         .expect("failed to compile ui/app-window.slint");
 }

@@ -8,6 +8,10 @@ import { Overview } from "overview.slint";
 import { Services } from "services.slint";
 import { Logs } from "logs.slint";
 import { Settings } from "settings.slint";
+// Inter, under the SIL Open Font License (fonts/OFL.txt).
+import "../fonts/Inter-Regular.ttf";
+import "../fonts/Inter-Medium.ttf";
+import "../fonts/Inter-SemiBold.ttf";
 
 export { Theme, Texts, Tone, SvcState, Member }
 
@@ -49,6 +53,7 @@ export component AppWindow inherits Window {
     preferred-height: 480px;
     background: Theme.window;
     default-font-size: Theme.font-body;
+    default-font-family: Theme.font-ui;
     // Our own title bar, so the name shows once and the bar follows the
     // app's light or dark theme.
     no-frame: true;
