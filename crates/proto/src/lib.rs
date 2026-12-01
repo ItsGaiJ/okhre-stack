@@ -3,6 +3,9 @@
 //! Protocol types (requests, responses, events, error codes) exchanged over
 //! the agent's named pipe as newline-delimited JSON: one object per line.
 
+#[cfg(all(feature = "client", windows))]
+pub mod client;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
