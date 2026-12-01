@@ -11,7 +11,7 @@ use std::time::Duration;
 use common::Client;
 use ochre_proto::{
     Call, ErrorCode, Event, Hello, LogsTail, Outcome, ServerMessage, ServiceState, ServiceStatus,
-    Subscribe, Target, Topic,
+    SlotParams, Subscribe, Target, Tool, ToolParams, Topic,
 };
 use serde_json::Value;
 
@@ -101,6 +101,32 @@ async fn every_method_answers() {
     assert_eq!(started["started"], serde_json::json!(["php84-3"]));
     let restarted = result(client.call(Call::ServiceRestart(target("php84-3"))).await);
     assert_eq!(restarted["restarted"], serde_json::json!(["php84-3"]));
+
+    let slots = result(
+        client
+            .call(Call::SlotList(ToolParams { tool: Tool::Php }))
+            .await,
+    );
+    assert_eq!(slots["slots"][0]["slot"], "8.4");
+    let php = |slot: &str| SlotParams {
+        tool: Tool::Php,
+        slot: slot.to_owned(),
+        unverified: false,
+    };
+    let outcome = client.call(Call::SlotRemove(php("8.4"))).await;
+    assert_eq!(error_code(&outcome), ErrorCode::SlotInUse);
+    let outcome = client.call(Call::SlotRollback(php("7.0"))).await;
+    assert_eq!(error_code(&outcome), ErrorCode::SlotNotFound);
+    let outcome = client
+        .call(Call::SlotList(ToolParams { tool: Tool::Nginx }))
+        .await;
+    assert!(matches!(outcome, Outcome::Result(_)));
+    let outcome = client
+        .call(Call::SlotAvailable(ToolParams { tool: Tool::Nginx }))
+        .await;
+    assert_eq!(error_code(&outcome), ErrorCode::InvalidParams);
+    let rescanned = result(client.call(Call::SlotRescan).await);
+    assert_eq!(rescanned["added"], serde_json::json!([]));
 
     client.send_line(r#"{"id":90,"method":"nope"}"#).await;
     client.send_line("{broken").await;

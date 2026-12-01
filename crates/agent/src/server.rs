@@ -20,6 +20,7 @@ use tokio::sync::{Notify, broadcast, mpsc};
 use tokio::task::JoinHandle;
 
 use crate::error::{AgentError, error_body};
+use crate::installer::Installer;
 use crate::logs;
 use crate::setup;
 use crate::supervisor::Supervisor;
@@ -30,6 +31,7 @@ const OUTBOX: usize = 256;
 
 pub struct Api {
     pub supervisor: Arc<Supervisor>,
+    pub installer: Arc<Installer>,
     pub layout: Layout,
     pub shutdown: Arc<Notify>,
 }
@@ -239,6 +241,19 @@ impl Api {
                 self.shutdown.notify_one();
                 serde_json::to_value(Empty {})
             }
+            Call::SlotList(params) => serde_json::to_value(self.installer.list(params.tool).await?),
+            Call::SlotAvailable(params) => {
+                serde_json::to_value(self.installer.available(params.tool).await?)
+            }
+            Call::SlotInstall(params) => {
+                serde_json::to_value(self.installer.install(params).await?)
+            }
+            Call::SlotUpdate(params) => serde_json::to_value(self.installer.update(params).await?),
+            Call::SlotRollback(params) => {
+                serde_json::to_value(self.installer.rollback(params).await?)
+            }
+            Call::SlotRemove(params) => serde_json::to_value(self.installer.remove(params).await?),
+            Call::SlotRescan => serde_json::to_value(self.installer.rescan().await?),
         };
         Ok(value?)
     }

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod download;
 mod error;
 mod events;
+mod extract;
+mod installer;
 mod logs;
 mod nginx_config;
 mod ports;
@@ -27,9 +30,10 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
 use crate::error::error_body;
+use crate::installer::{Installer, SlotStore};
 use crate::process::{Containment, Spawner};
 use crate::server::Api;
-use crate::supervisor::{ALL, Preflight, Supervisor};
+use crate::supervisor::{ALL, Desired, Preflight, Supervisor};
 
 #[derive(Debug, Parser)]
 #[command(name = "ochre-agent", version, about = "Ochre Stack agent")]
@@ -104,14 +108,44 @@ async fn run(layout: Layout) -> anyhow::Result<()> {
         containment: platform.1,
     };
 
-    let config = setup::load_config(&layout)?;
-    setup::prepare(&layout, &config)?;
+    let config = setup::load_or_create_config(&layout)?;
+    let loaded = state::load(&layout.state_file());
+    let state = state::start_writer(layout.state_file());
+    // A Phase 0 state file has no slots: the rescan rebuilds them from bin/.
+    let store = SlotStore::new(loaded.slots.unwrap_or_default(), state.clone());
+    installer::clean_up(&layout, &store);
+    let rescanned = installer::rescan(&layout, spawner, &store).await;
+
+    let desired = Desired::new(&layout, &config, &store.snapshot());
+    setup::prepare(&layout, &desired.pools)?;
     let preflight = Preflight::default();
-    preflight.check(&layout, &config, spawner).await?;
-    let supervisor = Arc::new(Supervisor::build(layout.clone(), config, spawner, preflight).await?);
+    preflight
+        .check(&desired.pools, desired.nginx_dir.as_deref(), spawner)
+        .await?;
+    let supervisor = Arc::new(
+        Supervisor::build(
+            layout.clone(),
+            config,
+            desired,
+            &loaded.ports,
+            spawner,
+            state,
+            preflight,
+            store.clone(),
+        )
+        .await?,
+    );
+    let installer = Arc::new(Installer::new(
+        layout.clone(),
+        spawner,
+        store,
+        supervisor.clone(),
+        rescanned.unidentified,
+    ));
     let shutdown = Arc::new(Notify::new());
     let api = Arc::new(Api {
         supervisor: supervisor.clone(),
+        installer,
         layout,
         shutdown: shutdown.clone(),
     });

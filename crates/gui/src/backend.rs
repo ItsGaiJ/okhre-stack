@@ -162,7 +162,13 @@ impl Backend {
                     self.ui.notice(notice(&err));
                 }
             }
-            Event::PortReassigned { .. } | Event::ServiceFailed { .. } => {}
+            // The GUI shows slots in Task 6.
+            Event::PortReassigned { .. }
+            | Event::ServiceFailed { .. }
+            | Event::SlotChanged { .. }
+            | Event::DownloadProgress { .. }
+            | Event::SlotUpdated { .. }
+            | Event::SlotUpdateRolledBack { .. } => {}
         }
     }
 
@@ -389,6 +395,31 @@ fn agent_notice(body: &ErrorBody) -> NoticeView {
             };
             (place, second)
         }
+        // Not reachable from the GUI before it manages slots (Task 6): the
+        // fallback sentence shows the code and its parameters.
+        ErrorCode::SlotNotFound
+        | ErrorCode::SlotInUse
+        | ErrorCode::SlotOnHold
+        | ErrorCode::VersionNotFound
+        | ErrorCode::VersionAlreadyInstalled
+        | ErrorCode::NoPreviousVersion
+        | ErrorCode::DownloadFailed
+        | ErrorCode::IndexInvalid
+        | ErrorCode::ChecksumMismatch
+        | ErrorCode::ChecksumUnavailable
+        | ErrorCode::PhpBuildUnsupported
+        | ErrorCode::BinaryNotIdentified
+        | ErrorCode::SlotUpdateRolledBack => (
+            format!(
+                "{} {}",
+                serde_json::to_value(body.code)
+                    .ok()
+                    .and_then(|value| value.as_str().map(str::to_owned))
+                    .unwrap_or_default(),
+                Value::Object(body.params.clone())
+            ),
+            String::new(),
+        ),
     };
     let mut code = serde_json::to_value(body.code)
         .ok()

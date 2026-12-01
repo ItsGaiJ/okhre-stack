@@ -2,9 +2,12 @@
 
 //! Turns the config into concrete [`ServiceSpec`]s and command lines.
 
-use crate::config::{NginxConfig, PhpPool};
+use std::path::{Path, PathBuf};
+
+use crate::config::{AppConfig, PhpPool};
 use crate::layout::{Layout, forward_slashes};
 use crate::service::{ServiceKind, ServiceSpec};
+use crate::slots::{SlotKey, Slots, Tool};
 use crate::version::Slot;
 
 pub const NGINX: &str = "nginx";
@@ -13,7 +16,33 @@ pub fn php_member_name(slot: Slot, instance: u8) -> String {
     format!("{}-{instance}", slot.php_group())
 }
 
-pub fn php_cgi_exe(layout: &Layout, pool: &PhpPool) -> std::path::PathBuf {
+/// The pools to run: one per PHP slot a site uses, from the slot's active
+/// patch. Slots that are not installed come back in `missing`.
+pub fn php_pools(layout: &Layout, config: &AppConfig, slots: &Slots) -> (Vec<PhpPool>, Vec<Slot>) {
+    let mut pools = Vec::new();
+    let mut missing = Vec::new();
+    for slot in config.php_slots() {
+        let key = SlotKey {
+            tool: Tool::Php,
+            slot,
+        };
+        match slots.active_folder(key) {
+            Some(folder) => {
+                let settings = config.php_settings(slot);
+                pools.push(PhpPool {
+                    slot,
+                    path: layout.bin_dir(Tool::Php).join(folder),
+                    instances: settings.instances,
+                    max_requests: settings.max_requests,
+                });
+            }
+            None => missing.push(slot),
+        }
+    }
+    (pools, missing)
+}
+
+pub fn php_cgi_exe(layout: &Layout, pool: &PhpPool) -> PathBuf {
     layout.resolve(&pool.path).join("php-cgi.exe")
 }
 
@@ -39,6 +68,11 @@ pub fn php_member_spec(layout: &Layout, pool: &PhpPool, instance: u8, port: u16)
                 "PHPRC".to_owned(),
                 layout.php_etc_dir(pool.slot).to_string_lossy().into_owned(),
             ),
+            // Read after php.ini, so 00-ochre.ini's extension_dir wins.
+            (
+                "PHP_INI_SCAN_DIR".to_owned(),
+                layout.php_conf_d(pool.slot).to_string_lossy().into_owned(),
+            ),
         ],
         cwd: php_dir,
         port,
@@ -48,8 +82,8 @@ pub fn php_member_spec(layout: &Layout, pool: &PhpPool, instance: u8, port: u16)
     }
 }
 
-pub fn nginx_exe(layout: &Layout, nginx: &NginxConfig) -> std::path::PathBuf {
-    layout.resolve(&nginx.path).join("nginx.exe")
+pub fn nginx_exe(nginx_dir: &Path) -> PathBuf {
+    nginx_dir.join("nginx.exe")
 }
 
 /// `-p <root>/ -e logs/nginx/error.log -c <conf_rel>`, shared by start, `-t`,
@@ -83,12 +117,12 @@ pub fn nginx_test_args(layout: &Layout) -> Vec<String> {
     args
 }
 
-pub fn nginx_spec(layout: &Layout, nginx: &NginxConfig, port: u16) -> ServiceSpec {
+pub fn nginx_spec(layout: &Layout, nginx_dir: &Path, port: u16) -> ServiceSpec {
     ServiceSpec {
         name: NGINX.to_owned(),
         group: None,
         kind: ServiceKind::Nginx,
-        exe: nginx_exe(layout, nginx),
+        exe: nginx_exe(nginx_dir),
         args: nginx_base_args(layout),
         env: Vec::new(),
         cwd: layout.root().to_path_buf(),
@@ -102,7 +136,7 @@ pub fn nginx_spec(layout: &Layout, nginx: &NginxConfig, port: u16) -> ServiceSpe
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
+    use crate::slots::Patch;
 
     fn layout() -> Layout {
         Layout::new(r"D:\ochre dev")
@@ -142,6 +176,8 @@ mod tests {
                 .iter()
                 .any(|(k, v)| k == "PHPRC" && v.ends_with("8.4"))
         );
+        assert!(spec.env.iter().any(|(k, v)| k == "PHP_INI_SCAN_DIR"
+            && forward_slashes(Path::new(v)) == "D:/ochre dev/etc/php/8.4/conf.d"));
         assert_eq!(spec.port, 15841);
         assert!(spec.recycles);
         assert_eq!(
@@ -174,12 +210,33 @@ mod tests {
     }
 
     #[test]
+    fn pools_come_from_the_sites_and_the_active_patches() {
+        let config = AppConfig::parse(
+            "[php.\"8.4\"]\ninstances = 2\n\
+             [[site]]\nname = \"a\"\nroot = \"w\"\ndomain = \"a.test\"\nphp = \"8.4\"\n\
+             [[site]]\nname = \"b\"\nroot = \"w\"\ndomain = \"b.test\"\nphp = \"8.3\"\n\
+             [[site]]\nname = \"c\"\nroot = \"w\"\ndomain = \"c.test\"\nphp = \"8.4\"\n",
+        )
+        .unwrap();
+        let mut slots = Slots::default();
+        let version = "8.4.28".parse().unwrap();
+        slots
+            .register(Tool::Php, version, Patch::manual("8.4.28", version))
+            .unwrap();
+        let (pools, missing) = php_pools(&layout(), &config, &slots);
+        assert_eq!(pools.len(), 1);
+        assert_eq!(pools[0].instances, 2);
+        assert_eq!(
+            forward_slashes(&pools[0].path),
+            "D:/ochre dev/bin/php/8.4.28"
+        );
+        assert_eq!(missing, vec![Slot { major: 8, minor: 3 }]);
+    }
+
+    #[test]
     fn nginx_spec_uses_base_args() {
-        let nginx = NginxConfig {
-            path: PathBuf::from("bin/nginx/1.28.0"),
-            http_port: 80,
-        };
-        let spec = nginx_spec(&layout(), &nginx, 15080);
+        let dir = layout().resolve(Path::new("bin/nginx/1.28.0"));
+        let spec = nginx_spec(&layout(), &dir, 15080);
         assert_eq!(spec.name, "nginx");
         assert_eq!(spec.args, nginx_base_args(&layout()));
         assert_eq!(

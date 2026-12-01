@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `etc/app.toml`: `[nginx]`, `[php."X.Y"]` pools and `[[site]]` entries.
+//! `etc/app.toml`: `[nginx]`, `[php."X.Y"]` settings and `[[site]]` entries.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -20,6 +20,8 @@ pub enum ConfigReason {
     Syntax,
     UnknownKey,
     MissingKey,
+    /// A key that an older Ochre used and this one no longer reads.
+    KeyRemoved,
     InvalidValue,
 }
 
@@ -31,6 +33,7 @@ impl ConfigReason {
             ConfigReason::Syntax => "syntax",
             ConfigReason::UnknownKey => "unknown_key",
             ConfigReason::MissingKey => "missing_key",
+            ConfigReason::KeyRemoved => "key_removed",
             ConfigReason::InvalidValue => "invalid_value",
         }
     }
@@ -191,29 +194,86 @@ fn quoted_name(message: &str) -> Option<&str> {
     Some(&message[start..start + len])
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What `etc/app.toml` holds when it does not exist: the agent writes this,
+/// so the user sees what can be changed. Every key is optional.
+pub const DEFAULT_APP_TOML: &str = r#"# Ochre Stack settings. Every key is optional; the values shown are the defaults.
+
+[nginx]
+# Where nginx is, until Ochre can install it; without it nginx does not run.
+# path = "bin/nginx/1.30.8"
+# http_port = 80          # falls back to 15080 when 80 is taken
+
+# A section per PHP version, only to change its defaults:
+# [php."8.4"]
+# instances = 3           # php-cgi processes behind nginx
+# max_requests = 0        # requests before a php-cgi process is replaced; 0: never
+# hold = false            # true: `ochre php update` leaves this version alone
+
+# The sites nginx serves; a site's PHP version runs while a site uses it.
+# [[site]]
+# name   = "myapp"
+# root   = "D:/projects/myapp/public"
+# domain = "localhost"
+# php    = "8.4"
+"#;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AppConfig {
     pub nginx: NginxConfig,
-    /// Sorted by slot.
-    pub php: Vec<PhpPool>,
+    /// Only the slots with a `[php."X.Y"]` section; see [`AppConfig::php_settings`].
+    pub php: BTreeMap<Slot, PhpSettings>,
     pub sites: Vec<Site>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NginxConfig {
-    /// Relative paths are resolved against the root folder.
-    pub path: PathBuf,
+    /// Relative paths are resolved against the root folder. None: nginx does
+    /// not run.
+    #[serde(default)]
+    pub path: Option<PathBuf>,
     #[serde(default = "default_http_port")]
     pub http_port: u16,
 }
 
+impl Default for NginxConfig {
+    fn default() -> Self {
+        NginxConfig {
+            path: None,
+            http_port: default_http_port(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PhpSettings {
+    #[serde(default = "default_instances")]
+    pub instances: u8,
+    /// `PHP_FCGI_MAX_REQUESTS`; 0 means php-cgi never exits on its own.
+    #[serde(default)]
+    pub max_requests: u32,
+    /// `update` refuses to change the slot.
+    #[serde(default)]
+    pub hold: bool,
+}
+
+impl Default for PhpSettings {
+    fn default() -> Self {
+        PhpSettings {
+            instances: default_instances(),
+            max_requests: 0,
+            hold: false,
+        }
+    }
+}
+
+/// A pool as it runs: a slot's settings and the folder of its active patch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhpPool {
     pub slot: Slot,
     pub path: PathBuf,
     pub instances: u8,
-    /// `PHP_FCGI_MAX_REQUESTS`; 0 means php-cgi never exits on its own.
     pub max_requests: u32,
 }
 
@@ -230,9 +290,10 @@ pub struct Site {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawConfig {
+    #[serde(default)]
     nginx: NginxConfig,
     #[serde(default)]
-    php: BTreeMap<String, RawPhp>,
+    php: BTreeMap<String, PhpSettings>,
     #[serde(default)]
     site: Vec<RawSite>,
 }
@@ -244,16 +305,6 @@ struct RawSite {
     root: PathBuf,
     domain: String,
     php: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawPhp {
-    path: PathBuf,
-    #[serde(default = "default_instances")]
-    instances: u8,
-    #[serde(default)]
-    max_requests: u32,
 }
 
 fn default_http_port() -> u16 {
@@ -272,7 +323,16 @@ struct Locator<'a> {
 
 impl Locator<'_> {
     fn invalid(&self, path: &[Step], explanation: impl Into<String>) -> ConfigError {
-        let mut err = ConfigError::new(ConfigReason::InvalidValue, explanation);
+        self.problem(ConfigReason::InvalidValue, path, explanation)
+    }
+
+    fn problem(
+        &self,
+        reason: ConfigReason,
+        path: &[Step],
+        explanation: impl Into<String>,
+    ) -> ConfigError {
+        let mut err = ConfigError::new(reason, explanation);
         err.key = Some(dotted(path));
         err.line = span_of(self.doc, path).map(|span| line_at(self.text, span.start));
         err
@@ -319,6 +379,21 @@ impl AppConfig {
             text,
             doc: doc.as_table(),
         };
+        // Phase 0 named each pool's folder; a slot's active patch is now
+        // runtime state, so the key is refused rather than ignored.
+        if let Some(Item::Table(php)) = doc.get("php") {
+            for (name, item) in php.iter() {
+                if let Item::Table(pool) = item
+                    && pool.contains_key("path")
+                {
+                    return Err(at.problem(
+                        ConfigReason::KeyRemoved,
+                        &[key("php"), key(name), key("path")],
+                        "a PHP version's folder is chosen by `ochre php install`",
+                    ));
+                }
+            }
+        }
         let raw: RawConfig = toml::from_str(text).map_err(|err| at.serde_error(&err))?;
 
         let port = raw.nginx.http_port;
@@ -329,27 +404,21 @@ impl AppConfig {
             ));
         }
 
-        let mut php = Vec::with_capacity(raw.php.len());
-        for (name, pool) in raw.php {
+        let mut php = BTreeMap::new();
+        for (name, settings) in raw.php {
             let slot: Slot = name
                 .parse()
                 .map_err(|err| at.invalid(&[key("php"), key(&name)], format!("{err}")))?;
-            if !(1..=MAX_POOL_INSTANCES).contains(&pool.instances) {
+            if !(1..=MAX_POOL_INSTANCES).contains(&settings.instances) {
                 return Err(at.invalid(
                     &[key("php"), key(&name), key("instances")],
-                    format!("use 1..={MAX_POOL_INSTANCES}, got {}", pool.instances),
+                    format!("use 1..={MAX_POOL_INSTANCES}, got {}", settings.instances),
                 ));
             }
             ports::php_pool_port(slot, 1)
                 .map_err(|err| at.invalid(&[key("php"), key(&name)], format!("{err}")))?;
-            php.push(PhpPool {
-                slot,
-                path: pool.path,
-                instances: pool.instances,
-                max_requests: pool.max_requests,
-            });
+            php.insert(slot, settings);
         }
-        php.sort_by_key(|pool| pool.slot);
 
         let mut sites: Vec<Site> = Vec::with_capacity(raw.site.len());
         for (index, site) in raw.site.into_iter().enumerate() {
@@ -366,10 +435,12 @@ impl AppConfig {
             if !valid_domain(&site.domain) {
                 return Err(at.invalid(&field("domain"), "may only contain a-z, 0-9, '.' and '-'"));
             }
-            let slot = match site.php.parse::<Slot>() {
-                Ok(slot) if php.iter().any(|pool| pool.slot == slot) => slot,
-                _ => return Err(at.invalid(&field("php"), "no [php] pool for this version")),
-            };
+            let slot = site
+                .php
+                .parse::<Slot>()
+                .map_err(|err| at.invalid(&field("php"), format!("{err}")))?;
+            ports::php_pool_port(slot, 1)
+                .map_err(|err| at.invalid(&field("php"), format!("{err}")))?;
             sites.push(Site {
                 name: site.name,
                 root: site.root,
@@ -383,6 +454,21 @@ impl AppConfig {
             php,
             sites,
         })
+    }
+}
+
+impl AppConfig {
+    /// A slot's settings: its `[php."X.Y"]` section, else the defaults.
+    pub fn php_settings(&self, slot: Slot) -> PhpSettings {
+        self.php.get(&slot).copied().unwrap_or_default()
+    }
+
+    /// The PHP slots the sites use, each once, in order.
+    pub fn php_slots(&self) -> Vec<Slot> {
+        let mut slots: Vec<Slot> = self.sites.iter().map(|site| site.php).collect();
+        slots.sort();
+        slots.dedup();
+        slots
     }
 }
 
@@ -412,9 +498,9 @@ mod tests {
         http_port = 80
 
         [php."8.4"]
-        path = "bin/php/8.4.27"
         instances = 3
         max_requests = 0
+        hold = true
 
         [[site]]
         name   = "spike"
@@ -423,19 +509,22 @@ mod tests {
         php    = "8.4"
     "#;
 
+    fn slot(text: &str) -> Slot {
+        text.parse().unwrap()
+    }
+
     #[test]
     fn parses_the_spec_example() {
         let config = AppConfig::parse(SPEC_EXAMPLE).unwrap();
-        assert_eq!(config.nginx.path, PathBuf::from("bin/nginx/1.28.0"));
+        assert_eq!(config.nginx.path, Some(PathBuf::from("bin/nginx/1.28.0")));
         assert_eq!(config.nginx.http_port, 80);
         assert_eq!(
-            config.php,
-            vec![PhpPool {
-                slot: Slot { major: 8, minor: 4 },
-                path: PathBuf::from("bin/php/8.4.27"),
+            config.php_settings(slot("8.4")),
+            PhpSettings {
                 instances: 3,
                 max_requests: 0,
-            }]
+                hold: true,
+            }
         );
         assert_eq!(
             config.sites,
@@ -443,33 +532,36 @@ mod tests {
                 name: "spike".to_owned(),
                 root: PathBuf::from("D:/ochre-spike/www"),
                 domain: "localhost".to_owned(),
-                php: Slot { major: 8, minor: 4 },
+                php: slot("8.4"),
             }]
         );
+        assert_eq!(config.php_slots(), vec![slot("8.4")]);
     }
 
     #[test]
-    fn applies_defaults() {
-        let config = AppConfig::parse(
-            "[nginx]\npath = \"n\"\n[php.\"8.3\"]\npath = \"p\"\n[php.\"7.4\"]\npath = \"q\"\n",
-        )
-        .unwrap();
+    fn everything_is_optional() {
+        assert_eq!(AppConfig::parse("").unwrap(), AppConfig::default());
+        assert_eq!(
+            AppConfig::parse(DEFAULT_APP_TOML).unwrap(),
+            AppConfig::default()
+        );
+        let config = AppConfig::parse("[php.\"8.3\"]\nmax_requests = 500\n").unwrap();
+        assert_eq!(config.nginx.path, None);
         assert_eq!(config.nginx.http_port, 80);
-        assert_eq!(config.php[0].slot.to_string(), "7.4");
-        assert_eq!(config.php[1].instances, 3);
-        assert_eq!(config.php[1].max_requests, 0);
+        assert_eq!(config.php_settings(slot("8.3")).instances, 3);
+        assert_eq!(config.php_settings(slot("8.3")).max_requests, 500);
+        assert_eq!(config.php_settings(slot("7.4")), PhpSettings::default());
     }
 
     #[test]
     fn rejects_bad_values() {
         let bad = [
-            "[nginx]\npath = \"n\"\nhttp_port = 50000\n",
-            "[nginx]\npath = \"n\"\nhttp_port = 0\n",
-            "[nginx]\npath = \"n\"\n[php.\"8\"]\npath = \"p\"\n",
-            "[nginx]\npath = \"n\"\n[php.\"8.4\"]\npath = \"p\"\ninstances = 0\n",
-            "[nginx]\npath = \"n\"\n[php.\"8.4\"]\npath = \"p\"\ninstances = 11\n",
-            "[nginx]\npath = \"n\"\n[php.\"8.10\"]\npath = \"p\"\n",
-            "[php.\"8.4\"]\npath = \"p\"\n",
+            "[nginx]\nhttp_port = 50000\n",
+            "[nginx]\nhttp_port = 0\n",
+            "[php.\"8\"]\n",
+            "[php.\"8.4\"]\ninstances = 0\n",
+            "[php.\"8.4\"]\ninstances = 11\n",
+            "[php.\"8.10\"]\n",
         ];
         for text in bad {
             assert!(AppConfig::parse(text).is_err(), "should fail:\n{text}");
@@ -483,7 +575,7 @@ mod tests {
 
     #[test]
     fn errors_say_what_and_where() {
-        let pool = "[nginx]\npath = \"n\"\n[php.\"8.4\"]\npath = \"p\"\n";
+        let pool = "[nginx]\npath = \"n\"\n[php.\"8.4\"]\nhold = false\n";
         let cases = [
             (
                 "[nginx]\npath =\n".to_owned(),
@@ -494,8 +586,22 @@ mod tests {
                 (ConfigReason::UnknownKey, Some("nginx.port"), Some(3), true),
             ),
             (
-                "[nginx]\nhttp_port = 80\n".to_owned(),
-                (ConfigReason::MissingKey, Some("nginx.path"), Some(1), true),
+                "[[site]]\nname = \"a\"\nroot = \"w\"\nphp = \"8.4\"\n".to_owned(),
+                (
+                    ConfigReason::MissingKey,
+                    Some("site[1].domain"),
+                    Some(1),
+                    true,
+                ),
+            ),
+            (
+                "[php.\"8.4\"]\npath = \"bin/php/8.4.27\"\n".to_owned(),
+                (
+                    ConfigReason::KeyRemoved,
+                    Some("php.\"8.4\".path"),
+                    Some(2),
+                    false,
+                ),
             ),
             (
                 format!("{pool}instances = \"three\"\n"),
@@ -548,13 +654,13 @@ mod tests {
 
     #[test]
     fn rejects_bad_sites() {
-        let pool = "[nginx]\npath = \"n\"\n[php.\"8.4\"]\npath = \"p\"\n";
         let site = |name: &str, domain: &str, php: &str| {
             format!(
                 "[[site]]\nname = \"{name}\"\nroot = \"w\"\ndomain = \"{domain}\"\nphp = \"{php}\"\n"
             )
         };
-        assert!(AppConfig::parse(&format!("{pool}{}", site("a-1", "a.test", "8.4"))).is_ok());
+        // A site may name a version that is not installed yet.
+        assert!(AppConfig::parse(&site("a-1", "a.test", "8.3")).is_ok());
         let bad = [
             site("", "a.test", "8.4"),
             site("-a", "a.test", "8.4"),
@@ -562,12 +668,11 @@ mod tests {
             site("../x", "a.test", "8.4"),
             site("a", "A.test", "8.4"),
             site("a", "a.test;", "8.4"),
-            site("a", "a.test", "8.3"),
+            site("a", "a.test", "8.10"),
             site("a", "a.test", "eight"),
             site("a", "a.test", "8.4") + &site("a", "b.test", "8.4"),
         ];
-        for sites in bad {
-            let text = format!("{pool}{sites}");
+        for text in bad {
             assert!(AppConfig::parse(&text).is_err(), "should fail:\n{text}");
         }
     }

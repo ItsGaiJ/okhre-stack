@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::slots::Tool;
 use crate::version::Slot;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,6 +61,26 @@ impl Layout {
         self.php_etc_dir(slot).join("php.ini")
     }
 
+    /// `PHP_INI_SCAN_DIR` of the slot's pool.
+    pub fn php_conf_d(&self, slot: Slot) -> PathBuf {
+        self.php_etc_dir(slot).join("conf.d")
+    }
+
+    /// Generated: the values that depend on the active patch.
+    pub fn php_ochre_ini(&self, slot: Slot) -> PathBuf {
+        self.php_conf_d(slot).join("00-ochre.ini")
+    }
+
+    /// `bin/php`, `bin/nginx`: one folder per installed patch.
+    pub fn bin_dir(&self, tool: Tool) -> PathBuf {
+        self.root.join("bin").join(tool.name())
+    }
+
+    /// Download cache, safe to delete.
+    pub fn downloads_dir(&self) -> PathBuf {
+        self.root.join("downloads")
+    }
+
     pub fn php_log_file(&self, slot: Slot, instance: u8) -> PathBuf {
         self.root
             .join("logs")
@@ -103,12 +124,21 @@ impl Layout {
 
     /// Folders the agent creates at start if missing.
     pub fn folders(&self, slots: &[Slot]) -> Vec<PathBuf> {
-        let mut dirs: Vec<PathBuf> = ["bin", "etc", "data", "logs/nginx", "run", "temp/nginx"]
-            .iter()
-            .map(|rel| self.root.join(rel))
-            .collect();
+        let mut dirs: Vec<PathBuf> = [
+            "bin/php",
+            "bin/nginx",
+            "etc",
+            "data",
+            "downloads",
+            "logs/nginx",
+            "run",
+            "temp/nginx",
+        ]
+        .iter()
+        .map(|rel| self.root.join(rel))
+        .collect();
         for &slot in slots {
-            dirs.push(self.php_etc_dir(slot));
+            dirs.push(self.php_conf_d(slot));
             dirs.push(self.root.join("logs").join(slot.php_group()));
         }
         dirs
@@ -166,7 +196,9 @@ mod tests {
             .iter()
             .map(|p| forward_slashes(p))
             .collect();
-        assert!(dirs.contains(&"R/etc/php/8.4".to_owned()));
+        assert!(dirs.contains(&"R/etc/php/8.4/conf.d".to_owned()));
+        assert!(dirs.contains(&"R/bin/php".to_owned()));
+        assert!(dirs.contains(&"R/downloads".to_owned()));
         assert!(dirs.contains(&"R/logs/php84".to_owned()));
         assert!(dirs.contains(&"R/temp/nginx".to_owned()));
     }

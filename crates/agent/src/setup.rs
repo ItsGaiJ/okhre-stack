@@ -2,8 +2,10 @@
 
 //! Files and folders the agent creates under the root before starting services.
 
+use std::path::Path;
+
 use anyhow::{Context, anyhow};
-use ochre_core::config::{AppConfig, ConfigError, PhpPool};
+use ochre_core::config::{AppConfig, ConfigError, DEFAULT_APP_TOML, PhpPool};
 use ochre_core::layout::{Layout, forward_slashes};
 use ochre_core::php_ini;
 
@@ -26,15 +28,27 @@ pub fn load_config(layout: &Layout) -> Result<AppConfig, AgentError> {
     AppConfig::parse(&text).map_err(invalid)
 }
 
-/// Creates missing folders and each slot's php.ini. Safe to run again.
-pub fn prepare(layout: &Layout, config: &AppConfig) -> anyhow::Result<()> {
-    let slots: Vec<_> = config.php.iter().map(|pool| pool.slot).collect();
+/// On a fresh root, writes the commented default `app.toml` first.
+pub fn load_or_create_config(layout: &Layout) -> anyhow::Result<AppConfig> {
+    let path = layout.app_toml();
+    if !path.exists() {
+        write_atomically(&path, DEFAULT_APP_TOML.as_bytes())?;
+        tracing::info!(path = %path.display(), "created the default app.toml");
+    }
+    Ok(load_config(layout)?)
+}
+
+/// Creates missing folders, each pool's php.ini and its `00-ochre.ini`.
+/// Safe to run again.
+pub fn prepare(layout: &Layout, pools: &[PhpPool]) -> anyhow::Result<()> {
+    let slots: Vec<_> = pools.iter().map(|pool| pool.slot).collect();
     for dir in layout.folders(&slots) {
         std::fs::create_dir_all(&dir)
             .with_context(|| format!("cannot create {}", dir.display()))?;
     }
-    for pool in &config.php {
+    for pool in pools {
         ensure_php_ini(layout, pool)?;
+        write_ochre_ini(layout, pool)?;
     }
     Ok(())
 }
@@ -61,4 +75,30 @@ pub fn ensure_php_ini(layout: &Layout, pool: &PhpPool) -> anyhow::Result<()> {
     std::fs::write(&ini, text).with_context(|| format!("cannot write {}", ini.display()))?;
     tracing::info!(path = %ini.display(), "created php.ini");
     Ok(())
+}
+
+/// Points `extension_dir` at the active patch; written only when it changes.
+fn write_ochre_ini(layout: &Layout, pool: &PhpPool) -> anyhow::Result<()> {
+    let path = layout.php_ochre_ini(pool.slot);
+    let ext_dir = layout.resolve(&pool.path).join("ext");
+    let text = php_ini::ochre_ini(&forward_slashes(&ext_dir));
+    if std::fs::read_to_string(&path).is_ok_and(|old| old == text) {
+        return Ok(());
+    }
+    write_atomically(&path, text.as_bytes())?;
+    tracing::info!(path = %path.display(), "wrote 00-ochre.ini");
+    Ok(())
+}
+
+/// Through a `.tmp` file, so a crash never leaves half a file.
+fn write_atomically(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = std::path::PathBuf::from(tmp);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("cannot create {}", parent.display()))?;
+    }
+    std::fs::write(&tmp, bytes).with_context(|| format!("cannot write {}", tmp.display()))?;
+    std::fs::rename(&tmp, path).with_context(|| format!("cannot write {}", path.display()))
 }

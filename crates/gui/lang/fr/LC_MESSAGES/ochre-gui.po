@@ -147,6 +147,9 @@ msgstr "{} : clé manquante {}."
 msgid "{}: invalid value for {}."
 msgstr "{} : valeur invalide pour {}."
 
+msgid "{}: the key {} is no longer used, since Ochre installs PHP itself (ochre php install). Remove it."
+msgstr "{} : la clé {} ne sert plus, car Ochre installe PHP lui-même (ochre php install). Supprimez-la."
+
 msgid "The agent's pipe belongs to another Windows user; Ochre will not use it."
 msgstr "Le canal de l'agent appartient à un autre utilisateur Windows ; Ochre ne l'utilise pas."
 

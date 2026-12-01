@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `run/state.json`: what the agent decided (ports, PIDs, restart counts).
-//! Rewritten atomically after every status change.
+//! `run/state.json`: what the agent decided (ports, PIDs, restart counts)
+//! and the installed slots. Rewritten atomically after every change.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
+use ochre_core::slots::Slots;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
@@ -13,24 +14,38 @@ use crate::events::Snapshot;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct StateFile {
+    #[serde(default)]
     services: BTreeMap<String, Snapshot>,
+    /// None in a Phase 0 file: the slots are then rebuilt from `bin/`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    slots: Option<Slots>,
 }
 
-/// Ports assigned by a previous run, by service name. A missing or unreadable
-/// file means nothing was assigned yet.
-pub fn load_ports(path: &Path) -> HashMap<String, u16> {
+/// What a previous run left in `run/state.json`.
+#[derive(Debug, Default)]
+pub struct Loaded {
+    /// Ports by service name.
+    pub ports: HashMap<String, u16>,
+    /// None when the file is missing, unreadable or has no slots yet.
+    pub slots: Option<Slots>,
+}
+
+pub fn load(path: &Path) -> Loaded {
     let Ok(text) = std::fs::read_to_string(path) else {
-        return HashMap::new();
+        return Loaded::default();
     };
     match serde_json::from_str::<StateFile>(&text) {
-        Ok(state) => state
-            .services
-            .into_iter()
-            .map(|(name, snapshot)| (name, snapshot.port))
-            .collect(),
+        Ok(state) => Loaded {
+            ports: state
+                .services
+                .into_iter()
+                .map(|(name, snapshot)| (name, snapshot.port))
+                .collect(),
+            slots: state.slots,
+        },
         Err(err) => {
             tracing::warn!(path = %path.display(), %err, "ignoring unreadable state file");
-            HashMap::new()
+            Loaded::default()
         }
     }
 }
@@ -39,6 +54,7 @@ pub enum StateUpdate {
     Service(Snapshot),
     /// The service no longer exists (a pool shrank on reload).
     Removed(String),
+    Slots(Slots),
 }
 
 pub type StateSender = mpsc::UnboundedSender<StateUpdate>;
@@ -70,6 +86,7 @@ impl StateFile {
             StateUpdate::Removed(name) => {
                 self.services.remove(&name);
             }
+            StateUpdate::Slots(slots) => self.slots = Some(slots),
         }
     }
 }
@@ -111,9 +128,14 @@ mod tests {
         // A second write must replace the file, not fail.
         write_atomically(&path, &state).unwrap();
 
-        let ports = load_ports(&path);
-        assert_eq!(ports.get("php84-2"), Some(&25841));
-        assert_eq!(ports.get("nginx"), Some(&80));
+        let loaded = load(&path);
+        assert_eq!(loaded.ports.get("php84-2"), Some(&25841));
+        assert_eq!(loaded.ports.get("nginx"), Some(&80));
+        assert_eq!(loaded.slots, None, "a file without slots");
+
+        state.apply(StateUpdate::Slots(Slots::default()));
+        write_atomically(&path, &state).unwrap();
+        assert_eq!(load(&path).slots, Some(Slots::default()));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -121,10 +143,12 @@ mod tests {
     fn missing_or_broken_file_yields_no_ports() {
         let dir = std::env::temp_dir().join(format!("ochre-state-bad-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        assert!(load_ports(&dir.join("absent.json")).is_empty());
+        assert!(load(&dir.join("absent.json")).ports.is_empty());
         let broken = dir.join("broken.json");
         std::fs::write(&broken, "{ not json").unwrap();
-        assert!(load_ports(&broken).is_empty());
+        let loaded = load(&broken);
+        assert!(loaded.ports.is_empty());
+        assert!(loaded.slots.is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

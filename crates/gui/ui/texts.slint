@@ -95,6 +95,9 @@ export global Texts {
         if notice.code == "config_invalid_invalid_value" {
             return @tr("{}: invalid value for {}.", notice.first, notice.second);
         }
+        if notice.code == "config_invalid_key_removed" {
+            return @tr("{}: the key {} is no longer used, since Ochre installs PHP itself (ochre php install). Remove it.", notice.first, notice.second);
+        }
         if notice.code == "pipe_owner_mismatch" {
             return @tr("The agent's pipe belongs to another Windows user; Ochre will not use it.");
         }

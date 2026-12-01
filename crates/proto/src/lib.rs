@@ -35,6 +35,13 @@ pub enum Call {
     LogsTail(LogsTail),
     Subscribe(Subscribe),
     AgentShutdown,
+    SlotList(ToolParams),
+    SlotAvailable(ToolParams),
+    SlotInstall(SlotInstall),
+    SlotUpdate(SlotParams),
+    SlotRollback(SlotParams),
+    SlotRemove(SlotParams),
+    SlotRescan,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,6 +76,39 @@ fn default_tail_lines() -> u32 {
 pub enum Topic {
     Status,
     Logs,
+    /// Installs, updates and their download progress.
+    Slots,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tool {
+    Php,
+    Nginx,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolParams {
+    pub tool: Tool,
+}
+
+/// `version` is a slot (`8.4`: its newest patch) or an exact version.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlotInstall {
+    pub tool: Tool,
+    pub version: String,
+    /// The user accepted a build without a published checksum.
+    #[serde(default)]
+    pub unverified: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlotParams {
+    pub tool: Tool,
+    pub slot: String,
+    /// `slot.update` only: as for `slot.install`.
+    #[serde(default)]
+    pub unverified: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,6 +128,13 @@ impl Call {
             Call::LogsTail(_) => "logs.tail",
             Call::Subscribe(_) => "subscribe",
             Call::AgentShutdown => "agent.shutdown",
+            Call::SlotList(_) => "slot.list",
+            Call::SlotAvailable(_) => "slot.available",
+            Call::SlotInstall(_) => "slot.install",
+            Call::SlotUpdate(_) => "slot.update",
+            Call::SlotRollback(_) => "slot.rollback",
+            Call::SlotRemove(_) => "slot.remove",
+            Call::SlotRescan => "slot.rescan",
         }
     }
 
@@ -99,7 +146,14 @@ impl Call {
             }
             Call::LogsTail(p) => serde_json::to_value(p),
             Call::Subscribe(p) => serde_json::to_value(p),
-            Call::StatusList | Call::ConfigReload | Call::AgentShutdown => return json!({}),
+            Call::SlotList(p) | Call::SlotAvailable(p) => serde_json::to_value(p),
+            Call::SlotInstall(p) => serde_json::to_value(p),
+            Call::SlotUpdate(p) | Call::SlotRollback(p) | Call::SlotRemove(p) => {
+                serde_json::to_value(p)
+            }
+            Call::StatusList | Call::ConfigReload | Call::AgentShutdown | Call::SlotRescan => {
+                return json!({});
+            }
         };
         value.unwrap_or_else(|_| json!({}))
     }
@@ -122,6 +176,13 @@ impl Call {
             "logs.tail" => Call::LogsTail(typed(params)?),
             "subscribe" => Call::Subscribe(typed(params)?),
             "agent.shutdown" => Call::AgentShutdown,
+            "slot.list" => Call::SlotList(typed(params)?),
+            "slot.available" => Call::SlotAvailable(typed(params)?),
+            "slot.install" => Call::SlotInstall(typed(params)?),
+            "slot.update" => Call::SlotUpdate(typed(params)?),
+            "slot.rollback" => Call::SlotRollback(typed(params)?),
+            "slot.remove" => Call::SlotRemove(typed(params)?),
+            "slot.rescan" => Call::SlotRescan,
             other => {
                 return Err(ErrorBody::new(ErrorCode::UnknownMethod).with("method", other));
             }
@@ -277,6 +338,165 @@ pub struct ServiceStatus {
     pub since: String,
 }
 
+/// A notice that never blocks anything, such as an old PHP branch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Warning {
+    pub code: WarningCode,
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub params: Map<String, Value>,
+}
+
+impl Warning {
+    pub fn new(code: WarningCode) -> Self {
+        Warning {
+            code,
+            params: Map::new(),
+        }
+    }
+
+    pub fn with(mut self, key: &str, value: impl Into<Value>) -> Self {
+        self.params.insert(key.to_owned(), value.into());
+        self
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WarningCode {
+    /// `slot`, `until`: the branch only gets security fixes.
+    PhpSecurityOnly,
+    /// `slot`, `since`: the branch gets no fixes at all.
+    PhpEndOfLife,
+    /// `paths`: folders the user placed under `bin/`, left on disk.
+    ManualFoldersKept,
+    /// `slot`: sites use a version that is not installed.
+    SlotNotInstalled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreviousInfo {
+    pub version: String,
+    pub keep_until: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PatchInfo {
+    pub version: String,
+    pub folder: String,
+    /// `manual` or `download`.
+    pub source: String,
+    pub verified: bool,
+    pub compiler: Option<String>,
+    pub installed: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlotInfo {
+    pub tool: Tool,
+    pub slot: String,
+    pub active: Option<String>,
+    pub previous: Option<PreviousInfo>,
+    pub patches: Vec<PatchInfo>,
+    pub hold: bool,
+    /// The sites that use the slot.
+    pub used_by: Vec<String>,
+    pub warnings: Vec<Warning>,
+}
+
+/// A folder under `bin/` that is not a usable build.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unidentified {
+    pub tool: Tool,
+    pub folder: String,
+    pub error: ErrorBody,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlotList {
+    pub slots: Vec<SlotInfo>,
+    pub unidentified: Vec<Unidentified>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AvailableVersion {
+    pub version: String,
+    pub slot: String,
+    /// False when the publisher gives no checksum.
+    pub verified: bool,
+    pub installed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchInfo {
+    pub slot: String,
+    /// `active`, `security_only` or `end_of_life`.
+    pub support: String,
+    /// The end of security support (`security_only`) or when it ended.
+    pub date: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Available {
+    pub tool: Tool,
+    /// Newest first.
+    pub versions: Vec<AvailableVersion>,
+    /// Empty when the branch list could not be fetched.
+    pub branches: Vec<BranchInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlotInstalled {
+    pub tool: Tool,
+    pub slot: String,
+    pub version: String,
+    pub verified: bool,
+    /// The slot had no active patch, so this one became active.
+    pub active: bool,
+    pub warnings: Vec<Warning>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlotUpdated {
+    pub tool: Tool,
+    pub slot: String,
+    pub from: Option<String>,
+    pub to: String,
+    /// False when the newest patch was already active.
+    pub updated: bool,
+    pub warnings: Vec<Warning>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlotRolledBack {
+    pub tool: Tool,
+    pub slot: String,
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlotRemoved {
+    pub tool: Tool,
+    pub slot: String,
+    /// Downloaded folders that were deleted.
+    pub deleted: Vec<String>,
+    pub warnings: Vec<Warning>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PatchFound {
+    pub tool: Tool,
+    pub slot: String,
+    pub version: String,
+    pub folder: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rescanned {
+    pub added: Vec<PatchFound>,
+    pub unidentified: Vec<Unidentified>,
+}
+
 /// Pushed to clients that called `subscribe`. On the wire: `{"event", "params"}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", content = "params", rename_all = "snake_case")]
@@ -299,6 +519,32 @@ pub enum Event {
     EventsDropped {
         count: u64,
     },
+    SlotChanged {
+        tool: Tool,
+        slot: String,
+    },
+    /// At most every 250 ms while a download runs.
+    DownloadProgress {
+        tool: Tool,
+        version: String,
+        received: u64,
+        total: Option<u64>,
+    },
+    SlotUpdated {
+        tool: Tool,
+        slot: String,
+        from: Option<String>,
+        to: String,
+    },
+    /// The new patch's services did not all reach `running`; `service` is
+    /// the first that failed, and `from` is active again.
+    SlotUpdateRolledBack {
+        tool: Tool,
+        slot: String,
+        from: String,
+        to: String,
+        service: String,
+    },
 }
 
 impl Event {
@@ -308,6 +554,10 @@ impl Event {
             | Event::PortReassigned { .. }
             | Event::ServiceFailed { .. } => Some(Topic::Status),
             Event::LogLine { .. } => Some(Topic::Logs),
+            Event::SlotChanged { .. }
+            | Event::DownloadProgress { .. }
+            | Event::SlotUpdated { .. }
+            | Event::SlotUpdateRolledBack { .. } => Some(Topic::Slots),
             Event::EventsDropped { .. } => None,
         }
     }
@@ -353,6 +603,33 @@ pub enum ErrorCode {
     /// `missing_key`, `invalid_value`), and when known `key`, `line` and the
     /// TOML parser's own `detail`.
     ConfigInvalid,
+    /// `tool`, `slot`.
+    SlotNotFound,
+    /// `tool`, `slot`, `sites`: sites still use it.
+    SlotInUse,
+    /// `tool`, `slot`: `hold = true` in app.toml.
+    SlotOnHold,
+    /// `tool`, `version`: not offered by the publisher, or not installed.
+    VersionNotFound,
+    /// `tool`, `version`.
+    VersionAlreadyInstalled,
+    /// `tool`, `slot`: nothing to roll back to.
+    NoPreviousVersion,
+    /// `url`, and `status` when the server answered.
+    DownloadFailed,
+    /// `url`: an index that does not read as expected.
+    IndexInvalid,
+    /// `file`: the download or the publisher's two indexes disagree.
+    ChecksumMismatch,
+    /// `tool`, `version`: no published checksum and no `unverified`.
+    ChecksumUnavailable,
+    /// `reason`: `thread_safe` or `not_x64`.
+    PhpBuildUnsupported,
+    /// `folder`: its binary did not say what it is.
+    BinaryNotIdentified,
+    /// `tool`, `slot`, `from`, `to`, `service`: an update failed its health
+    /// check and the old patch is active again.
+    SlotUpdateRolledBack,
     InternalError,
 }
 
@@ -406,6 +683,47 @@ fn to_line(value: &impl Serialize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slot_calls_round_trip() {
+        round_trip(
+            Call::SlotInstall(SlotInstall {
+                tool: Tool::Php,
+                version: "8.4".into(),
+                unverified: false,
+            }),
+            r#"{"id":7,"method":"slot.install","params":{"tool":"php","version":"8.4","unverified":false}}"#,
+        );
+        round_trip(
+            Call::SlotUpdate(SlotParams {
+                tool: Tool::Php,
+                slot: "8.4".into(),
+                unverified: true,
+            }),
+            r#"{"id":7,"method":"slot.update","params":{"tool":"php","slot":"8.4","unverified":true}}"#,
+        );
+        round_trip(
+            Call::SlotList(ToolParams { tool: Tool::Nginx }),
+            r#"{"id":7,"method":"slot.list","params":{"tool":"nginx"}}"#,
+        );
+        round_trip(
+            Call::SlotRescan,
+            r#"{"id":7,"method":"slot.rescan","params":{}}"#,
+        );
+        let unknown = Request::parse(r#"{"id":1,"method":"slot.list","params":{"tool":"perl"}}"#);
+        assert_eq!(unknown.unwrap_err().error.code, ErrorCode::InvalidParams);
+        let event = Event::DownloadProgress {
+            tool: Tool::Php,
+            version: "8.4.29".into(),
+            received: 10,
+            total: None,
+        };
+        assert_eq!(event.topic(), Some(Topic::Slots));
+        assert_eq!(
+            serde_json::to_value(&event).unwrap(),
+            json!({"event": "download_progress", "params": {"tool": "php", "version": "8.4.29", "received": 10, "total": null}})
+        );
+    }
 
     fn round_trip(call: Call, wire: &str) {
         let request = Request::new(7, call);
@@ -674,6 +992,8 @@ mod tests {
             (ErrorCode::BinaryNotFound, "binary_not_found"),
             (ErrorCode::AgentAlreadyRunning, "agent_already_running"),
             (ErrorCode::ConfigInvalid, "config_invalid"),
+            (ErrorCode::SlotUpdateRolledBack, "slot_update_rolled_back"),
+            (ErrorCode::ChecksumUnavailable, "checksum_unavailable"),
             (ErrorCode::InternalError, "internal_error"),
         ];
         for (code, name) in codes {

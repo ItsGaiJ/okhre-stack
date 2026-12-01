@@ -1,0 +1,890 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Installs, updates, rolls back and removes slots, and registers the builds
+//! the user placed under `bin/` by hand.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::process::Stdio;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, SystemTime};
+
+use anyhow::Context;
+use ochre_core::config::AppConfig;
+use ochre_core::layout::Layout;
+use ochre_core::plan;
+use ochre_core::provider::php::PhpProvider;
+use ochre_core::provider::{
+    Artifact, Catalog, Fetched, Identified, Provider, ProviderError, Support, sha256_hex,
+};
+use ochre_core::slots::{Patch, SlotError, SlotKey, SlotRecord, Slots, Source, Tool};
+use ochre_core::time::rfc3339;
+use ochre_core::version::{Slot, Version};
+use ochre_proto as proto;
+use ochre_proto::{Warning, WarningCode};
+
+use crate::download::{Http, hash_file};
+use crate::error::{AgentError, error_body};
+use crate::events::Event;
+use crate::extract::{extract, remove_if_present};
+use crate::process::Spawner;
+use crate::state::{StateSender, StateUpdate};
+use crate::supervisor::Supervisor;
+
+const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The installed slots, shared by the supervisor and the installer. Every
+/// change is written to `run/state.json`.
+#[derive(Clone)]
+pub struct SlotStore {
+    slots: Arc<Mutex<Slots>>,
+    state: StateSender,
+}
+
+impl SlotStore {
+    pub fn new(slots: Slots, state: StateSender) -> Self {
+        let _ = state.send(StateUpdate::Slots(slots.clone()));
+        SlotStore {
+            slots: Arc::new(Mutex::new(slots)),
+            state,
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Slots> {
+        self.slots.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn snapshot(&self) -> Slots {
+        self.lock().clone()
+    }
+
+    pub fn change<T>(&self, change: impl FnOnce(&mut Slots) -> T) -> T {
+        let mut slots = self.lock();
+        let result = change(&mut slots);
+        let _ = self.state.send(StateUpdate::Slots(slots.clone()));
+        result
+    }
+}
+
+fn core_tool(tool: proto::Tool) -> Tool {
+    match tool {
+        proto::Tool::Php => Tool::Php,
+        proto::Tool::Nginx => Tool::Nginx,
+    }
+}
+
+fn wire_tool(tool: Tool) -> proto::Tool {
+    match tool {
+        Tool::Php => proto::Tool::Php,
+        Tool::Nginx => proto::Tool::Nginx,
+    }
+}
+
+fn provider(tool: Tool) -> Result<&'static dyn Provider, AgentError> {
+    match tool {
+        Tool::Php => Ok(&PhpProvider),
+        Tool::Nginx => Err(AgentError::ToolNotSupported { tool }),
+    }
+}
+
+/// `8.4` (the newest patch of the slot) or an exact `8.4.29`.
+fn parse_target(input: &str) -> Result<(Slot, Option<Version>), AgentError> {
+    let invalid = || AgentError::InvalidVersion {
+        input: input.to_owned(),
+    };
+    if input.matches('.').count() >= 2 {
+        let version: Version = input.parse().map_err(|_| invalid())?;
+        Ok((version.slot(), Some(version)))
+    } else {
+        Ok((input.parse().map_err(|_| invalid())?, None))
+    }
+}
+
+fn parse_key(tool: proto::Tool, slot: &str) -> Result<SlotKey, AgentError> {
+    Ok(SlotKey {
+        tool: core_tool(tool),
+        slot: slot.parse().map_err(|_| AgentError::InvalidVersion {
+            input: slot.to_owned(),
+        })?,
+    })
+}
+
+fn sites_using(config: &AppConfig, key: SlotKey) -> Vec<String> {
+    if key.tool != Tool::Php {
+        return Vec::new();
+    }
+    config
+        .sites
+        .iter()
+        .filter(|site| site.php == key.slot)
+        .map(|site| site.name.clone())
+        .collect()
+}
+
+fn support_warning(slot: Slot, support: Option<&Support>) -> Option<Warning> {
+    match support? {
+        Support::Active => None,
+        Support::SecurityOnly { until } => Some(
+            Warning::new(WarningCode::PhpSecurityOnly)
+                .with("slot", slot.to_string())
+                .with("until", until.as_str()),
+        ),
+        Support::EndOfLife { since } => Some(
+            Warning::new(WarningCode::PhpEndOfLife)
+                .with("slot", slot.to_string())
+                .with("since", since.as_str()),
+        ),
+    }
+}
+
+/// The publisher's index names the zip; it must stay a plain file name.
+fn safe_file_name(name: &str) -> anyhow::Result<&str> {
+    let plain =
+        !name.is_empty() && !name.contains(['/', '\\', ':', '\0']) && name != "." && name != "..";
+    if plain {
+        Ok(name)
+    } else {
+        Err(ProviderError::IndexInvalid {
+            url: name.to_owned(),
+            detail: "file name is not a plain name".to_owned(),
+        }
+        .into())
+    }
+}
+
+/// Agent start: deletes the folders cleanup gave up and leftover `.partial`
+/// files and folders.
+pub fn clean_up(layout: &Layout, store: &SlotStore) {
+    let doomed = store.change(|slots| slots.cleanup(SystemTime::now()));
+    for doomed in doomed {
+        let folder = layout.bin_dir(doomed.key.tool).join(&doomed.folder);
+        match remove_if_present(&folder) {
+            Ok(()) => tracing::info!(folder = %folder.display(), "deleted an old patch"),
+            Err(err) => tracing::warn!(%err, "cannot delete an old patch"),
+        }
+    }
+    for dir in [
+        layout.bin_dir(Tool::Php),
+        layout.bin_dir(Tool::Nginx),
+        layout.downloads_dir(),
+    ] {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for path in entries.flatten().map(|entry| entry.path()) {
+            if path.extension().is_none_or(|ext| ext != "partial") {
+                continue;
+            }
+            let removed = if path.is_dir() {
+                std::fs::remove_dir_all(&path)
+            } else {
+                std::fs::remove_file(&path)
+            };
+            match removed {
+                Ok(()) => tracing::info!(path = %path.display(), "deleted a leftover .partial"),
+                Err(err) => {
+                    tracing::warn!(path = %path.display(), %err, "cannot delete a leftover .partial")
+                }
+            }
+        }
+    }
+}
+
+/// Runs the provider's probes in `folder` and reads what build it holds.
+async fn identify(
+    provider: &dyn Provider,
+    folder: &Path,
+    spawner: Spawner,
+) -> anyhow::Result<Identified> {
+    let mut outputs = Vec::new();
+    for probe in provider.probes() {
+        let exe = folder.join(probe.exe);
+        if !exe.is_file() {
+            return Err(AgentError::BinaryNotFound {
+                path: exe.display().to_string(),
+            }
+            .into());
+        }
+        let args: Vec<String> = probe.args.iter().map(|arg| (*arg).to_owned()).collect();
+        let mut command = spawner.command(&exe, &args, folder);
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let output = tokio::time::timeout(PROBE_TIMEOUT, command.output())
+            .await
+            .map_err(|_| AgentError::BinaryNotIdentified {
+                folder: folder.display().to_string(),
+                detail: format!("{} did not exit", exe.display()),
+            })?
+            .with_context(|| format!("cannot run {}", exe.display()))?;
+        if let Some(code) = output.status.code()
+            && spawner.platform.is_missing_dll_exit(code)
+        {
+            return Err(AgentError::VcRuntimeMissing {
+                path: exe.display().to_string(),
+            }
+            .into());
+        }
+        let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+        text.push_str(&String::from_utf8_lossy(&output.stderr));
+        outputs.push(text);
+    }
+    provider.identify(&outputs).map_err(|err| match err {
+        ProviderError::NotIdentified { detail } => AgentError::BinaryNotIdentified {
+            folder: folder.display().to_string(),
+            detail,
+        }
+        .into(),
+        other => other.into(),
+    })
+}
+
+/// Forgets patches whose folder is gone, then registers every folder under
+/// `bin/php/` not known yet as a manual patch. Folders that do not identify
+/// are returned with their error.
+pub async fn rescan(layout: &Layout, spawner: Spawner, store: &SlotStore) -> proto::Rescanned {
+    let tool = Tool::Php;
+    let bin = layout.bin_dir(tool);
+    let gone = store.change(|slots| slots.forget_missing(tool, |folder| bin.join(folder).is_dir()));
+    for (key, version) in gone {
+        tracing::warn!(slot = %key, %version, "patch folder is gone; forgotten");
+    }
+
+    let mut folders: Vec<String> = std::fs::read_dir(&bin)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|entry| entry.path().is_dir())
+                .filter_map(|entry| entry.file_name().into_string().ok())
+                .filter(|name| !name.ends_with(".partial"))
+                .collect()
+        })
+        .unwrap_or_default();
+    folders.sort();
+
+    let mut added = Vec::new();
+    let mut unidentified = Vec::new();
+    for folder in folders {
+        if store.snapshot().knows_folder(tool, &folder) {
+            continue;
+        }
+        let registered = match identify(&PhpProvider, &bin.join(&folder), spawner).await {
+            Ok(found) => {
+                let mut patch = Patch::manual(&folder, found.version);
+                patch.compiler = found.compiler;
+                store
+                    .change(|slots| slots.register(tool, found.version, patch))
+                    .map(|key| (key, found.version))
+                    .map_err(anyhow::Error::from)
+            }
+            Err(err) => Err(err),
+        };
+        match registered {
+            Ok((key, version)) => {
+                tracing::info!(slot = %key, %version, %folder, "registered a manual patch");
+                added.push(proto::PatchFound {
+                    tool: wire_tool(tool),
+                    slot: key.slot.to_string(),
+                    version: version.to_string(),
+                    folder,
+                });
+            }
+            Err(err) => {
+                tracing::warn!(%folder, "{err:#}");
+                unidentified.push(proto::Unidentified {
+                    tool: wire_tool(tool),
+                    folder,
+                    error: error_body(&err),
+                });
+            }
+        }
+    }
+    proto::Rescanned {
+        added,
+        unidentified,
+    }
+}
+
+pub struct Installer {
+    layout: Layout,
+    spawner: Spawner,
+    store: SlotStore,
+    supervisor: Arc<Supervisor>,
+    /// One install, update, rollback, remove or rescan at a time.
+    busy: tokio::sync::Mutex<()>,
+    unidentified: Mutex<Vec<proto::Unidentified>>,
+    /// From the last index fetch, for the warnings of `slot.list`.
+    support: Mutex<BTreeMap<Slot, Support>>,
+}
+
+impl Installer {
+    pub fn new(
+        layout: Layout,
+        spawner: Spawner,
+        store: SlotStore,
+        supervisor: Arc<Supervisor>,
+        unidentified: Vec<proto::Unidentified>,
+    ) -> Self {
+        Installer {
+            layout,
+            spawner,
+            store,
+            supervisor,
+            busy: tokio::sync::Mutex::new(()),
+            unidentified: Mutex::new(unidentified),
+            support: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    fn unidentified(&self) -> MutexGuard<'_, Vec<proto::Unidentified>> {
+        self.unidentified
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn support(&self) -> MutexGuard<'_, BTreeMap<Slot, Support>> {
+        self.support.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn emit(&self, event: Event) {
+        let _ = self.supervisor.events().send(event);
+    }
+
+    fn changed(&self, key: SlotKey) {
+        self.emit(Event::SlotChanged {
+            tool: wire_tool(key.tool),
+            slot: key.slot.to_string(),
+        });
+    }
+
+    async fn used(&self, key: SlotKey) -> bool {
+        !sites_using(&self.supervisor.config().await, key).is_empty()
+    }
+
+    pub async fn list(&self, tool: proto::Tool) -> anyhow::Result<proto::SlotList> {
+        let tool = core_tool(tool);
+        let config = self.supervisor.config().await;
+        let slots = self.store.snapshot();
+        let support = self.support().clone();
+        let mut infos: Vec<proto::SlotInfo> = slots
+            .0
+            .iter()
+            .filter(|(key, _)| key.tool == tool)
+            .map(|(key, record)| slot_info(*key, record, &config, support.get(&key.slot)))
+            .collect();
+        if tool == Tool::Php {
+            for slot in config.php_slots() {
+                let key = SlotKey { tool, slot };
+                if slots.active_folder(key).is_none() {
+                    let mut info = slot_info(key, &SlotRecord::default(), &config, None);
+                    info.warnings.push(
+                        Warning::new(WarningCode::SlotNotInstalled).with("slot", slot.to_string()),
+                    );
+                    infos.push(info);
+                }
+            }
+        }
+        infos.sort_by(|a, b| a.slot.cmp(&b.slot));
+        infos.dedup_by(|a, b| a.slot == b.slot);
+        let unidentified = self
+            .unidentified()
+            .iter()
+            .filter(|found| core_tool(found.tool) == tool)
+            .cloned()
+            .collect();
+        Ok(proto::SlotList {
+            slots: infos,
+            unidentified,
+        })
+    }
+
+    pub async fn available(&self, tool: proto::Tool) -> anyhow::Result<proto::Available> {
+        let provider = provider(core_tool(tool))?;
+        let catalog = self.catalog(provider).await?;
+        let slots = self.store.snapshot();
+        let versions = catalog
+            .artifacts
+            .iter()
+            .map(|artifact| {
+                let key = SlotKey {
+                    tool: provider.tool(),
+                    slot: artifact.version.slot(),
+                };
+                proto::AvailableVersion {
+                    version: artifact.version.to_string(),
+                    slot: key.slot.to_string(),
+                    verified: artifact.sha256.is_some(),
+                    installed: slots
+                        .get(key)
+                        .is_some_and(|record| record.patches.contains_key(&artifact.version)),
+                }
+            })
+            .collect();
+        let branches = catalog
+            .support
+            .iter()
+            .rev()
+            .map(|(slot, support)| {
+                let (state, date) = match support {
+                    Support::Active => ("active", None),
+                    Support::SecurityOnly { until } => ("security_only", Some(until.clone())),
+                    Support::EndOfLife { since } => ("end_of_life", Some(since.clone())),
+                };
+                proto::BranchInfo {
+                    slot: slot.to_string(),
+                    support: state.to_owned(),
+                    date,
+                }
+            })
+            .collect();
+        Ok(proto::Available {
+            tool,
+            versions,
+            branches,
+        })
+    }
+
+    pub async fn install(
+        &self,
+        params: proto::SlotInstall,
+    ) -> anyhow::Result<proto::SlotInstalled> {
+        let tool = core_tool(params.tool);
+        let provider = provider(tool)?;
+        let (slot, exact) = parse_target(&params.version)?;
+        let _busy = self.busy.lock().await;
+        let catalog = self.catalog(provider).await?;
+        let artifact = catalog
+            .pick(slot, exact)
+            .ok_or_else(|| AgentError::VersionNotFound {
+                tool,
+                version: params.version.clone(),
+            })?
+            .clone();
+        let version = artifact.version;
+        let key = SlotKey {
+            tool,
+            slot: version.slot(),
+        };
+        if self
+            .store
+            .snapshot()
+            .get(key)
+            .is_some_and(|record| record.patches.contains_key(&version))
+        {
+            return Err(SlotError::VersionAlreadyInstalled { key, version }.into());
+        }
+        let patch = self.fetch(provider, &artifact, params.unverified).await?;
+        let active = self.store.change(|slots| -> Result<bool, SlotError> {
+            slots.register(tool, version, patch)?;
+            Ok(slots.get(key).and_then(|record| record.active) == Some(version))
+        })?;
+        self.changed(key);
+        tracing::info!(slot = %key, %version, active, "installed");
+        if active && self.used(key).await {
+            self.supervisor.reapply().await?;
+        }
+        Ok(proto::SlotInstalled {
+            tool: params.tool,
+            slot: key.slot.to_string(),
+            version: version.to_string(),
+            verified: artifact.sha256.is_some(),
+            active,
+            warnings: support_warning(key.slot, catalog.support.get(&key.slot))
+                .into_iter()
+                .collect(),
+        })
+    }
+
+    /// Installs the newest patch next to the active one and switches to it.
+    /// When a member of the slot's pool does not reach `running`, the old
+    /// patch is made active again and the new folder is kept until the next
+    /// start.
+    pub async fn update(&self, params: proto::SlotParams) -> anyhow::Result<proto::SlotUpdated> {
+        let key = parse_key(params.tool, &params.slot)?;
+        let provider = provider(key.tool)?;
+        let _busy = self.busy.lock().await;
+        let before = self
+            .store
+            .snapshot()
+            .get(key)
+            .cloned()
+            .ok_or(SlotError::SlotNotFound { key })?;
+        let config = self.supervisor.config().await;
+        if key.tool == Tool::Php && config.php_settings(key.slot).hold {
+            return Err(AgentError::SlotOnHold {
+                tool: key.tool,
+                slot: key.slot,
+            }
+            .into());
+        }
+        let catalog = self.catalog(provider).await?;
+        let warnings: Vec<Warning> = support_warning(key.slot, catalog.support.get(&key.slot))
+            .into_iter()
+            .collect();
+        let artifact = catalog
+            .pick(key.slot, None)
+            .ok_or_else(|| AgentError::VersionNotFound {
+                tool: key.tool,
+                version: key.slot.to_string(),
+            })?
+            .clone();
+        let to = artifact.version;
+        let from = before.active;
+        let result = |updated| proto::SlotUpdated {
+            tool: params.tool,
+            slot: key.slot.to_string(),
+            from: from.map(|v| v.to_string()),
+            to: to.to_string(),
+            updated,
+            warnings: warnings.clone(),
+        };
+        if from == Some(to) {
+            return Ok(result(false));
+        }
+        if !before.patches.contains_key(&to) {
+            let patch = self.fetch(provider, &artifact, params.unverified).await?;
+            self.store
+                .change(|slots| slots.register(key.tool, to, patch))?;
+        }
+        self.store
+            .change(|slots| slots.activate(key, to, SystemTime::now()))?;
+
+        if let Some(service) = self.restart_and_check(key, true).await {
+            self.store
+                .change(|slots| slots.restore_after_failed_update(key, before, to));
+            if let Err(err) = self.supervisor.reapply().await {
+                tracing::error!(slot = %key, "cannot start the old patch again: {err:#}");
+            }
+            self.changed(key);
+            let from = from.map(|v| v.to_string()).unwrap_or_default();
+            tracing::warn!(slot = %key, %from, %to, %service, "slot_update_rolled_back");
+            self.emit(Event::SlotUpdateRolledBack {
+                tool: params.tool,
+                slot: key.slot.to_string(),
+                from: from.clone(),
+                to: to.to_string(),
+                service: service.clone(),
+            });
+            return Err(AgentError::SlotUpdateRolledBack {
+                tool: key.tool,
+                slot: key.slot,
+                from,
+                to: to.to_string(),
+                service,
+            }
+            .into());
+        }
+        self.changed(key);
+        tracing::info!(slot = %key, from = ?from, %to, "slot_updated");
+        self.emit(Event::SlotUpdated {
+            tool: params.tool,
+            slot: key.slot.to_string(),
+            from: from.map(|v| v.to_string()),
+            to: to.to_string(),
+        });
+        Ok(result(true))
+    }
+
+    pub async fn rollback(
+        &self,
+        params: proto::SlotParams,
+    ) -> anyhow::Result<proto::SlotRolledBack> {
+        let key = parse_key(params.tool, &params.slot)?;
+        let _busy = self.busy.lock().await;
+        let (from, to) = self.store.change(|slots| -> Result<_, SlotError> {
+            let from = slots.get(key).and_then(|record| record.active);
+            Ok((from, slots.rollback(key, SystemTime::now())?))
+        })?;
+        self.changed(key);
+        if let Some(service) = self.restart_and_check(key, false).await {
+            tracing::warn!(slot = %key, %service, "the rolled-back patch does not run");
+        }
+        Ok(proto::SlotRolledBack {
+            tool: params.tool,
+            slot: key.slot.to_string(),
+            from: from.map(|v| v.to_string()).unwrap_or_default(),
+            to: to.to_string(),
+        })
+    }
+
+    /// Refused while a site uses the slot. Manual folders stay on disk, so the
+    /// next rescan registers them again unless the user deletes them.
+    pub async fn remove(&self, params: proto::SlotParams) -> anyhow::Result<proto::SlotRemoved> {
+        let key = parse_key(params.tool, &params.slot)?;
+        let _busy = self.busy.lock().await;
+        let sites = sites_using(&self.supervisor.config().await, key);
+        if !sites.is_empty() {
+            return Err(AgentError::SlotInUse {
+                tool: key.tool,
+                slot: key.slot,
+                sites,
+            }
+            .into());
+        }
+        let removed = self.store.change(|slots| slots.remove(key))?;
+        let bin = self.layout.bin_dir(key.tool);
+        let mut deleted = Vec::new();
+        for doomed in removed.delete {
+            match remove_if_present(&bin.join(&doomed.folder)) {
+                Ok(()) => deleted.push(doomed.folder),
+                Err(err) => tracing::warn!(%err, "cannot delete a patch folder"),
+            }
+        }
+        let mut warnings = Vec::new();
+        if !removed.kept.is_empty() {
+            let paths: Vec<String> = removed
+                .kept
+                .iter()
+                .map(|folder| bin.join(folder).display().to_string())
+                .collect();
+            warnings.push(Warning::new(WarningCode::ManualFoldersKept).with("paths", paths));
+        }
+        self.changed(key);
+        tracing::info!(slot = %key, ?deleted, "removed");
+        Ok(proto::SlotRemoved {
+            tool: params.tool,
+            slot: key.slot.to_string(),
+            deleted,
+            warnings,
+        })
+    }
+
+    pub async fn rescan(&self) -> anyhow::Result<proto::Rescanned> {
+        let _busy = self.busy.lock().await;
+        let result = rescan(&self.layout, self.spawner, &self.store).await;
+        *self.unidentified() = result.unidentified.clone();
+        for found in &result.added {
+            self.emit(Event::SlotChanged {
+                tool: found.tool,
+                slot: found.slot.clone(),
+            });
+        }
+        // Cheap when nothing changed; starts the pools of new slots.
+        self.supervisor.reapply().await?;
+        Ok(result)
+    }
+
+    /// Restarts the slot's pool on its active patch when sites use it, and
+    /// returns the first member that did not reach `running`.
+    async fn restart_and_check(&self, key: SlotKey, update: bool) -> Option<String> {
+        if !self.used(key).await {
+            return None;
+        }
+        if let Err(err) = self.supervisor.reapply().await {
+            tracing::warn!(slot = %key, "{err:#}");
+            return Some(key.slot.php_group());
+        }
+        #[cfg(debug_assertions)]
+        if update && std::env::var_os("OCHRE_TEST_FAIL_UPDATE").is_some() {
+            return Some(plan::php_member_name(key.slot, 1));
+        }
+        #[cfg(not(debug_assertions))]
+        let _ = update;
+        self.supervisor.group_failure(&key.slot.php_group())
+    }
+
+    /// Fetches the provider's indexes at once; an optional one that fails
+    /// is left out.
+    async fn catalog(&self, provider: &dyn Provider) -> anyhow::Result<Catalog> {
+        let http = Http::new()?;
+        let mut tasks = tokio::task::JoinSet::new();
+        for (order, index) in provider.indexes().into_iter().enumerate() {
+            let http = http.clone();
+            tasks.spawn(async move { (order, index, http.text(index.url).await) });
+        }
+        let mut results = Vec::new();
+        while let Some(joined) = tasks.join_next().await {
+            results.push(joined?);
+        }
+        results.sort_by_key(|(order, _, _)| *order);
+        let mut fetched = Vec::new();
+        for (_, index, result) in results {
+            match result {
+                Ok(body) => fetched.push(Fetched {
+                    url: index.url.to_owned(),
+                    body,
+                }),
+                Err(err) if !index.required => {
+                    tracing::warn!(url = index.url, %err, "optional index unavailable");
+                }
+                Err(err) => return Err(err.into()),
+            }
+        }
+        let catalog = provider.list_versions(&fetched)?;
+        if !catalog.support.is_empty() {
+            *self.support() = catalog.support.clone();
+        }
+        Ok(catalog)
+    }
+
+    /// Downloads, verifies, extracts and identifies `artifact` into
+    /// `bin/<tool>/<version>/`. Nothing is left in `bin/` on failure; the zip
+    /// stays in `downloads/` and is reused when its hash still matches.
+    async fn fetch(
+        &self,
+        provider: &dyn Provider,
+        artifact: &Artifact,
+        unverified: bool,
+    ) -> anyhow::Result<Patch> {
+        let tool = provider.tool();
+        let version = artifact.version;
+        if artifact.sha256.is_none() && !unverified {
+            return Err(AgentError::ChecksumUnavailable {
+                tool,
+                version: version.to_string(),
+            }
+            .into());
+        }
+        let target = self.layout.bin_dir(tool).join(version.to_string());
+        if target.exists() {
+            let key = SlotKey {
+                tool,
+                slot: version.slot(),
+            };
+            return Err(SlotError::VersionAlreadyInstalled { key, version }.into());
+        }
+        let downloads = self.layout.downloads_dir();
+        std::fs::create_dir_all(&downloads)
+            .with_context(|| format!("cannot create {}", downloads.display()))?;
+        let zip = downloads.join(safe_file_name(&artifact.file_name)?);
+        let sha256 = self.download(tool, artifact, &zip).await?;
+
+        let layout = provider.layout();
+        let (from, into) = (zip.clone(), target.clone());
+        tokio::task::spawn_blocking(move || extract(&from, &into, layout)).await??;
+        let identified = match self.check_build(provider, &target, version).await {
+            Ok(identified) => identified,
+            Err(err) => {
+                let _ = std::fs::remove_dir_all(&target);
+                return Err(err);
+            }
+        };
+        let _ = std::fs::remove_file(&zip);
+        Ok(Patch {
+            source: Source::Download,
+            folder: None,
+            sha256: Some(sha256_hex(&sha256)),
+            verified: artifact.sha256.is_some(),
+            installed: Some(rfc3339(SystemTime::now())),
+            compiler: identified.compiler,
+        })
+    }
+
+    async fn download(
+        &self,
+        tool: Tool,
+        artifact: &Artifact,
+        zip: &Path,
+    ) -> anyhow::Result<[u8; 32]> {
+        if let Some(expected) = artifact.sha256
+            && zip.is_file()
+        {
+            if hash_file(zip).await.is_ok_and(|hash| hash == expected) {
+                tracing::info!(zip = %zip.display(), "reusing the downloaded zip");
+                return Ok(expected);
+            }
+            let _ = std::fs::remove_file(zip);
+        }
+        let events = self.supervisor.events();
+        let version = artifact.version.to_string();
+        let progress = |received, total| {
+            let _ = events.send(Event::DownloadProgress {
+                tool: wire_tool(tool),
+                version: version.clone(),
+                received,
+                total,
+            });
+        };
+        tracing::info!(url = %artifact.url, "downloading");
+        Ok(Http::new()?
+            .download(&artifact.url, zip, artifact.sha256, progress)
+            .await?)
+    }
+
+    /// The folder must hold the version the index promised, and its
+    /// php-cgi must load its DLLs.
+    async fn check_build(
+        &self,
+        provider: &dyn Provider,
+        folder: &Path,
+        expected: Version,
+    ) -> anyhow::Result<Identified> {
+        let identified = identify(provider, folder, self.spawner).await?;
+        if identified.version != expected {
+            return Err(AgentError::BinaryNotIdentified {
+                folder: folder.display().to_string(),
+                detail: format!("found {}, expected {expected}", identified.version),
+            }
+            .into());
+        }
+        if provider.tool() == Tool::Php {
+            self.supervisor.check_php_cgi(folder).await?;
+        }
+        Ok(identified)
+    }
+}
+
+fn slot_info(
+    key: SlotKey,
+    record: &SlotRecord,
+    config: &AppConfig,
+    support: Option<&Support>,
+) -> proto::SlotInfo {
+    proto::SlotInfo {
+        tool: wire_tool(key.tool),
+        slot: key.slot.to_string(),
+        active: record.active.map(|v| v.to_string()),
+        previous: record
+            .previous
+            .as_ref()
+            .map(|previous| proto::PreviousInfo {
+                version: previous.version.to_string(),
+                keep_until: previous.keep_until.clone(),
+            }),
+        patches: record
+            .patches
+            .iter()
+            .rev()
+            .map(|(version, patch)| proto::PatchInfo {
+                version: version.to_string(),
+                folder: patch.folder_name(*version),
+                source: match patch.source {
+                    Source::Manual => "manual",
+                    Source::Download => "download",
+                }
+                .to_owned(),
+                verified: patch.verified,
+                compiler: patch.compiler.clone(),
+                installed: patch.installed.clone(),
+            })
+            .collect(),
+        hold: key.tool == Tool::Php && config.php_settings(key.slot).hold,
+        used_by: sites_using(config, key),
+        warnings: support_warning(key.slot, support).into_iter().collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn targets_are_a_slot_or_an_exact_version() {
+        let (slot, exact) = parse_target("8.4").unwrap();
+        assert_eq!((slot.to_string(), exact), ("8.4".to_owned(), None));
+        let (slot, exact) = parse_target("8.4.27-1").unwrap();
+        assert_eq!(slot.to_string(), "8.4");
+        assert_eq!(exact.unwrap().to_string(), "8.4.27-1");
+        assert!(matches!(
+            parse_target("latest"),
+            Err(AgentError::InvalidVersion { .. })
+        ));
+        assert!(parse_target("8.4.x").is_err());
+    }
+
+    #[test]
+    fn zip_names_from_an_index_stay_plain() {
+        assert!(safe_file_name("php-8.4.29-nts-Win32-vs17-x64.zip").is_ok());
+        for name in ["", "..", "../php.zip", "a/b.zip", "a\\b.zip", "C:php.zip"] {
+            assert!(safe_file_name(name).is_err(), "{name}");
+        }
+    }
+}
