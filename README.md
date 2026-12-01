@@ -4,7 +4,8 @@ A native, open-source local development environment for Windows (PHP, nginx, MyS
 Redis, Mailpit, RustFS), written in Rust with a Slint GUI. No Electron, no Windows
 services, no admin rights for daily use.
 
-Status: **Phase 0** (technical spikes). Not usable for real work yet.
+Status: **Phase 1** in progress (downloads, projects, local domains with HTTPS). Phase 0,
+the technical spikes, is done. Not usable for real work yet.
 
 What works today:
 
