@@ -1,0 +1,4 @@
+# Same bytes on every checkout, whatever core.autocrlf says: the nginx
+# templates are embedded and the tests compare their output line by line.
+* text=auto eol=lf
+*.ttf binary
