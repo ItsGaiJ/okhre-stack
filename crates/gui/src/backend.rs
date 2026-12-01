@@ -336,6 +336,11 @@ fn notice(err: &ClientError) -> NoticeView {
             first: text.clone(),
             second: String::new(),
         },
+        ClientError::NotOurs => NoticeView {
+            code: "pipe_owner_mismatch".to_owned(),
+            first: String::new(),
+            second: String::new(),
+        },
     }
 }
 

@@ -129,6 +129,9 @@ msgstr "{} n'existe pas."
 msgid "The agent is already running."
 msgstr "L'agent est déjà lancé."
 
+msgid "The agent's pipe belongs to another Windows user; Ochre will not use it."
+msgstr "Le canal de l'agent appartient à un autre utilisateur Windows ; Ochre ne l'utilise pas."
+
 msgid "The agent did not start: {}"
 msgstr "L'agent n'a pas démarré : {}"
 

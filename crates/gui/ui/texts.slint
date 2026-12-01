@@ -77,6 +77,9 @@ export global Texts {
         if notice.code == "binary_not_found" {
             return @tr("{} does not exist.", notice.first);
         }
+        if notice.code == "pipe_owner_mismatch" {
+            return @tr("The agent's pipe belongs to another Windows user; Ochre will not use it.");
+        }
         if notice.code == "agent_already_running" {
             return @tr("The agent is already running.");
         }

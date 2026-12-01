@@ -15,7 +15,9 @@ use windows::Win32::Security::{
     TokenUser,
 };
 use windows::Win32::System::Pipes::GetNamedPipeServerProcessId;
-use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows::core::{HSTRING, PWSTR};
 
 use crate::PlatformError;
@@ -90,6 +92,28 @@ pub fn server_process_id(pipe: &NamedPipeClient) -> Result<u32, PlatformError> {
     Ok(pid)
 }
 
+/// The SID of the user `pid` runs as. Fails when the process is gone or its
+/// token cannot be read, which a client treats as "not ours".
+pub fn process_user_sid(pid: u32) -> Result<String, PlatformError> {
+    // SAFETY: plain call; the returned handle is ours and closed below.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }
+        .map_err(os_error("OpenProcess"))?;
+    let mut token = HANDLE::default();
+    // SAFETY: `process` is a valid handle; `token` receives a handle we own.
+    let opened = unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) }
+        .map_err(os_error("OpenProcessToken"));
+    let result = opened.and_then(|()| token_user_sid(token));
+    // SAFETY: both handles are ours and closed exactly once; `token` stays
+    // null if OpenProcessToken failed, and closing null is harmless.
+    unsafe {
+        if !token.is_invalid() {
+            let _ = CloseHandle(token);
+        }
+        let _ = CloseHandle(process);
+    }
+    result
+}
+
 /// Security descriptor `D:P(A;;GA;;;<user SID>)`: only the current user may
 /// open the pipe; inherited entries are blocked.
 pub struct PipeAcl {
@@ -158,6 +182,15 @@ mod tests {
     fn current_user_has_a_sid() {
         let sid = current_user_sid().unwrap();
         assert!(sid.starts_with("S-1-"), "{sid}");
+    }
+
+    #[test]
+    fn this_process_runs_as_the_current_user() {
+        let own = process_user_sid(std::process::id()).unwrap();
+        assert_eq!(own, current_user_sid().unwrap());
+        // PID 4 is the System process: its token is not readable from here,
+        // or it is, and then it is not ours.
+        assert_ne!(process_user_sid(4).ok(), Some(own));
     }
 
     #[test]

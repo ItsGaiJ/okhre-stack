@@ -27,6 +27,10 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 pub enum ClientError {
     #[error("the agent is not running")]
     NotRunning,
+    /// The pipe is served by a process of another Windows user, who could have
+    /// created our pipe name before our agent started (pipe squatting).
+    #[error("the agent's pipe is served by a process of another user")]
+    NotOurs,
     #[error("the agent answered {0:?}")]
     Agent(ErrorBody),
     #[error("{0}")]
@@ -70,6 +74,9 @@ impl Client {
             }
         };
         let server_pid = ochre_platform::pipe::server_process_id(&pipe).ok();
+        if !served_by_us(server_pid) {
+            return Err(ClientError::NotOurs);
+        }
         let (read, write) = tokio::io::split(pipe);
         let waiters = Arc::new(Waiters::default());
         let (events_tx, events) = mpsc::unbounded_channel();
@@ -115,6 +122,20 @@ impl Client {
     /// Waits until the agent closes the connection.
     pub async fn closed(&mut self) {
         while self.events.recv().await.is_some() {}
+    }
+}
+
+/// Anything that cannot be checked counts as not ours.
+fn served_by_us(server_pid: Option<u32>) -> bool {
+    let Some(pid) = server_pid else {
+        return false;
+    };
+    match (
+        ochre_platform::pipe::process_user_sid(pid),
+        ochre_platform::pipe::current_user_sid(),
+    ) {
+        (Ok(owner), Ok(us)) => owner == us,
+        _ => false,
     }
 }
 
@@ -170,4 +191,17 @@ fn lock(
     waiters: &Waiters,
 ) -> std::sync::MutexGuard<'_, HashMap<RequestId, oneshot::Sender<Outcome>>> {
     waiters.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_our_own_processes_count_as_the_agent() {
+        assert!(served_by_us(Some(std::process::id())));
+        // PID 4 is the System process, owned by another account.
+        assert!(!served_by_us(Some(4)));
+        assert!(!served_by_us(None));
+    }
 }

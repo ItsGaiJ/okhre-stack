@@ -91,6 +91,8 @@ enum AgentCommand {
 enum Failure {
     Agent(ochre_proto::ErrorBody),
     NotRunning,
+    /// The pipe is served by another user's process; exits with 2.
+    NotOurs,
     /// A local problem (agent binary missing, broken pipe); exits with 1.
     Local(String),
 }
@@ -99,6 +101,7 @@ impl From<ClientError> for Failure {
     fn from(err: ClientError) -> Self {
         match err {
             ClientError::NotRunning => Failure::NotRunning,
+            ClientError::NotOurs => Failure::NotOurs,
             ClientError::Agent(error) => Failure::Agent(error),
             ClientError::Connection(text) => Failure::Local(text),
         }
@@ -139,6 +142,13 @@ fn main() -> ExitCode {
         }
         Err(Failure::NotRunning) => {
             eprintln!("The Ochre agent is not running. Start it with: ochre agent start");
+            ExitCode::from(2)
+        }
+        Err(Failure::NotOurs) => {
+            eprintln!(
+                "error: the agent's pipe is held by a process of another Windows user; \
+                 ochre will not talk to it [pipe_owner_mismatch]"
+            );
             ExitCode::from(2)
         }
         Err(Failure::Local(text)) => {
