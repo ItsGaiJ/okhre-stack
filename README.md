@@ -15,9 +15,14 @@ What works today:
   the running one.
 - A per-user named pipe speaking newline-delimited JSON, and the `ochre` command-line
   client on top of it.
+- A small Slint window (`ochre-gui`) with its own title bar: an overview of what runs, a
+  Services page to switch services on and off and restart them (as a list or as cards, with
+  a log panel under the list), a Logs page that follows nginx or a whole PHP pool with each
+  line tagged by its process, and a button to start the agent. Sidebar or top bar, English
+  and French, light and dark.
 
-Not there yet: the GUI, downloads (binaries are placed by hand), MySQL and the other
-services.
+Not there yet: downloads (binaries are placed by hand), MySQL and the other services,
+saved GUI settings, the tray icon.
 
 ## Requirements
 
@@ -79,6 +84,10 @@ cargo build --workspace
 The root can also come from the `OCHRE_ROOT` environment variable. Exit codes:
 0 success, 1 error reported by the agent, 2 agent not running, 3 usage error.
 
+`.\target\debug\ochre-gui.exe` opens the window. It connects to the running agent, or
+offers to start it (the agent then reads its root from `OCHRE_ROOT` or its own folder).
+Closing the window leaves the agent and its services running.
+
 ## Development
 
 ```powershell
@@ -88,6 +97,11 @@ cargo test --workspace
 cargo fmt
 cargo deny check
 ```
+
+GUI translations live in `crates/gui/lang/<lang>/LC_MESSAGES/ochre-gui.po` and are
+built into the exe. After changing strings in `crates/gui/ui`, list them with
+`slint-tr-extractor --no-default-translation-context crates/gui/ui/*.slint -o ochre-gui.pot`
+(`cargo install slint-tr-extractor`) and update the `.po` files.
 
 Tests marked `#[ignore]` need a running agent with the fixture site
 (`tests/fixtures/www`) and are run by hand, for example:
@@ -101,7 +115,7 @@ cargo test -p ochre-agent --test pipe -- --ignored --test-threads 1
 | --- | --- |
 | `agent` | Owns every process and all state; serves the pipe. |
 | `cli` | `ochre.exe`, a thin client. |
-| `gui` | Slint window, a thin client (Task 5). |
+| `gui` | `ochre-gui.exe`, the Slint window; a thin client. |
 | `proto` | Messages shared by agent and clients. |
 | `core` | Config, ports, templates, state machine; no OS code. |
 | `platform` | All Win32 code: job object, pipe security, process launch. |
@@ -109,4 +123,4 @@ cargo test -p ochre-agent --test pipe -- --ignored --test-threads 1
 
 ## Licence
 
-[GPL-3.0-or-later](LICENSE).
+Copyright © 2026 ItsGaiJ. Licensed under [GPL-3.0-or-later](LICENSE).
