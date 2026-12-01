@@ -14,7 +14,7 @@ use ochre_proto::{
 use serde_json::Value;
 use tokio::sync::mpsc;
 
-use crate::state::State;
+use crate::state::{State, without_stamp};
 use crate::view::{Connection, NoticeView, Ui};
 
 const AGENT_EXE: &str = "ochre-agent.exe";
@@ -224,7 +224,8 @@ impl Backend {
             match caller.call(call).await.and_then(parse::<LogLines>) {
                 Ok(tail) => {
                     for line in tail.lines {
-                        self.state.push_line(&service, line);
+                        self.state
+                            .push_line(&service, without_stamp(&line).to_owned());
                     }
                 }
                 Err(err) => {

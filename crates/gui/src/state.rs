@@ -366,6 +366,15 @@ impl State {
     }
 }
 
+/// A log file line without the timestamp the agent writes before it, so
+/// history looks like the live lines, which carry none.
+pub fn without_stamp(line: &str) -> &str {
+    match line.split_once(' ') {
+        Some((stamp, rest)) if parse_rfc3339(stamp).is_some() => rest,
+        _ => line,
+    }
+}
+
 /// An event queued before a fresher `status.list` answer must not undo it.
 fn is_older(since: &str, known: &str) -> bool {
     match (parse_rfc3339(since), parse_rfc3339(known)) {
@@ -540,6 +549,16 @@ mod tests {
         assert!(state.groups()[1].expanded);
         state.toggle("php84");
         assert!(!state.groups()[1].expanded);
+    }
+
+    #[test]
+    fn history_lines_lose_the_agent_timestamp() {
+        assert_eq!(
+            without_stamp("2026-12-01T14:00:42.216Z 2026/12/01 17:00:41 [error] x"),
+            "2026/12/01 17:00:41 [error] x"
+        );
+        assert_eq!(without_stamp("no stamp here"), "no stamp here");
+        assert_eq!(without_stamp(""), "");
     }
 
     #[test]
