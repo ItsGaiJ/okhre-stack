@@ -45,14 +45,10 @@ fn main() -> anyhow::Result<()> {
         .with_ansi(false)
         .init();
 
-    // The software renderer idles at half the memory of the OpenGL one with
-    // the same look. SLINT_BACKEND still overrides it, for comparisons.
-    if std::env::var_os("SLINT_BACKEND").is_none() {
-        slint::BackendSelector::new()
-            .backend_name("winit".to_owned())
-            .renderer_name("software".to_owned())
-            .select()?;
-    }
+    slint::BackendSelector::new()
+        .backend_name("winit".to_owned())
+        .renderer_name("software".to_owned())
+        .select()?;
 
     let window = AppWindow::new()?;
     window.set_app_version(VERSION.into());

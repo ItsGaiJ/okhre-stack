@@ -36,7 +36,15 @@ windows = { version = "0.62", features = [
     "Win32_System_Console",
     "Win32_System_Pipes",
 ] }
-slint = "1.19"
+# Software renderer only: it needs no GPU driver, so it runs on any machine,
+# including VMs and Remote Desktop.
+slint = { version = "1.19", default-features = false, features = [
+    "std",
+    "backend-winit",
+    "renderer-software",
+    "accessibility",
+    "compat-1-2",
+] }
 slint-build = "1.19"
 # reqwest 0.13 renamed the `rustls-tls` feature to `rustls`.
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
