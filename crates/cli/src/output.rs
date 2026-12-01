@@ -4,7 +4,10 @@
 
 use std::time::{Duration, SystemTime};
 
-use ochre_proto::{ErrorBody, ErrorCode, ServiceState, ServiceStatus};
+use ochre_proto::{
+    Available, ErrorBody, ErrorCode, Rescanned, ServiceState, ServiceStatus, SlotInstalled,
+    SlotList, SlotRemoved, SlotRolledBack, SlotUpdated, Tool, Warning, WarningCode,
+};
 use serde_json::{Map, Value};
 
 /// A param as text: strings bare, lists joined with commas, `?` when absent.
@@ -28,6 +31,13 @@ fn tool_label(name: &str) -> &str {
     match name {
         "php" => "PHP",
         other => other,
+    }
+}
+
+fn tool_name(tool: Tool) -> &'static str {
+    match tool {
+        Tool::Php => "PHP",
+        Tool::Nginx => "nginx",
     }
 }
 
@@ -223,11 +233,38 @@ fn uptime(status: &ServiceStatus, now: SystemTime) -> String {
         .map_or_else(|| "-".to_owned(), format_duration)
 }
 
+/// Left-aligned columns two spaces apart; the first row is the header.
+fn table(rows: &[Vec<String>]) -> String {
+    let mut widths = Vec::new();
+    for row in rows {
+        widths.resize(widths.len().max(row.len()), 0);
+        for (width, cell) in widths.iter_mut().zip(row) {
+            *width = (*width).max(cell.chars().count());
+        }
+    }
+    let mut out = String::new();
+    for row in rows {
+        let cells: Vec<String> = row
+            .iter()
+            .zip(&widths)
+            .map(|(cell, &width)| format!("{cell:<width$}"))
+            .collect();
+        out.push_str(cells.join("  ").trim_end());
+        out.push('\n');
+    }
+    out
+}
+
+fn header(names: &[&str]) -> Vec<String> {
+    names.iter().map(|name| (*name).to_owned()).collect()
+}
+
 pub fn status_table(services: &[ServiceStatus], now: SystemTime) -> String {
-    let header = ["SERVICE", "STATE", "PID", "PORT", "RESTARTS", "UPTIME"].map(str::to_owned);
-    let mut rows = vec![header];
+    let mut rows = vec![header(&[
+        "SERVICE", "STATE", "PID", "PORT", "RESTARTS", "UPTIME",
+    ])];
     for status in services {
-        rows.push([
+        rows.push(vec![
             status.service.clone(),
             state_name(status.state).to_owned(),
             status
@@ -238,23 +275,262 @@ pub fn status_table(services: &[ServiceStatus], now: SystemTime) -> String {
             uptime(status, now),
         ]);
     }
-    let mut widths = [0usize; 6];
-    for row in &rows {
-        for (width, cell) in widths.iter_mut().zip(row) {
-            *width = (*width).max(cell.len());
-        }
+    table(&rows)
+}
+
+pub fn describe_warning(warning: &Warning) -> String {
+    let param = |key: &str| param_text(&warning.params, key);
+    match warning.code {
+        WarningCode::PhpSecurityOnly => format!(
+            "PHP {} only gets security fixes, until {}",
+            param("slot"),
+            param("until")
+        ),
+        WarningCode::PhpEndOfLife => format!(
+            "PHP {} gets no fixes any more (end of life since {})",
+            param("slot"),
+            param("since")
+        ),
+        WarningCode::ManualFoldersKept => format!(
+            "left in place because they were put there by hand: {}. Delete them, or the next agent start registers them again",
+            param("paths")
+        ),
+        WarningCode::SlotNotInstalled => format!(
+            "PHP {0} is used by a site but not installed: ochre php install {0}",
+            param("slot")
+        ),
     }
+}
+
+pub fn warning_lines(warnings: &[Warning]) -> String {
+    warnings
+        .iter()
+        .map(|warning| format!("warning: {}\n", describe_warning(warning)))
+        .collect()
+}
+
+fn date(rfc3339: &str) -> &str {
+    rfc3339.get(..10).unwrap_or(rfc3339)
+}
+
+pub fn slot_list(list: &SlotList) -> String {
     let mut out = String::new();
-    for row in &rows {
-        let cells: Vec<String> = row
-            .iter()
-            .zip(widths)
-            .map(|(cell, width)| format!("{cell:<width$}"))
-            .collect();
-        out.push_str(cells.join("  ").trim_end());
-        out.push('\n');
+    if list.slots.is_empty() {
+        out.push_str("No PHP version is installed. Install one with: ochre php install 8.4\n");
+    } else {
+        let mut rows = vec![header(&[
+            "VERSION", "ACTIVE", "PATCHES", "PREVIOUS", "USED BY",
+        ])];
+        for slot in &list.slots {
+            // `8.4.29 download, 8.4.28 manual (my-php)`
+            let patches: Vec<String> = slot
+                .patches
+                .iter()
+                .map(|patch| {
+                    let mut text = format!("{} {}", patch.version, patch.source);
+                    if patch.folder != patch.version {
+                        text.push_str(&format!(" ({})", patch.folder));
+                    }
+                    if !patch.verified {
+                        text.push_str(" unverified");
+                    }
+                    text
+                })
+                .collect();
+            let mut name = slot.slot.clone();
+            if slot.hold {
+                name.push_str(" (hold)");
+            }
+            rows.push(vec![
+                name,
+                slot.active
+                    .clone()
+                    .unwrap_or_else(|| "not installed".to_owned()),
+                if patches.is_empty() {
+                    "-".to_owned()
+                } else {
+                    patches.join(", ")
+                },
+                slot.previous.as_ref().map_or_else(
+                    || "-".to_owned(),
+                    |previous| format!("{} until {}", previous.version, date(&previous.keep_until)),
+                ),
+                if slot.used_by.is_empty() {
+                    "-".to_owned()
+                } else {
+                    slot.used_by.join(", ")
+                },
+            ]);
+        }
+        out.push_str(&table(&rows));
+    }
+    for slot in &list.slots {
+        out.push_str(&warning_lines(&slot.warnings));
+    }
+    for found in &list.unidentified {
+        out.push_str(&format!(
+            "not recognised: bin/{}/{}: {}\n",
+            tool_folder(found.tool),
+            found.folder,
+            describe(&found.error)
+        ));
     }
     out
+}
+
+fn tool_folder(tool: Tool) -> &'static str {
+    match tool {
+        Tool::Php => "php",
+        Tool::Nginx => "nginx",
+    }
+}
+
+fn support_text(available: &Available, slot: &str) -> String {
+    match available.branches.iter().find(|branch| branch.slot == slot) {
+        None => "-".to_owned(),
+        Some(branch) => {
+            let date = branch.date.as_deref().unwrap_or("?");
+            match branch.support.as_str() {
+                "active" => "active".to_owned(),
+                "security_only" => format!("security fixes until {date}"),
+                "end_of_life" => format!("end of life since {date}"),
+                other => other.to_owned(),
+            }
+        }
+    }
+}
+
+/// One line per version (`8.4`) with its newest patch, or every patch with `all`.
+pub fn available(available: &Available, all: bool) -> String {
+    let mut rows = Vec::new();
+    if all {
+        rows.push(header(&["PATCH", "CHECKSUM", "INSTALLED"]));
+        for version in &available.versions {
+            rows.push(vec![
+                version.version.clone(),
+                if version.verified { "yes" } else { "no" }.to_owned(),
+                if version.installed { "yes" } else { "" }.to_owned(),
+            ]);
+        }
+    } else {
+        rows.push(header(&["VERSION", "NEWEST", "SUPPORT", "INSTALLED"]));
+        let mut seen: Vec<&str> = Vec::new();
+        for version in &available.versions {
+            if seen.contains(&version.slot.as_str()) {
+                continue;
+            }
+            seen.push(&version.slot);
+            let mut newest = version.version.clone();
+            if !version.verified {
+                newest.push_str(" (no checksum)");
+            }
+            let installed: Vec<&str> = available
+                .versions
+                .iter()
+                .filter(|other| other.slot == version.slot && other.installed)
+                .map(|other| other.version.as_str())
+                .collect();
+            rows.push(vec![
+                version.slot.clone(),
+                newest,
+                support_text(available, &version.slot),
+                installed.join(", "),
+            ]);
+        }
+    }
+    table(&rows)
+}
+
+pub fn installed(result: &SlotInstalled) -> String {
+    let mut text = format!("Installed {} {}", tool_name(result.tool), result.version);
+    if result.active {
+        text.push_str(&format!(", the active patch of {}", result.slot));
+    }
+    text.push('.');
+    if !result.verified {
+        text.push_str(" It has no published checksum.");
+    }
+    text.push('\n');
+    text.push_str(&warning_lines(&result.warnings));
+    text
+}
+
+pub fn updated(result: &SlotUpdated) -> String {
+    let tool = tool_name(result.tool);
+    let mut text = match (&result.from, result.updated) {
+        (_, false) => format!("{tool} {} is up to date ({}).\n", result.slot, result.to),
+        (Some(from), true) => format!(
+            "Updated {tool} {} from {from} to {}. {from} stays installed for 7 days: ochre php rollback {}\n",
+            result.slot, result.to, result.slot
+        ),
+        (None, true) => format!("Updated {tool} {} to {}.\n", result.slot, result.to),
+    };
+    text.push_str(&warning_lines(&result.warnings));
+    text
+}
+
+pub fn rolled_back(result: &SlotRolledBack) -> String {
+    format!(
+        "{} {}: {} is active again (was {}).\n",
+        tool_name(result.tool),
+        result.slot,
+        result.to,
+        result.from
+    )
+}
+
+pub fn removed(result: &SlotRemoved) -> String {
+    let mut text = format!("Removed {} {}", tool_name(result.tool), result.slot);
+    if !result.deleted.is_empty() {
+        text.push_str(&format!(" and deleted {}", result.deleted.join(", ")));
+    }
+    text.push_str(".\n");
+    text.push_str(&warning_lines(&result.warnings));
+    text
+}
+
+pub fn rescanned(result: &Rescanned) -> String {
+    let mut out = String::new();
+    for found in &result.added {
+        out.push_str(&format!(
+            "Registered {} {} from bin/{}/{}.\n",
+            tool_name(found.tool),
+            found.version,
+            tool_folder(found.tool),
+            found.folder
+        ));
+    }
+    for found in &result.unidentified {
+        out.push_str(&format!(
+            "not recognised: bin/{}/{}: {}\n",
+            tool_folder(found.tool),
+            found.folder,
+            describe(&found.error)
+        ));
+    }
+    if out.is_empty() {
+        out.push_str("No new build found.\n");
+    }
+    out
+}
+
+/// `Downloading PHP 8.4.29: 12.3 of 31.0 MB (40%)`.
+pub fn progress_line(tool: Tool, version: &str, received: u64, total: Option<u64>) -> String {
+    let mb = |bytes: u64| bytes as f64 / 1_000_000.0;
+    match total.filter(|&total| total > 0) {
+        Some(total) => format!(
+            "Downloading {} {version}: {:.1} of {:.1} MB ({}%)",
+            tool_name(tool),
+            mb(received),
+            mb(total),
+            received.saturating_mul(100) / total
+        ),
+        None => format!(
+            "Downloading {} {version}: {:.1} MB",
+            tool_name(tool),
+            mb(received)
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -342,6 +618,18 @@ mod tests {
         assert_eq!(
             describe(&error),
             "'latest' is not a version: give one like 8.4 or 8.4.29"
+        );
+    }
+
+    #[test]
+    fn progress_shows_a_share_when_the_size_is_known() {
+        assert_eq!(
+            progress_line(Tool::Php, "8.4.29", 12_300_000, Some(31_000_000)),
+            "Downloading PHP 8.4.29: 12.3 of 31.0 MB (39%)"
+        );
+        assert_eq!(
+            progress_line(Tool::Php, "8.4.29", 500_000, None),
+            "Downloading PHP 8.4.29: 0.5 MB"
         );
     }
 

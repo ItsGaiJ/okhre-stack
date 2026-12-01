@@ -5,6 +5,7 @@
 
 mod client;
 mod output;
+mod php;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -62,6 +63,15 @@ enum Command {
         #[arg(short, long)]
         follow: bool,
         /// Print JSON: the result, then one event per line with --follow
+        #[arg(long)]
+        json: bool,
+    },
+    /// Install, update and remove PHP versions
+    #[command(subcommand)]
+    Php(php::PhpCommand),
+    /// Register the builds placed under bin/ by hand
+    Rescan {
+        /// Print the agent's raw result as JSON
         #[arg(long)]
         json: bool,
     },
@@ -207,6 +217,8 @@ async fn run(command: Command) -> Result<ExitCode, Failure> {
             follow,
             json,
         } => logs(service, lines, follow, json).await,
+        Command::Php(command) => php::run(command).await,
+        Command::Rescan { json } => php::rescan(json).await,
     }
 }
 
