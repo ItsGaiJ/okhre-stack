@@ -39,9 +39,34 @@ pub fn describe(error: &ErrorBody) -> String {
             param("path")
         ),
         ErrorCode::BinaryNotFound => format!("{} does not exist", param("path")),
+        ErrorCode::ConfigInvalid => config_problem(error, &param),
         ErrorCode::AgentAlreadyRunning => "the agent is already running".to_owned(),
         ErrorCode::InternalError => format!("the agent failed: {}", param("detail")),
     }
+}
+
+fn config_problem(error: &ErrorBody, param: &dyn Fn(&str) -> String) -> String {
+    let file = param("file");
+    let has = |key: &str| error.params.contains_key(key);
+    let mut place = file.clone();
+    if has("line") {
+        place.push_str(&format!(", line {}", param("line")));
+    }
+    let key = param("key");
+    let problem = match param("reason").as_str() {
+        "missing" => return format!("{file} does not exist"),
+        "unreadable" => return format!("cannot read {file}"),
+        "syntax" => "not valid TOML".to_owned(),
+        "unknown_key" => format!("unknown key '{key}'"),
+        "missing_key" => format!("missing key '{key}'"),
+        "invalid_value" if has("key") => format!("invalid value for '{key}'"),
+        _ => "invalid content".to_owned(),
+    };
+    let mut text = format!("{place}: {problem}");
+    if has("detail") {
+        text.push_str(&format!("\n{}", param("detail").trim_end()));
+    }
+    text
 }
 
 pub fn error_code_name(code: ErrorCode) -> String {
@@ -121,6 +146,34 @@ pub fn status_table(services: &[ServiceStatus], now: SystemTime) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn config_errors_say_where() {
+        let error = ErrorBody::new(ErrorCode::ConfigInvalid)
+            .with("file", "app.toml")
+            .with("reason", "unknown_key")
+            .with("key", "nginx.port")
+            .with("line", 3);
+        assert_eq!(
+            describe(&error),
+            "app.toml, line 3: unknown key 'nginx.port'"
+        );
+
+        let error = ErrorBody::new(ErrorCode::ConfigInvalid)
+            .with("file", "app.toml")
+            .with("reason", "syntax")
+            .with("line", 2)
+            .with("detail", "invalid table header\n");
+        assert_eq!(
+            describe(&error),
+            "app.toml, line 2: not valid TOML\ninvalid table header"
+        );
+
+        let error = ErrorBody::new(ErrorCode::ConfigInvalid)
+            .with("file", "app.toml")
+            .with("reason", "missing");
+        assert_eq!(describe(&error), "app.toml does not exist");
+    }
 
     fn status(service: &str, state: ServiceState, pid: Option<u32>) -> ServiceStatus {
         ServiceStatus {

@@ -129,6 +129,24 @@ msgstr "{} n'existe pas."
 msgid "The agent is already running."
 msgstr "L'agent est déjà lancé."
 
+msgid "The configuration file {} does not exist."
+msgstr "Le fichier de configuration {} n'existe pas."
+
+msgid "Cannot read the configuration file {}."
+msgstr "Impossible de lire le fichier de configuration {}."
+
+msgid "{} is not valid TOML: {}"
+msgstr "{} n'est pas du TOML valide : {}"
+
+msgid "{}: unknown key {}."
+msgstr "{} : clé inconnue {}."
+
+msgid "{}: missing key {}."
+msgstr "{} : clé manquante {}."
+
+msgid "{}: invalid value for {}."
+msgstr "{} : valeur invalide pour {}."
+
 msgid "The agent's pipe belongs to another Windows user; Ochre will not use it."
 msgstr "Le canal de l'agent appartient à un autre utilisateur Windows ; Ochre ne l'utilise pas."
 

@@ -3,6 +3,7 @@
 //! Errors with a protocol code. Anything else reaching a client becomes
 //! `internal_error` with the error chain as its `detail` parameter.
 
+use ochre_core::config::ConfigError;
 use ochre_proto::{ErrorBody, ErrorCode};
 
 use crate::nginx_config::NginxError;
@@ -21,6 +22,8 @@ pub enum AgentError {
     VcRuntimeMissing { path: String },
     #[error("agent_already_running")]
     AgentAlreadyRunning,
+    #[error("config_invalid: {file}: {problem}")]
+    ConfigInvalid { file: String, problem: ConfigError },
 }
 
 impl AgentError {
@@ -44,6 +47,21 @@ impl AgentError {
                 ErrorBody::new(ErrorCode::VcRuntimeMissing).with("path", path.as_str())
             }
             AgentError::AgentAlreadyRunning => ErrorBody::new(ErrorCode::AgentAlreadyRunning),
+            AgentError::ConfigInvalid { file, problem } => {
+                let mut body = ErrorBody::new(ErrorCode::ConfigInvalid)
+                    .with("file", file.as_str())
+                    .with("reason", problem.reason.code());
+                if let Some(key) = &problem.key {
+                    body = body.with("key", key.as_str());
+                }
+                if let Some(line) = problem.line {
+                    body = body.with("line", line);
+                }
+                if let Some(detail) = &problem.parser_message {
+                    body = body.with("detail", detail.as_str());
+                }
+                body
+            }
         }
     }
 }
@@ -85,6 +103,35 @@ mod tests {
         let body = error_body(&err);
         assert_eq!(body.code, ErrorCode::NginxConfigInvalid);
         assert_eq!(body.params["output"], "nginx: [emerg] unknown directive");
+    }
+
+    #[test]
+    fn config_problems_carry_where_they_are() {
+        let problem = ochre_core::config::AppConfig::parse(
+            "[nginx]
+path = \"n\"
+port = 1
+",
+        )
+        .unwrap_err();
+        let err = anyhow::Error::new(AgentError::ConfigInvalid {
+            file: "etc/app.toml".into(),
+            problem,
+        });
+        let body = error_body(&err);
+        assert_eq!(body.code, ErrorCode::ConfigInvalid);
+        assert_eq!(body.params["file"], "etc/app.toml");
+        assert_eq!(body.params["reason"], "unknown_key");
+        assert_eq!(body.params["key"], "nginx.port");
+        assert_eq!(body.params["line"], 3);
+        assert!(body.params.contains_key("detail"));
+
+        let missing = error_body(&anyhow::Error::new(AgentError::ConfigInvalid {
+            file: "etc/app.toml".into(),
+            problem: ConfigError::missing(),
+        }));
+        assert_eq!(missing.params["reason"], "missing");
+        assert!(!missing.params.contains_key("key"));
     }
 
     #[test]

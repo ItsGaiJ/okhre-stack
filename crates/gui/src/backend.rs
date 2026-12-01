@@ -363,11 +363,28 @@ fn agent_notice(body: &ErrorBody) -> NoticeView {
         ErrorCode::ProtocolMismatch | ErrorCode::AgentAlreadyRunning => {
             (String::new(), String::new())
         }
+        ErrorCode::ConfigInvalid => {
+            let mut place = param("file");
+            if body.params.contains_key("line") {
+                place = format!("{place}:{}", param("line"));
+            }
+            let reason = param("reason");
+            let second = if reason == "syntax" {
+                param("detail")
+            } else {
+                param("key")
+            };
+            (place, second)
+        }
     };
-    let code = serde_json::to_value(body.code)
+    let mut code = serde_json::to_value(body.code)
         .ok()
         .and_then(|value| value.as_str().map(str::to_owned))
         .unwrap_or_default();
+    // One sentence per reason: `config_invalid_unknown_key` and so on.
+    if body.code == ErrorCode::ConfigInvalid {
+        code = format!("{code}_{}", param("reason"));
+    }
     NoticeView {
         code,
         first,
@@ -378,6 +395,24 @@ fn agent_notice(body: &ErrorBody) -> NoticeView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn config_errors_name_the_reason_and_the_place() {
+        let body = ErrorBody::new(ErrorCode::ConfigInvalid)
+            .with("file", r"D:\ochre\etc\app.toml")
+            .with("reason", "unknown_key")
+            .with("key", "nginx.port")
+            .with("line", 3);
+        let view = agent_notice(&body);
+        assert_eq!(view.code, "config_invalid_unknown_key");
+        assert_eq!(view.first, r"D:\ochre\etc\app.toml:3");
+        assert_eq!(view.second, "nginx.port");
+
+        let body = ErrorBody::new(ErrorCode::ConfigInvalid)
+            .with("file", "app.toml")
+            .with("reason", "missing");
+        assert_eq!(agent_notice(&body).first, "app.toml");
+    }
 
     #[test]
     fn agent_errors_keep_their_code_and_parameters() {

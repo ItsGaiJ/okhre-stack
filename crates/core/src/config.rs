@@ -3,38 +3,192 @@
 //! `etc/app.toml`: `[nginx]`, `[php."X.Y"]` pools and `[[site]]` entries.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::path::PathBuf;
 
 use serde::Deserialize;
+use toml_edit::{Document, Item, Table};
 
 use crate::ports::{self, DYNAMIC_RANGE_START, MAX_POOL_INSTANCES};
-use crate::version::{Slot, VersionError};
+use crate::version::Slot;
 
-#[derive(Debug, thiserror::Error)]
-pub enum ConfigError {
-    #[error("app.toml is not valid TOML: {0}")]
-    Toml(#[from] toml::de::Error),
-    #[error("[php.\"{key}\"]: {source}")]
-    Slot { key: String, source: VersionError },
-    #[error("[php.\"{slot}\"]: {source}")]
-    Port {
-        slot: Slot,
-        source: ports::PortError,
-    },
-    #[error("[php.\"{slot}\"]: instances must be 1..={MAX_POOL_INSTANCES}, got {instances}")]
-    Instances { slot: Slot, instances: u8 },
-    #[error("[nginx] http_port {0} is not allowed: use 1..{DYNAMIC_RANGE_START}")]
-    HttpPort(u16),
-    #[error(
-        "[[site]] name {0:?}: use 1-64 characters a-z, 0-9 and '-', starting with a letter or digit"
-    )]
-    SiteName(String),
-    #[error("[[site]] name {0:?} is used twice")]
-    SiteDuplicate(String),
-    #[error("[[site]] {site}: domain {domain:?} may only contain a-z, 0-9, '.' and '-'")]
-    SiteDomain { site: String, domain: String },
-    #[error("[[site]] {site}: php {php:?} has no [php.\"{php}\"] pool")]
-    SitePhp { site: String, php: String },
+/// What is wrong with a config file, as a stable code for clients.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigReason {
+    Missing,
+    Unreadable,
+    Syntax,
+    UnknownKey,
+    MissingKey,
+    InvalidValue,
+}
+
+impl ConfigReason {
+    pub fn code(self) -> &'static str {
+        match self {
+            ConfigReason::Missing => "missing",
+            ConfigReason::Unreadable => "unreadable",
+            ConfigReason::Syntax => "syntax",
+            ConfigReason::UnknownKey => "unknown_key",
+            ConfigReason::MissingKey => "missing_key",
+            ConfigReason::InvalidValue => "invalid_value",
+        }
+    }
+}
+
+/// A problem in a config file and where it is. `key` is a dotted path such as
+/// `php."8.4".instances` or `site[2].domain` (counting from 1); `line` too.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{}", self.summary())]
+pub struct ConfigError {
+    pub reason: ConfigReason,
+    pub key: Option<String>,
+    pub line: Option<usize>,
+    /// The TOML parser's own message. None for Ochre's own checks, whose
+    /// explanation only goes to the log: clients get codes, not sentences.
+    pub parser_message: Option<String>,
+    explanation: String,
+}
+
+impl ConfigError {
+    pub fn missing() -> Self {
+        Self::new(ConfigReason::Missing, "the file does not exist")
+    }
+
+    pub fn unreadable(err: &std::io::Error) -> Self {
+        Self::new(ConfigReason::Unreadable, err.to_string())
+    }
+
+    fn new(reason: ConfigReason, explanation: impl Into<String>) -> Self {
+        ConfigError {
+            reason,
+            key: None,
+            line: None,
+            parser_message: None,
+            explanation: explanation.into(),
+        }
+    }
+
+    fn summary(&self) -> String {
+        let mut text = self.reason.code().to_owned();
+        if let Some(key) = &self.key {
+            text.push(' ');
+            text.push_str(key);
+        }
+        if let Some(line) = self.line {
+            text.push_str(&format!(" (line {line})"));
+        }
+        format!("{text}: {}", self.explanation)
+    }
+}
+
+/// One step of a key path: a table key or an array-of-tables entry.
+#[derive(Debug, Clone)]
+enum Step {
+    Key(String),
+    Index(usize),
+}
+
+fn key(name: &str) -> Step {
+    Step::Key(name.to_owned())
+}
+
+fn dotted(path: &[Step]) -> String {
+    let mut text = String::new();
+    for step in path {
+        match step {
+            Step::Key(name) => {
+                if !text.is_empty() {
+                    text.push('.');
+                }
+                let bare = !name.is_empty()
+                    && name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+                if bare {
+                    text.push_str(name);
+                } else {
+                    text.push_str(&format!("{name:?}"));
+                }
+            }
+            Step::Index(index) => text.push_str(&format!("[{}]", index + 1)),
+        }
+    }
+    text
+}
+
+fn line_at(text: &str, offset: usize) -> usize {
+    text.get(..offset).unwrap_or(text).matches('\n').count() + 1
+}
+
+fn item_span(item: &Item) -> Option<Range<usize>> {
+    match item {
+        Item::Value(value) => value.span(),
+        Item::Table(table) => table.span(),
+        Item::ArrayOfTables(array) => array.span(),
+        Item::None => None,
+    }
+}
+
+/// Where `path` is written in the file, if it is.
+fn span_of(table: &Table, path: &[Step]) -> Option<Range<usize>> {
+    let (Step::Key(name), rest) = path.split_first()? else {
+        return None;
+    };
+    let (found_key, item) = table.get_key_value(name)?;
+    match (rest.first(), item) {
+        (None, _) => item_span(item).or_else(|| found_key.span()),
+        (Some(Step::Index(index)), Item::ArrayOfTables(array)) => {
+            let entry = array.get(*index)?;
+            if rest.len() == 1 {
+                entry.span()
+            } else {
+                span_of(entry, &rest[1..])
+            }
+        }
+        (Some(Step::Key(_)), Item::Table(inner)) => span_of(inner, rest),
+        (Some(Step::Key(_)), Item::Value(toml_edit::Value::InlineTable(inline))) => {
+            span_of(&inline.clone().into_table(), rest)
+        }
+        _ => item_span(item),
+    }
+}
+
+/// The deepest key whose name or value covers `offset`.
+fn path_at(table: &Table, offset: usize, path: &mut Vec<Step>) -> bool {
+    let covers = |span: Option<Range<usize>>| span.is_some_and(|span| span.contains(&offset));
+    for (name, _) in table.iter() {
+        let Some((found_key, item)) = table.get_key_value(name) else {
+            continue;
+        };
+        path.push(key(name));
+        let found = match item {
+            Item::Table(inner) => {
+                path_at(inner, offset, path) || covers(found_key.span()) || covers(inner.span())
+            }
+            Item::ArrayOfTables(array) => array.iter().enumerate().any(|(index, entry)| {
+                path.push(Step::Index(index));
+                let found = path_at(entry, offset, path) || covers(entry.span());
+                if !found {
+                    path.pop();
+                }
+                found
+            }),
+            _ => covers(found_key.span()) || covers(item_span(item)),
+        };
+        if found {
+            return true;
+        }
+        path.pop();
+    }
+    false
+}
+
+/// The name between the first pair of backticks in a serde message.
+fn quoted_name(message: &str) -> Option<&str> {
+    let start = message.find('`')? + 1;
+    let len = message[start..].find('`')?;
+    Some(&message[start..start + len])
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +200,7 @@ pub struct AppConfig {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NginxConfig {
     /// Relative paths are resolved against the root folder.
     pub path: PathBuf,
@@ -73,6 +228,7 @@ pub struct Site {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawConfig {
     nginx: NginxConfig,
     #[serde(default)]
@@ -82,6 +238,7 @@ struct RawConfig {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawSite {
     name: String,
     root: PathBuf,
@@ -90,6 +247,7 @@ struct RawSite {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawPhp {
     path: PathBuf,
     #[serde(default = "default_instances")]
@@ -106,27 +264,84 @@ fn default_instances() -> u8 {
     3
 }
 
+/// Builds errors that point into one parsed file.
+struct Locator<'a> {
+    text: &'a str,
+    doc: &'a Table,
+}
+
+impl Locator<'_> {
+    fn invalid(&self, path: &[Step], explanation: impl Into<String>) -> ConfigError {
+        let mut err = ConfigError::new(ConfigReason::InvalidValue, explanation);
+        err.key = Some(dotted(path));
+        err.line = span_of(self.doc, path).map(|span| line_at(self.text, span.start));
+        err
+    }
+
+    fn serde_error(&self, err: &toml::de::Error) -> ConfigError {
+        let message = err.message();
+        let offset = err.span().map(|span| span.start);
+        let mut path = Vec::new();
+        if let Some(offset) = offset {
+            path_at(self.doc, offset, &mut path);
+        }
+        let reason = if message.starts_with("unknown field") {
+            ConfigReason::UnknownKey
+        } else if message.starts_with("missing field") {
+            ConfigReason::MissingKey
+        } else {
+            ConfigReason::InvalidValue
+        };
+        // serde names only the field; the span gives the tables around it.
+        if let (ConfigReason::UnknownKey | ConfigReason::MissingKey, Some(name)) =
+            (reason, quoted_name(message))
+            && !matches!(path.last(), Some(Step::Key(last)) if last == name)
+        {
+            path.push(key(name));
+        }
+        let mut problem = ConfigError::new(reason, message);
+        problem.key = (!path.is_empty()).then(|| dotted(&path));
+        problem.line = offset.map(|offset| line_at(self.text, offset));
+        problem.parser_message = Some(message.to_owned());
+        problem
+    }
+}
+
 impl AppConfig {
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
-        let raw: RawConfig = toml::from_str(text)?;
+        let doc = Document::parse(text).map_err(|err| {
+            let mut problem = ConfigError::new(ConfigReason::Syntax, err.message());
+            problem.line = err.span().map(|span| line_at(text, span.start));
+            problem.parser_message = Some(err.message().to_owned());
+            problem
+        })?;
+        let at = Locator {
+            text,
+            doc: doc.as_table(),
+        };
+        let raw: RawConfig = toml::from_str(text).map_err(|err| at.serde_error(&err))?;
 
         let port = raw.nginx.http_port;
         if port == 0 || port >= DYNAMIC_RANGE_START {
-            return Err(ConfigError::HttpPort(port));
+            return Err(at.invalid(
+                &[key("nginx"), key("http_port")],
+                format!("{port} is not allowed: use 1..{DYNAMIC_RANGE_START}"),
+            ));
         }
 
         let mut php = Vec::with_capacity(raw.php.len());
-        for (key, pool) in raw.php {
-            let slot: Slot = key
+        for (name, pool) in raw.php {
+            let slot: Slot = name
                 .parse()
-                .map_err(|source| ConfigError::Slot { key, source })?;
+                .map_err(|err| at.invalid(&[key("php"), key(&name)], format!("{err}")))?;
             if !(1..=MAX_POOL_INSTANCES).contains(&pool.instances) {
-                return Err(ConfigError::Instances {
-                    slot,
-                    instances: pool.instances,
-                });
+                return Err(at.invalid(
+                    &[key("php"), key(&name), key("instances")],
+                    format!("use 1..={MAX_POOL_INSTANCES}, got {}", pool.instances),
+                ));
             }
-            ports::php_pool_port(slot, 1).map_err(|source| ConfigError::Port { slot, source })?;
+            ports::php_pool_port(slot, 1)
+                .map_err(|err| at.invalid(&[key("php"), key(&name)], format!("{err}")))?;
             php.push(PhpPool {
                 slot,
                 path: pool.path,
@@ -137,27 +352,23 @@ impl AppConfig {
         php.sort_by_key(|pool| pool.slot);
 
         let mut sites: Vec<Site> = Vec::with_capacity(raw.site.len());
-        for site in raw.site {
+        for (index, site) in raw.site.into_iter().enumerate() {
+            let field = |name: &str| [key("site"), Step::Index(index), key(name)];
             if !valid_site_name(&site.name) {
-                return Err(ConfigError::SiteName(site.name));
+                return Err(at.invalid(
+                    &field("name"),
+                    "use 1-64 characters a-z, 0-9 and '-', starting with a letter or digit",
+                ));
             }
             if sites.iter().any(|s| s.name == site.name) {
-                return Err(ConfigError::SiteDuplicate(site.name));
+                return Err(at.invalid(&field("name"), "used twice"));
             }
             if !valid_domain(&site.domain) {
-                return Err(ConfigError::SiteDomain {
-                    site: site.name,
-                    domain: site.domain,
-                });
+                return Err(at.invalid(&field("domain"), "may only contain a-z, 0-9, '.' and '-'"));
             }
             let slot = match site.php.parse::<Slot>() {
                 Ok(slot) if php.iter().any(|pool| pool.slot == slot) => slot,
-                _ => {
-                    return Err(ConfigError::SitePhp {
-                        site: site.name,
-                        php: site.php,
-                    });
-                }
+                _ => return Err(at.invalid(&field("php"), "no [php] pool for this version")),
             };
             sites.push(Site {
                 name: site.name,
@@ -262,6 +473,76 @@ mod tests {
         ];
         for text in bad {
             assert!(AppConfig::parse(text).is_err(), "should fail:\n{text}");
+        }
+    }
+
+    fn problem(text: &str) -> (ConfigReason, Option<String>, Option<usize>, bool) {
+        let err = AppConfig::parse(text).unwrap_err();
+        (err.reason, err.key, err.line, err.parser_message.is_some())
+    }
+
+    #[test]
+    fn errors_say_what_and_where() {
+        let pool = "[nginx]\npath = \"n\"\n[php.\"8.4\"]\npath = \"p\"\n";
+        let cases = [
+            (
+                "[nginx]\npath =\n".to_owned(),
+                (ConfigReason::Syntax, None, Some(2), true),
+            ),
+            (
+                "[nginx]\npath = \"n\"\nport = 80\n".to_owned(),
+                (ConfigReason::UnknownKey, Some("nginx.port"), Some(3), true),
+            ),
+            (
+                "[nginx]\nhttp_port = 80\n".to_owned(),
+                (ConfigReason::MissingKey, Some("nginx.path"), Some(1), true),
+            ),
+            (
+                format!("{pool}instances = \"three\"\n"),
+                (
+                    ConfigReason::InvalidValue,
+                    Some("php.\"8.4\".instances"),
+                    Some(5),
+                    true,
+                ),
+            ),
+            (
+                format!("{pool}instances = 11\n"),
+                (
+                    ConfigReason::InvalidValue,
+                    Some("php.\"8.4\".instances"),
+                    Some(5),
+                    false,
+                ),
+            ),
+            (
+                "[nginx]\npath = \"n\"\nhttp_port = 50000\n".to_owned(),
+                (
+                    ConfigReason::InvalidValue,
+                    Some("nginx.http_port"),
+                    Some(3),
+                    false,
+                ),
+            ),
+            (
+                format!(
+                    "{pool}[[site]]\nname = \"a\"\nroot = \"w\"\ndomain = \"a.test\"\nphp = \"8.4\"\n\
+                     [[site]]\nname = \"b\"\nroot = \"w\"\ndomain = \"B.test\"\nphp = \"8.4\"\n"
+                ),
+                (
+                    ConfigReason::InvalidValue,
+                    Some("site[2].domain"),
+                    Some(13),
+                    false,
+                ),
+            ),
+        ];
+        for (text, (reason, key, line, from_parser)) in cases {
+            assert_eq!(
+                problem(&text),
+                (reason, key.map(str::to_owned), line, from_parser),
+                "{text}"
+            );
         }
     }
 

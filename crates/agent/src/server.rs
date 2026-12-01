@@ -7,7 +7,6 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use anyhow::Context;
-use ochre_core::config::AppConfig;
 use ochre_core::layout::Layout;
 use ochre_platform::pipe::PipeAcl;
 use ochre_proto::{
@@ -22,6 +21,7 @@ use tokio::task::JoinHandle;
 
 use crate::error::{AgentError, error_body};
 use crate::logs;
+use crate::setup;
 use crate::supervisor::Supervisor;
 
 /// Lines waiting to be written to one client. When it fills up, that client's
@@ -224,11 +224,7 @@ impl Api {
                 restarted: supervisor.restart(&target.name).await?,
             }),
             Call::ConfigReload => {
-                let app_toml = self.layout.app_toml();
-                let text = std::fs::read_to_string(&app_toml)
-                    .with_context(|| format!("cannot read {}", app_toml.display()))?;
-                let config = AppConfig::parse(&text)
-                    .with_context(|| format!("invalid {}", app_toml.display()))?;
+                let config = setup::load_config(&self.layout)?;
                 supervisor.reload(config).await?;
                 serde_json::to_value(Empty {})
             }

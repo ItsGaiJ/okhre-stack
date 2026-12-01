@@ -346,6 +346,10 @@ pub enum ErrorCode {
     VcRuntimeMissing,
     BinaryNotFound,
     AgentAlreadyRunning,
+    /// `file`, `reason` (`missing`, `unreadable`, `syntax`, `unknown_key`,
+    /// `missing_key`, `invalid_value`), and when known `key`, `line` and the
+    /// TOML parser's own `detail`.
+    ConfigInvalid,
     InternalError,
 }
 
@@ -645,6 +649,7 @@ mod tests {
             (ErrorCode::VcRuntimeMissing, "vc_runtime_missing"),
             (ErrorCode::BinaryNotFound, "binary_not_found"),
             (ErrorCode::AgentAlreadyRunning, "agent_already_running"),
+            (ErrorCode::ConfigInvalid, "config_invalid"),
             (ErrorCode::InternalError, "internal_error"),
         ];
         for (code, name) in codes {

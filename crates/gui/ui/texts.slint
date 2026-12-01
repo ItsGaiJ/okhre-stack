@@ -77,6 +77,24 @@ export global Texts {
         if notice.code == "binary_not_found" {
             return @tr("{} does not exist.", notice.first);
         }
+        if notice.code == "config_invalid_missing" {
+            return @tr("The configuration file {} does not exist.", notice.first);
+        }
+        if notice.code == "config_invalid_unreadable" {
+            return @tr("Cannot read the configuration file {}.", notice.first);
+        }
+        if notice.code == "config_invalid_syntax" {
+            return @tr("{} is not valid TOML: {}", notice.first, notice.second);
+        }
+        if notice.code == "config_invalid_unknown_key" {
+            return @tr("{}: unknown key {}.", notice.first, notice.second);
+        }
+        if notice.code == "config_invalid_missing_key" {
+            return @tr("{}: missing key {}.", notice.first, notice.second);
+        }
+        if notice.code == "config_invalid_invalid_value" {
+            return @tr("{}: invalid value for {}.", notice.first, notice.second);
+        }
         if notice.code == "pipe_owner_mismatch" {
             return @tr("The agent's pipe belongs to another Windows user; Ochre will not use it.");
         }

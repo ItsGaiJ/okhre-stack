@@ -18,7 +18,6 @@ use std::sync::Arc;
 
 use anyhow::{Context, anyhow};
 use clap::Parser;
-use ochre_core::config::AppConfig;
 use ochre_core::layout::Layout;
 use ochre_platform::pipe::{PipeAcl, current_user_sid};
 use ochre_platform::{Native, Platform};
@@ -95,11 +94,7 @@ async fn run(layout: Layout) -> anyhow::Result<()> {
         containment: platform.1,
     };
 
-    let app_toml = layout.app_toml();
-    let text = std::fs::read_to_string(&app_toml)
-        .with_context(|| format!("cannot read {}", app_toml.display()))?;
-    let config =
-        AppConfig::parse(&text).with_context(|| format!("invalid {}", app_toml.display()))?;
+    let config = setup::load_config(&layout)?;
     setup::prepare(&layout, &config)?;
     supervisor::preflight(&layout, &config, spawner).await?;
     let supervisor = Arc::new(Supervisor::build(layout.clone(), config, spawner).await?);

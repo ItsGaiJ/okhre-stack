@@ -3,9 +3,28 @@
 //! Files and folders the agent creates under the root before starting services.
 
 use anyhow::{Context, anyhow};
-use ochre_core::config::{AppConfig, PhpPool};
+use ochre_core::config::{AppConfig, ConfigError, PhpPool};
 use ochre_core::layout::{Layout, forward_slashes};
 use ochre_core::php_ini;
+
+use crate::error::AgentError;
+
+/// Reads and checks `etc/app.toml`; every problem is a `config_invalid`.
+pub fn load_config(layout: &Layout) -> Result<AppConfig, AgentError> {
+    let path = layout.app_toml();
+    let invalid = |problem| AgentError::ConfigInvalid {
+        file: path.display().to_string(),
+        problem,
+    };
+    let text = std::fs::read_to_string(&path).map_err(|err| {
+        invalid(if err.kind() == std::io::ErrorKind::NotFound {
+            ConfigError::missing()
+        } else {
+            ConfigError::unreadable(&err)
+        })
+    })?;
+    AppConfig::parse(&text).map_err(invalid)
+}
 
 /// Creates missing folders and each slot's php.ini. Safe to run again.
 pub fn prepare(layout: &Layout, config: &AppConfig) -> anyhow::Result<()> {
