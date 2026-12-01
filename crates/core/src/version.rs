@@ -10,6 +10,15 @@ pub struct VersionError {
     expected: &'static str,
 }
 
+impl VersionError {
+    pub fn new(input: &str, expected: &'static str) -> Self {
+        VersionError {
+            input: input.to_owned(),
+            expected,
+        }
+    }
+}
+
 /// A `major.minor` line such as PHP 8.4. Projects and pools reference slots,
 /// never patch versions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -103,6 +112,28 @@ impl FromStr for Version {
     }
 }
 
+/// Versions and slots travel as their text form (`"8.4.27-1"`, `"8.4"`), also
+/// as JSON map keys.
+macro_rules! serde_as_text {
+    ($type:ty) => {
+        impl serde::Serialize for $type {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.collect_str(self)
+            }
+        }
+
+        impl<'de> serde::Deserialize<'de> for $type {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let text = String::deserialize(deserializer)?;
+                text.parse().map_err(serde::de::Error::custom)
+            }
+        }
+    };
+}
+
+serde_as_text!(Slot);
+serde_as_text!(Version);
+
 /// Digits only: `str::parse` would also accept a leading `+`.
 fn parse_number(s: &str) -> Option<u16> {
     if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
@@ -151,6 +182,16 @@ mod tests {
         let rebuilt: Version = "8.4.27-1".parse().unwrap();
         let next: Version = "8.4.28".parse().unwrap();
         assert!(base < rebuilt && rebuilt < next);
+    }
+
+    #[test]
+    fn versions_are_text_in_json() {
+        let version: Version = "8.4.27-1".parse().unwrap();
+        assert_eq!(serde_json::to_string(&version).unwrap(), "\"8.4.27-1\"");
+        let map: std::collections::BTreeMap<Version, u8> =
+            serde_json::from_str(r#"{"8.4.28": 1, "8.4.27-1": 2}"#).unwrap();
+        assert_eq!(map.keys().next(), Some(&version));
+        assert!(serde_json::from_str::<Slot>("\"8.x\"").is_err());
     }
 
     #[test]
