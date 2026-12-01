@@ -29,7 +29,7 @@ use tracing_subscriber::util::SubscriberInitExt;
 use crate::error::error_body;
 use crate::process::{Containment, Spawner};
 use crate::server::Api;
-use crate::supervisor::{ALL, Supervisor};
+use crate::supervisor::{ALL, Preflight, Supervisor};
 
 #[derive(Debug, Parser)]
 #[command(name = "ochre-agent", version, about = "Ochre Stack agent")]
@@ -106,8 +106,9 @@ async fn run(layout: Layout) -> anyhow::Result<()> {
 
     let config = setup::load_config(&layout)?;
     setup::prepare(&layout, &config)?;
-    supervisor::preflight(&layout, &config, spawner).await?;
-    let supervisor = Arc::new(Supervisor::build(layout.clone(), config, spawner).await?);
+    let preflight = Preflight::default();
+    preflight.check(&layout, &config, spawner).await?;
+    let supervisor = Arc::new(Supervisor::build(layout.clone(), config, spawner, preflight).await?);
     let shutdown = Arc::new(Notify::new());
     let api = Arc::new(Api {
         supervisor: supervisor.clone(),

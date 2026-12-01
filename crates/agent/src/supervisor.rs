@@ -3,13 +3,13 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, anyhow};
 use ochre_core::config::{AppConfig, PhpPool};
 use ochre_core::layout::Layout;
 use ochre_core::lifecycle::READY_TIMEOUT;
-use ochre_core::nginx::{self, Upstream};
+use ochre_core::nginx::{self, ConfFile, Upstream};
 use ochre_core::plan;
 use ochre_core::ports::{band_candidates, http_candidates, php_pool_port};
 use ochre_core::service::ServiceKind;
@@ -35,6 +35,7 @@ pub struct Supervisor {
     services: Mutex<Vec<Entry>>,
     /// Held for the whole of a reload, so reloads never interleave.
     current: tokio::sync::Mutex<Current>,
+    preflight: Preflight,
 }
 
 /// What the running services were built from.
@@ -42,6 +43,8 @@ struct Current {
     config: AppConfig,
     http_port: u16,
     member_ports: BTreeMap<String, u16>,
+    /// What is in `etc/nginx`, which nginx runs with.
+    nginx_files: Vec<ConfFile>,
 }
 
 impl Supervisor {
@@ -51,6 +54,7 @@ impl Supervisor {
         layout: Layout,
         config: AppConfig,
         spawner: Spawner,
+        preflight: Preflight,
     ) -> anyhow::Result<Self> {
         let (events, _) = broadcast::channel(1024);
         let stored = state::load_ports(&layout.state_file());
@@ -80,7 +84,8 @@ impl Supervisor {
             &ctx.events,
         )
         .await?;
-        write_nginx_config(&layout, spawner, &config, http_port, &member_ports, false).await?;
+        let nginx_files = nginx_files(&layout, &config, http_port, &member_ports)?;
+        write_nginx_config(&layout, spawner, &config, &nginx_files, false).await?;
         let spec = plan::nginx_spec(&layout, &config.nginx, http_port);
         let graceful = GracefulStop::Command {
             exe: spec.exe.clone(),
@@ -96,7 +101,9 @@ impl Supervisor {
                 config,
                 http_port,
                 member_ports,
+                nginx_files,
             }),
+            preflight,
         })
     }
 
@@ -204,7 +211,9 @@ impl Supervisor {
         let mut current = self.current.lock().await;
         warn_about_restart_only_changes(&current.config, &config);
         setup::prepare(&self.layout, &config)?;
-        preflight(&self.layout, &config, self.ctx.spawner).await?;
+        self.preflight
+            .check(&self.layout, &config, self.ctx.spawner)
+            .await?;
 
         let wanted: Vec<(&PhpPool, u8)> = config
             .php
@@ -256,15 +265,19 @@ impl Supervisor {
         let nginx_running = self.services().iter().any(|(kind, s)| {
             *kind == ServiceKind::Nginx && s.snapshot().state == ServiceState::Running
         });
-        write_nginx_config(
-            &self.layout,
-            self.ctx.spawner,
-            &config,
-            current.http_port,
-            &next_ports,
-            nginx_running,
-        )
-        .await?;
+        let files = nginx_files(&self.layout, &config, current.http_port, &next_ports)?;
+        // Skips `nginx -t` and the reload, which are most of a reload's time.
+        if !(nginx_running && files == current.nginx_files) {
+            write_nginx_config(
+                &self.layout,
+                self.ctx.spawner,
+                &config,
+                &files,
+                nginx_running,
+            )
+            .await?;
+            current.nginx_files = files;
+        }
 
         let removed: Vec<String> = current
             .member_ports
@@ -348,14 +361,12 @@ async fn assign_port(
     Ok(port)
 }
 
-async fn write_nginx_config(
+fn nginx_files(
     layout: &Layout,
-    spawner: Spawner,
     config: &AppConfig,
     http_port: u16,
     member_ports: &BTreeMap<String, u16>,
-    reload: bool,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Vec<ConfFile>> {
     let upstreams: Vec<Upstream> = config
         .php
         .iter()
@@ -370,15 +381,24 @@ async fn write_nginx_config(
                 .collect(),
         })
         .collect();
-    let files = nginx::render(
+    Ok(nginx::render(
         layout,
         &layout.resolve(&config.nginx.path),
         http_port,
         &upstreams,
         &config.sites,
-    )?;
+    )?)
+}
+
+async fn write_nginx_config(
+    layout: &Layout,
+    spawner: Spawner,
+    config: &AppConfig,
+    files: &[ConfFile],
+    reload: bool,
+) -> anyhow::Result<()> {
     let exe = plan::nginx_exe(layout, &config.nginx);
-    nginx_config::apply(layout, spawner, &exe, &files, reload).await?;
+    nginx_config::apply(layout, spawner, &exe, files, reload).await?;
     Ok(())
 }
 
@@ -406,32 +426,58 @@ fn service_error(service: &ServiceHandle, err: ServiceError) -> anyhow::Error {
 }
 
 /// Fails with `binary_not_found` or `vc_runtime_missing` before anything starts.
-pub async fn preflight(
-    layout: &Layout,
-    config: &AppConfig,
-    spawner: Spawner,
-) -> anyhow::Result<()> {
-    let nginx = plan::nginx_exe(layout, &config.nginx);
-    require_file(&nginx)?;
-    for pool in &config.php {
-        let php_cgi = plan::php_cgi_exe(layout, pool);
-        require_file(&php_cgi)?;
-        let dir = layout.resolve(&pool.path);
-        let status = spawner
-            .command(&php_cgi, &["-v".to_owned()], &dir)
-            .status()
-            .await
-            .with_context(|| format!("cannot run {}", php_cgi.display()))?;
-        if let Some(code) = status.code()
-            && spawner.platform.is_missing_dll_exit(code)
-        {
-            return Err(AgentError::VcRuntimeMissing {
-                path: php_cgi.display().to_string(),
+/// `php-cgi -v` starts a process per pool on every reload, so a binary that
+/// passed is not run again until its size or modification time changes.
+#[derive(Default)]
+pub struct Preflight {
+    passed: Mutex<HashMap<PathBuf, (u64, SystemTime)>>,
+}
+
+impl Preflight {
+    pub async fn check(
+        &self,
+        layout: &Layout,
+        config: &AppConfig,
+        spawner: Spawner,
+    ) -> anyhow::Result<()> {
+        let nginx = plan::nginx_exe(layout, &config.nginx);
+        require_file(&nginx)?;
+        for pool in &config.php {
+            let php_cgi = plan::php_cgi_exe(layout, pool);
+            require_file(&php_cgi)?;
+            let stamp = file_stamp(&php_cgi);
+            if stamp.is_some() && self.passed().get(&php_cgi) == stamp.as_ref() {
+                continue;
             }
-            .into());
+            let dir = layout.resolve(&pool.path);
+            let status = spawner
+                .command(&php_cgi, &["-v".to_owned()], &dir)
+                .status()
+                .await
+                .with_context(|| format!("cannot run {}", php_cgi.display()))?;
+            if let Some(code) = status.code()
+                && spawner.platform.is_missing_dll_exit(code)
+            {
+                return Err(AgentError::VcRuntimeMissing {
+                    path: php_cgi.display().to_string(),
+                }
+                .into());
+            }
+            if let Some(stamp) = stamp {
+                self.passed().insert(php_cgi, stamp);
+            }
         }
+        Ok(())
     }
-    Ok(())
+
+    fn passed(&self) -> MutexGuard<'_, HashMap<PathBuf, (u64, SystemTime)>> {
+        self.passed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+fn file_stamp(path: &Path) -> Option<(u64, SystemTime)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()?))
 }
 
 fn require_file(path: &Path) -> anyhow::Result<()> {
