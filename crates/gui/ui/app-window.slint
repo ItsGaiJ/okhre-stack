@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { Theme } from "theme.slint";
+import { Theme, Appearance } from "theme.slint";
 import { Texts } from "texts.slint";
 import { Group, Conn, Notice, Tone, SvcState, Member, Summary, LogRow } from "types.slint";
 import { Dot, Icons, IconButton, NavItem, TopTab, WindowButtons } from "controls.slint";
@@ -13,7 +13,7 @@ import "../fonts/Inter-Regular.ttf";
 import "../fonts/Inter-Medium.ttf";
 import "../fonts/Inter-SemiBold.ttf";
 
-export { Theme, Texts, Tone, SvcState, Member }
+export { Theme, Appearance, Texts, Tone, SvcState, Member }
 
 export component AppWindow inherits Window {
     in property <[Group]> groups;
@@ -35,13 +35,35 @@ export component AppWindow inherits Window {
     callback toggle-group(string);
     callback start-agent();
     callback language-selected(int);
+    // A saved preference changed; the Rust side writes the settings file.
+    callback settings-changed();
 
     property <int> page; // 0 overview, 1 services, 2 logs, 3 settings
-    property <int> view; // 0 list, 1 cards
+    in-out property <int> view; // 0 list, 1 cards
     property <bool> log-open;
-    property <int> navigation; // 0 sidebar, 1 top bar
-    property <bool> advanced;
-    property <bool> rail-wanted;
+    in-out property <int> navigation; // 0 sidebar, 1 top bar
+    in-out property <bool> advanced;
+    in-out property <bool> rail-wanted;
+    property <Appearance> appearance: Theme.appearance;
+
+    changed language => {
+        root.settings-changed();
+    }
+    changed view => {
+        root.settings-changed();
+    }
+    changed navigation => {
+        root.settings-changed();
+    }
+    changed advanced => {
+        root.settings-changed();
+    }
+    changed rail-wanted => {
+        root.settings-changed();
+    }
+    changed appearance => {
+        root.settings-changed();
+    }
     // Below these widths the sidebar shrinks to icons, and top tabs lose their text.
     property <bool> rail: rail-wanted || root.width < 680px;
     property <bool> compact-tabs: root.width < 640px;

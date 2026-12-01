@@ -4,6 +4,7 @@
 #![windows_subsystem = "windows"]
 
 mod backend;
+mod settings;
 mod state;
 mod view;
 
@@ -13,10 +14,14 @@ mod ui {
     slint::include_modules!();
 }
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use slint::ComponentHandle;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::backend::{Action, UiCommand};
+use crate::settings::Settings;
 use crate::ui::AppWindow;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -53,15 +58,120 @@ fn main() -> anyhow::Result<()> {
     let window = AppWindow::new()?;
     window.set_app_version(VERSION.into());
     window.set_build(BUILD.into());
-    // English until the user picks another language; saving the choice comes later.
-    if let Err(err) = slint::select_bundled_translation(LANGUAGES[0]) {
-        tracing::warn!("cannot select the English translation: {err}");
-    }
+    let settings_path = settings::path();
+    let saved = settings_path
+        .as_deref()
+        .map(settings::load)
+        .unwrap_or_default();
+    apply_settings(&window, &saved);
+    let settings_file = keep_settings(&window, settings_path, saved);
     let commands = backend::spawn(view::Ui::new(&window))?;
     connect_callbacks(&window, &commands);
     // Closing the window ends the GUI only; the agent keeps its services running.
     window.run()?;
+    if let Some(file) = settings_file {
+        file.save_if_changed(&window);
+    }
     Ok(())
+}
+
+fn apply_settings(window: &AppWindow, settings: &Settings) {
+    use crate::settings::{Appearance, Navigation, ServicesView};
+    let index = LANGUAGES
+        .iter()
+        .position(|code| *code == settings.language)
+        .unwrap_or(0);
+    if let Err(err) = slint::select_bundled_translation(LANGUAGES[index]) {
+        tracing::warn!("cannot select the {} translation: {err}", LANGUAGES[index]);
+    }
+    window.set_language(i32::try_from(index).unwrap_or(0));
+    window
+        .global::<ui::Theme>()
+        .set_appearance(match settings.appearance {
+            Appearance::System => ui::Appearance::System,
+            Appearance::Light => ui::Appearance::Light,
+            Appearance::Dark => ui::Appearance::Dark,
+        });
+    window.set_navigation(match settings.navigation {
+        Navigation::Sidebar => 0,
+        Navigation::TopBar => 1,
+    });
+    window.set_view(match settings.services_view {
+        ServicesView::List => 0,
+        ServicesView::Cards => 1,
+    });
+    window.set_advanced(settings.advanced);
+    window.set_rail_wanted(settings.sidebar_collapsed);
+}
+
+fn read_settings(window: &AppWindow) -> Settings {
+    use crate::settings::{Appearance, Navigation, ServicesView};
+    let language = usize::try_from(window.get_language())
+        .ok()
+        .and_then(|index| LANGUAGES.get(index))
+        .copied()
+        .unwrap_or(LANGUAGES[0]);
+    Settings {
+        language: language.to_owned(),
+        appearance: match window.global::<ui::Theme>().get_appearance() {
+            ui::Appearance::System => Appearance::System,
+            ui::Appearance::Light => Appearance::Light,
+            ui::Appearance::Dark => Appearance::Dark,
+        },
+        navigation: if window.get_navigation() == 1 {
+            Navigation::TopBar
+        } else {
+            Navigation::Sidebar
+        },
+        services_view: if window.get_view() == 1 {
+            ServicesView::Cards
+        } else {
+            ServicesView::List
+        },
+        advanced: window.get_advanced(),
+        sidebar_collapsed: window.get_rail_wanted(),
+    }
+}
+
+/// The settings as last written, to write only real changes: applying the
+/// saved ones also fires the change handlers.
+struct SettingsFile {
+    path: std::path::PathBuf,
+    last: RefCell<Settings>,
+}
+
+impl SettingsFile {
+    fn save_if_changed(&self, window: &AppWindow) {
+        let current = read_settings(window);
+        if *self.last.borrow() == current {
+            return;
+        }
+        match settings::save(&self.path, &current) {
+            Ok(()) => *self.last.borrow_mut() = current,
+            Err(err) => tracing::warn!("cannot save {}: {err}", self.path.display()),
+        }
+    }
+}
+
+/// Saves on every preference change. Slint runs change handlers on its next
+/// event loop turn, so `main` saves once more after the window closes.
+fn keep_settings(
+    window: &AppWindow,
+    path: Option<std::path::PathBuf>,
+    saved: Settings,
+) -> Option<Rc<SettingsFile>> {
+    let file = Rc::new(SettingsFile {
+        path: path?,
+        last: RefCell::new(saved),
+    });
+    let weak = window.as_weak();
+    let on_change = Rc::clone(&file);
+    window.on_settings_changed(move || {
+        if let Some(window) = weak.upgrade() {
+            on_change.save_if_changed(&window);
+        }
+    });
+    Some(file)
 }
 
 fn connect_callbacks(window: &AppWindow, commands: &UnboundedSender<UiCommand>) {

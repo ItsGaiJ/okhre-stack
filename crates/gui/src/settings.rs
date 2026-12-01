@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The GUI's own preferences, per Windows user in `%APPDATA%\Ochre Stack\gui.toml`
+//! (owner's decision): the GUI needs them before it reaches the agent, and may
+//! not know the root folder then. The only file Ochre writes outside the root.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Appearance {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Navigation {
+    #[default]
+    Sidebar,
+    TopBar,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ServicesView {
+    #[default]
+    List,
+    Cards,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Settings {
+    /// A bundled translation: "en" or "fr".
+    pub language: String,
+    pub appearance: Appearance,
+    pub navigation: Navigation,
+    pub services_view: ServicesView,
+    /// Settings › Advanced › Show individual PHP processes.
+    pub advanced: bool,
+    pub sidebar_collapsed: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            language: "en".to_owned(),
+            appearance: Appearance::default(),
+            navigation: Navigation::default(),
+            services_view: ServicesView::default(),
+            advanced: false,
+            sidebar_collapsed: false,
+        }
+    }
+}
+
+/// None when APPDATA is not set; the settings then last for this run only.
+pub fn path() -> Option<PathBuf> {
+    let app_data = std::env::var_os("APPDATA")?;
+    Some(PathBuf::from(app_data).join("Ochre Stack").join("gui.toml"))
+}
+
+/// A missing file gives the defaults; an unreadable one too, with a warning.
+pub fn load(path: &Path) -> Settings {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Settings::default(),
+        Err(err) => {
+            tracing::warn!("cannot read {}: {err}", path.display());
+            return Settings::default();
+        }
+    };
+    parse(&text).unwrap_or_else(|err| {
+        tracing::warn!("ignoring {}: {err}", path.display());
+        Settings::default()
+    })
+}
+
+fn parse(text: &str) -> Result<Settings, toml::de::Error> {
+    toml::from_str(text)
+}
+
+/// Written next to the file and renamed over it, so a crash never leaves
+/// half a file.
+pub fn save(path: &Path, settings: &Settings) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let text = toml::to_string(settings).map_err(std::io::Error::other)?;
+    let partial = path.with_extension("toml.partial");
+    std::fs::write(&partial, text)?;
+    std::fs::rename(&partial, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips_through_toml() {
+        let settings = Settings {
+            language: "fr".to_owned(),
+            appearance: Appearance::Dark,
+            navigation: Navigation::TopBar,
+            services_view: ServicesView::Cards,
+            advanced: true,
+            sidebar_collapsed: true,
+        };
+        let text = toml::to_string(&settings).unwrap();
+        assert!(text.contains("navigation = \"top-bar\""), "{text}");
+        assert_eq!(parse(&text).unwrap(), settings);
+    }
+
+    #[test]
+    fn missing_keys_take_their_default() {
+        let settings = parse("appearance = \"light\"\n").unwrap();
+        assert_eq!(settings.appearance, Appearance::Light);
+        assert_eq!(settings.language, "en");
+        assert_eq!(settings.navigation, Navigation::Sidebar);
+    }
+
+    #[test]
+    fn save_then_load_and_bad_files() {
+        let dir = std::env::temp_dir().join(format!("ochre-gui-settings-{}", std::process::id()));
+        let path = dir.join("gui.toml");
+        assert_eq!(load(&path), Settings::default());
+
+        let settings = Settings {
+            advanced: true,
+            ..Settings::default()
+        };
+        save(&path, &settings).unwrap();
+        assert_eq!(load(&path), settings);
+        assert!(!path.with_extension("toml.partial").exists());
+
+        std::fs::write(&path, "appearance = \"purple\"\n").unwrap();
+        assert_eq!(load(&path), Settings::default());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
