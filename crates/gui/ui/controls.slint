@@ -6,19 +6,22 @@
 import { Theme } from "theme.slint";
 import { Tone, Conn, Member } from "types.slint";
 
+// Drawn on a 16 px grid and shown at 16 px: 1 px lines sit on pixel centres
+// (x.5), so they cover one pixel instead of two half-grey ones.
 export global Icons {
-    out property <string> overview: "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z";
-    out property <string> services: "M4 5h16v5H4z M4 14h16v5H4z M7 7.5h3 M7 16.5h3";
-    out property <string> logs: "M5 6h14 M5 10h14 M5 14h14 M5 18h8";
-    out property <string> settings: "M4 7h10 M18 7h2 M4 17h4 M12 17h8 M18 7a2 2 0 1 1-4 0a2 2 0 1 1 4 0 M12 17a2 2 0 1 1-4 0a2 2 0 1 1 4 0";
-    out property <string> menu: "M4 7h16 M4 12h16 M4 17h16";
-    out property <string> chevron-right: "M9 6l6 6-6 6";
-    out property <string> chevron-down: "M6 9l6 6 6-6";
-    out property <string> close: "M6 6l12 12 M18 6L6 18";
-    out property <string> minimize: "M6 12h12";
-    out property <string> maximize: "M6.5 6.5h11v11h-11z";
-    out property <string> restore: "M6.5 9.5h8v8h-8z M9.5 9.5v-3h8v8h-3";
-    out property <string> check: "M5 12.5l4.5 4.5L19 7.5";
+    out property <string> overview: "M2.5 2.5h4v4h-4z M9.5 2.5h4v4h-4z M2.5 9.5h4v4h-4z M9.5 9.5h4v4h-4z";
+    out property <string> services: "M2.5 2.5h11v4h-11z M2.5 9.5h11v4h-11z M4 4.5h3 M4 11.5h3";
+    out property <string> logs: "M2 3.5h12 M2 6.5h12 M2 9.5h12 M2 12.5h7";
+    out property <string> settings: "M2 4.5h7 M12 4.5h2 M2 11.5h2 M7 11.5h7 M12 4.5a1.5 1.5 0 1 1-3 0a1.5 1.5 0 1 1 3 0 M7 11.5a1.5 1.5 0 1 1-3 0a1.5 1.5 0 1 1 3 0";
+    out property <string> menu: "M2 3.5h12 M2 8.5h12 M2 13.5h12";
+    out property <string> chevron-right: "M6 3.5l4.5 4.5L6 12.5";
+    out property <string> chevron-down: "M3.5 6l4.5 4.5L12.5 6";
+    out property <string> chevron-small: "M5 6.5l3 3 3-3";
+    out property <string> close: "M4 4l8 8 M12 4l-8 8";
+    out property <string> minimize: "M3 8.5h10";
+    out property <string> maximize: "M3.5 3.5h9v9h-9z";
+    out property <string> restore: "M3.5 5.5h7v7h-7z M5.5 5.5v-2h7v7h-2";
+    out property <string> check: "M3 8.5l3 3 7-7";
 }
 
 export component Icon inherits Path {
@@ -27,10 +30,10 @@ export component Icon inherits Path {
     width: 16px;
     height: 16px;
     commands: icon;
-    viewbox-width: 24;
-    viewbox-height: 24;
+    viewbox-width: 16;
+    viewbox-height: 16;
     stroke: color;
-    stroke-width: 1.7px;
+    stroke-width: 1px;
     fill: transparent;
 }
 
@@ -103,8 +106,6 @@ export component IconButton inherits Rectangle {
 
     Icon {
         icon: root.icon;
-        width: 14px;
-        height: 14px;
     }
 
     touch := TouchArea {
@@ -351,8 +352,6 @@ export component TopTab inherits Rectangle {
             alignment: center;
             Icon {
                 icon: root.icon;
-                width: 14px;
-                height: 14px;
                 color: root.active ? Theme.accent : Theme.text-2;
             }
         }
@@ -418,9 +417,7 @@ export component DropButton inherits Rectangle {
         VerticalLayout {
             alignment: center;
             Icon {
-                icon: Icons.chevron-down;
-                width: 12px;
-                height: 12px;
+                icon: Icons.chevron-small;
             }
         }
     }
@@ -469,12 +466,10 @@ export component MenuItem inherits Rectangle {
         padding-right: 10px;
         spacing: 6px;
         Rectangle {
-            width: 14px;
+            width: 16px;
             if root.active: Icon {
                 icon: Icons.check;
                 color: Theme.accent;
-                width: 14px;
-                height: 14px;
             }
         }
 
@@ -512,9 +507,6 @@ component CaptionButton inherits Rectangle {
     Icon {
         icon: root.icon;
         color: root.danger && touch.has-hover ? #ffffff : Theme.text-2;
-        width: 16px;
-        height: 16px;
-        stroke-width: 1.2px;
     }
 
     touch := TouchArea {
