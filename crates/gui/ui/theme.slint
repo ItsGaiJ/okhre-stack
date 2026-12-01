@@ -44,6 +44,9 @@ export global Theme {
     out property <length> font-heading: 15px;
     out property <length> font-log: 11px;
     out property <string> font-ui: "Inter";
+    // Medium, not Regular: the software renderer draws text unhinted, and
+    // Regular's thin strokes come out faint and blurry at 13 px.
+    out property <int> weight-body: 500;
     out property <string> font-mono: "Consolas";
 
     public pure function tone-color(tone: Tone) -> color {

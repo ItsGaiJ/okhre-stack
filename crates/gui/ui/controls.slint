@@ -138,7 +138,7 @@ export component SegmentItem inherits Rectangle {
         text: root.text;
         color: root.active ? Theme.text : Theme.muted;
         font-size: Theme.font-small;
-        font-weight: root.active ? 600 : 400;
+        font-weight: root.active ? 600 : Theme.weight-body;
         vertical-alignment: center;
         horizontal-alignment: center;
     }
@@ -313,7 +313,7 @@ export component NavItem inherits Rectangle {
         if !root.rail: Text {
             text: root.text;
             color: root.active ? Theme.text : Theme.text-2;
-            font-weight: root.active ? 600 : 400;
+            font-weight: root.active ? 600 : Theme.weight-body;
             vertical-alignment: center;
         }
     }
@@ -359,7 +359,7 @@ export component TopTab inherits Rectangle {
         if !root.compact: Text {
             text: root.text;
             color: root.active ? Theme.text : Theme.text-2;
-            font-weight: root.active ? 600 : 400;
+            font-weight: root.active ? 600 : Theme.weight-body;
             vertical-alignment: center;
         }
     }
@@ -477,7 +477,7 @@ export component MenuItem inherits Rectangle {
             text: root.text;
             color: Theme.text;
             font-size: Theme.font-small;
-            font-weight: root.active ? 600 : 400;
+            font-weight: root.active ? 600 : Theme.weight-body;
             vertical-alignment: center;
         }
     }
