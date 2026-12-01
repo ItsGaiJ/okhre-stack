@@ -79,7 +79,7 @@ cargo build --workspace
 | `ochre status [--json]` | Service, state, PID, port, restarts, uptime. |
 | `ochre start \| stop \| restart <name>` | A service (`php84-2`), a group (`php84`) or `all`. |
 | `ochre reload` | Re-reads `etc\app.toml` and applies it without a full restart. |
-| `ochre logs <service> [-n 100] [-f] [--json]` | Last lines of a service's log; `-f` keeps following. |
+| `ochre logs <service> [-n 100] [-f] [--json]` | Last lines of a service's log; `-f` keeps following. nginx's log includes its `error.log` and `access.log` lines. |
 
 The root can also come from the `OCHRE_ROOT` environment variable. Exit codes:
 0 success, 1 error reported by the agent, 2 agent not running, 3 usage error.
@@ -124,3 +124,6 @@ cargo test -p ochre-agent --test pipe -- --ignored --test-threads 1
 ## Licence
 
 Copyright © 2026 ItsGaiJ. Licensed under [GPL-3.0-or-later](LICENSE).
+
+The GUI bundles the [Inter](https://github.com/rsms/inter) font, © The Inter Project
+Authors, under the SIL Open Font License 1.1 ([crates/gui/fonts/OFL.txt](crates/gui/fonts/OFL.txt)).
