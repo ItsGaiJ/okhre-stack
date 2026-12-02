@@ -21,6 +21,9 @@ What works today:
 - Projects: `ochre project add <folder>` guesses the preset (Laravel, Symfony, WordPress,
   plain PHP or static), the PHP version and a `.test` domain, and serves the folder on its
   own `http://localhost:<port>`. A PHP version runs only while an enabled project uses it.
+- Local domains with HTTPS: `ochre hosts sync` puts the projects' domains in the hosts
+  file (one UAC prompt), and Ochre's own local CA signs a certificate for each, which
+  `ochre tls trust` makes Windows, Edge and Chrome trust (no admin rights).
 - When port 80 is taken, nginx falls back to 15080 and `ochre status` names the program
   holding 80 (`httpd.exe`, or Windows' `http.sys`); 80 is tried again at every nginx start.
 - A per-user named pipe speaking newline-delimited JSON, and the `ochre` command-line
@@ -31,7 +34,7 @@ What works today:
   line tagged by its process, and a button to start the agent. Sidebar or top bar, English
   and French, light and dark.
 
-Not there yet: domains in the hosts file and HTTPS, projects in the GUI, MySQL and the
+Not there yet: projects in the GUI, MySQL and the
 other services, the tray icon.
 
 ## Requirements
@@ -57,6 +60,8 @@ D:\ochre-dev\
   bin\php\8.4.29\          installed by `ochre php install` (or a php.net zip, x64 NTS, unpacked by hand)
   etc\app.toml
   etc\projects\shop.toml  written by `ochre project add`
+  certs\ca\               Ochre's local CA, made for the first project with tls = true
+  certs\sites\shop.crt    the project's certificate and key, signed by that CA
 ```
 
 `etc\app.toml`:
@@ -65,6 +70,7 @@ D:\ochre-dev\
 [nginx]
 slot = "1.30"             # optional; default: the highest installed nginx
 http_port = 80            # falls back to 15080 when 80 is taken
+https_port = 443          # falls back to 15443 when 443 is taken; used by projects with tls
 
 [php."8.4"]               # optional, only to change the defaults
 instances = 3             # php-cgi processes behind nginx
@@ -113,6 +119,34 @@ preset's `location /`) or `php.conf` (inside the PHP location). The result goes 
 the file and line. `ochre project eject <id>` writes the whole generated config to
 `etc\projects\<id>.nginx.conf`, which is then used as it is; `uneject` goes back.
 
+## Domains and HTTPS
+
+A project's domains reach it once they are in the hosts file. The agent never touches
+that file: it writes the wanted list to `run\hosts.wanted`, and `ochre hosts sync` starts
+`ochre-helper.exe` through the UAC prompt. The helper checks every domain, rewrites only
+the `# BEGIN ochre` … `# END ochre` block, keeps the previous file as `run\hosts.backup`
+and flushes the DNS cache. Until then, `ochre project add` and `ochre project list` say
+which domains are missing, and the `http://localhost:<port>` address works without them.
+
+A project with `tls = true` and a domain is served on `https://<domain>` too. For the
+first one, the agent creates a local CA in `certs\ca\` (ECDSA P-256, valid 10 years, named
+after your Windows user and computer) and signs a certificate for the project: its
+domains, `*.<domain>` for each, `localhost` and `127.0.0.1`, valid 397 days, issued again
+when the domains change or 30 days before it expires. `ochre tls trust` adds the CA to the
+current user's trusted roots; Windows asks you to confirm. Edge and Chrome then trust the
+sites. Firefox keeps its own store: set `security.enterprise_roots.enabled` to `true` in
+`about:config`. Windows' `curl.exe` checks revocation, which a local CA cannot answer:
+use `curl --ssl-no-revoke`.
+
+`certs\ca\ca.key` can sign a certificate for any site, and your browsers would trust it:
+keep it to yourself. To use the CA mkcert already installed instead,
+`ochre tls import-mkcert` copies it from mkcert's CAROOT (`--replace` when Ochre's CA
+already signed certificates; they are issued again).
+
+To remove every trace: `ochre hosts clear` (removes the block), `ochre tls untrust`
+(removes every CA Ochre made from the store, and works without the agent), then delete
+the root folder.
+
 ## Using it
 
 ```powershell
@@ -135,6 +169,11 @@ cargo build --workspace
 | `ochre project remove <id>` | Forgets a project; its folder, snippets and ejected config stay on disk. |
 | `ochre project eject \| uneject <id>` | Switches between the preset and a hand-edited `<id>.nginx.conf`. |
 | `ochre project open <id>` | Opens the project's first address in the default browser. |
+| `ochre hosts status [--json]` | Which projects' domains are missing from the hosts file, and which entries are left over. |
+| `ochre hosts sync \| clear` | Writes the domains into the hosts file, or removes Ochre's block; asks for admin rights. |
+| `ochre tls status [--json]` | Where the CA is and whether Windows trusts it. |
+| `ochre tls trust \| untrust` | Trusts Ochre's CA for the current Windows user, or removes it; Windows asks to confirm. |
+| `ochre tls import-mkcert [--replace]` | Uses mkcert's CA instead of Ochre's own. |
 | `ochre logs <service> [-n 100] [-f] [--json]` | Last lines of a service's log; `-f` keeps following. nginx's log includes its `error.log` and `access.log` lines. |
 | `ochre php list [--json]` | Installed PHP versions: active patch, other patches, previous, used by. |
 | `ochre php available [--all] [--json]` | What php.net offers, with each version's support state. |
@@ -156,7 +195,8 @@ why; for a broken `app.toml`, with the file, the line and the key.
 offers to start it (the agent then reads its root from `OCHRE_ROOT` or its own folder).
 Closing the window leaves the agent and its services running. The window's own settings
 (language, appearance, navigation, list or cards, advanced) are kept per Windows user in
-`%APPDATA%\Ochre Stack\gui.toml`, the one file Ochre writes outside the root folder.
+`%APPDATA%\Ochre Stack\gui.toml`. Outside the root folder, Ochre writes only that file,
+the hosts file's block and its CA in the current user's certificate store.
 
 ## Development
 
