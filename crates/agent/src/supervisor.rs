@@ -690,6 +690,14 @@ impl Supervisor {
         Ok(())
     }
 
+    /// Applies a changed app.toml with the current projects.
+    pub async fn set_config(&self, config: AppConfig) -> anyhow::Result<()> {
+        let mut current = self.current.lock().await;
+        let projects = current.projects.clone();
+        self.apply(&mut current, config, projects).await?;
+        Ok(())
+    }
+
     /// Applies changed projects with the current app.toml.
     pub async fn set_projects(&self, projects: Vec<Project>) -> anyhow::Result<()> {
         let mut current = self.current.lock().await;

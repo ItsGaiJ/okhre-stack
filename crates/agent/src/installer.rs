@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use anyhow::Context;
-use ochre_core::config::AppConfig;
+use ochre_core::config::{self, AppConfig};
 use ochre_core::layout::Layout;
 use ochre_core::plan;
 use ochre_core::project::Project;
@@ -30,6 +30,7 @@ use crate::error::{AgentError, error_body};
 use crate::events::Event;
 use crate::extract::{extract, remove_if_present};
 use crate::process::Spawner;
+use crate::setup;
 use crate::state::{StateSender, StateUpdate};
 use crate::supervisor::Supervisor;
 
@@ -723,6 +724,45 @@ impl Installer {
         })
     }
 
+    /// Writes `[nginx] slot` into app.toml and applies it, so nginx runs
+    /// from that slot. The file is put back when nginx does not start.
+    pub async fn use_nginx(&self, slot: &str) -> anyhow::Result<proto::NginxSelected> {
+        let key = parse_key(proto::Tool::Nginx, slot)?;
+        let _busy = self.busy.lock().await;
+        let slots = self.store.snapshot();
+        if slots.active_folder(key).is_none() {
+            return Err(SlotError::SlotNotFound { key }.into());
+        }
+        let before = self.supervisor.config().await;
+        let previous = plan::nginx_slot(&before, &slots);
+        let invalid = |problem| setup::config_invalid(&self.layout, problem);
+        let text = setup::read_config(&self.layout)?;
+        let chosen = config::with_nginx_slot(&text, key.slot).map_err(invalid)?;
+        let after = AppConfig::parse(&chosen).map_err(invalid)?;
+        let path = self.layout.app_toml();
+        setup::write_atomically(&path, chosen.as_bytes())?;
+        if let Err(err) = self.supervisor.set_config(after).await {
+            setup::write_atomically(&path, text.as_bytes())?;
+            if let Err(again) = self.supervisor.set_config(before).await {
+                tracing::warn!("{again:#}");
+            }
+            return Err(err);
+        }
+        for slot in previous.into_iter().chain([key.slot]) {
+            self.changed(SlotKey {
+                tool: key.tool,
+                slot,
+            });
+        }
+        tracing::info!(slot = %key.slot, previous = ?previous, "nginx_selected");
+        Ok(proto::NginxSelected {
+            slot: key.slot.to_string(),
+            previous: previous
+                .filter(|previous| *previous != key.slot)
+                .map(|previous| previous.to_string()),
+        })
+    }
+
     pub async fn rescan(&self) -> anyhow::Result<proto::Rescanned> {
         let _busy = self.busy.lock().await;
         let result = rescan(&self.layout, self.spawner, &self.store).await;
@@ -941,6 +981,7 @@ fn slot_info(
             .collect(),
         hold: key.tool == Tool::Php && config.php_settings(key.slot).hold,
         used_by: projects_using(config, projects, slots, key),
+        selected: key.tool == Tool::Nginx && plan::nginx_slot(config, slots) == Some(key.slot),
         warnings: support_warning(key.slot, support).into_iter().collect(),
     }
 }

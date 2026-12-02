@@ -10,9 +10,9 @@ use std::time::Duration;
 
 use common::Client;
 use ochre_proto::{
-    Call, ErrorCode, Event, Hello, LogsTail, Outcome, PathParams, ProjectId, ProjectRecord,
-    ServerMessage, ServiceState, ServiceStatus, SlotParams, Subscribe, Target, Tool, ToolParams,
-    Topic,
+    Call, ErrorCode, Event, Hello, LogsTail, NginxUse, Outcome, PathParams, ProjectId,
+    ProjectRecord, ServerMessage, ServiceState, ServiceStatus, SlotParams, Subscribe, Target, Tool,
+    ToolParams, Topic,
 };
 use serde_json::Value;
 
@@ -125,6 +125,11 @@ async fn every_method_answers() {
     );
     let running = &nginx["slots"][0];
     assert_eq!(running["used_by"], serde_json::json!(["spike"]));
+    assert_eq!(running["selected"], true);
+    let outcome = client
+        .call(Call::NginxUse(NginxUse { slot: "0.1".into() }))
+        .await;
+    assert_eq!(error_code(&outcome), ErrorCode::SlotNotFound);
     let member = list.iter().find(|s| s.service == "php84-1").unwrap();
     assert_eq!(member.used_by, ["spike"]);
 

@@ -42,6 +42,7 @@ pub enum Call {
     SlotRollback(SlotParams),
     SlotRemove(SlotParams),
     SlotRescan,
+    NginxUse(NginxUse),
     ProjectList,
     ProjectSuggest(PathParams),
     ProjectAdd(ProjectRecord),
@@ -124,6 +125,12 @@ pub struct SlotParams {
     /// `slot.update` only: as for `slot.install`.
     #[serde(default)]
     pub unverified: bool,
+}
+
+/// `nginx.use`: the installed nginx slot that serves every project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NginxUse {
+    pub slot: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -335,6 +342,7 @@ impl Call {
             Call::SlotRollback(_) => "slot.rollback",
             Call::SlotRemove(_) => "slot.remove",
             Call::SlotRescan => "slot.rescan",
+            Call::NginxUse(_) => "nginx.use",
             Call::ProjectList => "project.list",
             Call::ProjectSuggest(_) => "project.suggest",
             Call::ProjectAdd(_) => "project.add",
@@ -363,6 +371,7 @@ impl Call {
             Call::SlotUpdate(p) | Call::SlotRollback(p) | Call::SlotRemove(p) => {
                 serde_json::to_value(p)
             }
+            Call::NginxUse(p) => serde_json::to_value(p),
             Call::ProjectSuggest(p) => serde_json::to_value(p),
             Call::ProjectAdd(p) => serde_json::to_value(p),
             Call::ProjectUpdate(p) => serde_json::to_value(p),
@@ -410,6 +419,7 @@ impl Call {
             "slot.rollback" => Call::SlotRollback(typed(params)?),
             "slot.remove" => Call::SlotRemove(typed(params)?),
             "slot.rescan" => Call::SlotRescan,
+            "nginx.use" => Call::NginxUse(typed(params)?),
             "project.list" => Call::ProjectList,
             "project.suggest" => Call::ProjectSuggest(typed(params)?),
             "project.add" => Call::ProjectAdd(typed(params)?),
@@ -666,6 +676,9 @@ pub struct SlotInfo {
     pub hold: bool,
     /// The projects that use the slot.
     pub used_by: Vec<String>,
+    /// nginx only: the slot that runs, or would run once a project needs it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub selected: bool,
     pub warnings: Vec<Warning>,
 }
 
@@ -747,6 +760,15 @@ pub struct SlotRemoved {
     /// Downloaded folders that were deleted.
     pub deleted: Vec<String>,
     pub warnings: Vec<Warning>,
+}
+
+/// `nginx.use`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NginxSelected {
+    pub slot: String,
+    /// The slot that was selected before, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1092,6 +1114,12 @@ mod tests {
         round_trip(
             Call::AgentShutdown,
             r#"{"id":7,"method":"agent.shutdown","params":{}}"#,
+        );
+        round_trip(
+            Call::NginxUse(NginxUse {
+                slot: "1.31".into(),
+            }),
+            r#"{"id":7,"method":"nginx.use","params":{"slot":"1.31"}}"#,
         );
     }
 

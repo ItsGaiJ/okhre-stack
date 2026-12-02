@@ -6,9 +6,9 @@ use std::time::{Duration, SystemTime};
 
 use ochre_core::hosts::exit;
 use ochre_proto::{
-    Available, ErrorBody, ErrorCode, HostsStatus, ProjectInfo, ProjectState, Rescanned,
-    ServiceState, ServiceStatus, SlotInstalled, SlotList, SlotRemoved, SlotRolledBack, SlotUpdated,
-    TlsImported, TlsStatus, Tool, Warning, WarningCode,
+    Available, ErrorBody, ErrorCode, HostsStatus, NginxSelected, ProjectInfo, ProjectState,
+    Rescanned, ServiceState, ServiceStatus, SlotInstalled, SlotList, SlotRemoved, SlotRolledBack,
+    SlotUpdated, TlsImported, TlsStatus, Tool, Warning, WarningCode,
 };
 use serde_json::{Map, Value};
 
@@ -681,6 +681,9 @@ pub fn slot_list(tool: Tool, list: &SlotList) -> String {
             if slot.hold {
                 name.push_str(" (hold)");
             }
+            if slot.selected {
+                name.push_str(" (in use)");
+            }
             rows.push(vec![
                 name,
                 slot.active
@@ -825,6 +828,16 @@ pub fn rolled_back(result: &SlotRolledBack) -> String {
         result.to,
         result.from
     )
+}
+
+pub fn nginx_selected(result: &NginxSelected) -> String {
+    match &result.previous {
+        Some(previous) => format!(
+            "nginx {} now serves every project (was {previous}).\n",
+            result.slot
+        ),
+        None => format!("nginx {} now serves every project.\n", result.slot),
+    }
 }
 
 pub fn removed(result: &SlotRemoved) -> String {

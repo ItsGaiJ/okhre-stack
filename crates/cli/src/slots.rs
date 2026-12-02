@@ -7,7 +7,9 @@ use std::process::ExitCode;
 
 use clap::Subcommand;
 use ochre_proto::client::ClientError;
-use ochre_proto::{Call, Event, SlotInstall, SlotParams, Subscribe, Tool, ToolParams, Topic};
+use ochre_proto::{
+    Call, Event, NginxUse, SlotInstall, SlotParams, Subscribe, Tool, ToolParams, Topic,
+};
 use serde_json::Value;
 
 use crate::{Failure, client, output, parse, print_json};
@@ -64,6 +66,33 @@ pub enum SlotCommand {
         #[arg(long)]
         json: bool,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum NginxCommand {
+    #[command(flatten)]
+    Slot(SlotCommand),
+    /// Serve every project with an installed version: 1.30
+    Use {
+        slot: String,
+        /// Print the agent's raw result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+pub async fn run_nginx(command: NginxCommand) -> Result<ExitCode, Failure> {
+    match command {
+        NginxCommand::Slot(command) => run(Tool::Nginx, command).await,
+        NginxCommand::Use { slot, json } => {
+            let call = Call::NginxUse(NginxUse { slot });
+            let value = client::connect().await?.call(call).await?;
+            show(json, value, |value| {
+                Ok(output::nginx_selected(&parse(value)?))
+            })?;
+            Ok(ExitCode::SUCCESS)
+        }
+    }
 }
 
 pub async fn run(tool: Tool, command: SlotCommand) -> Result<ExitCode, Failure> {

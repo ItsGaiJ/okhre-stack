@@ -72,9 +72,9 @@ enum Command {
     /// Install, update and remove PHP versions
     #[command(subcommand)]
     Php(slots::SlotCommand),
-    /// Install, update and remove nginx versions
+    /// Install, update and remove nginx versions; choose the one that runs
     #[command(subcommand)]
-    Nginx(slots::SlotCommand),
+    Nginx(slots::NginxCommand),
     /// Add, show and change projects
     #[command(subcommand)]
     Project(projects::ProjectCommand),
@@ -233,7 +233,7 @@ async fn run(command: Command) -> Result<ExitCode, Failure> {
             json,
         } => logs(service, lines, follow, json).await,
         Command::Php(command) => slots::run(Tool::Php, command).await,
-        Command::Nginx(command) => slots::run(Tool::Nginx, command).await,
+        Command::Nginx(command) => slots::run_nginx(command).await,
         Command::Project(command) => projects::run(command).await,
         Command::Hosts(command) => hosts::run(command).await,
         Command::Tls(command) => tls::run(command).await,

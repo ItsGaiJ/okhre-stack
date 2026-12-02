@@ -13,19 +13,29 @@ use crate::error::AgentError;
 
 /// Reads and checks `etc/app.toml`; every problem is a `config_invalid`.
 pub fn load_config(layout: &Layout) -> Result<AppConfig, AgentError> {
-    let path = layout.app_toml();
-    let invalid = |problem| AgentError::ConfigInvalid {
-        file: path.display().to_string(),
+    let text = read_config(layout)?;
+    AppConfig::parse(&text).map_err(|problem| config_invalid(layout, problem))
+}
+
+/// The text of `etc/app.toml`.
+pub fn read_config(layout: &Layout) -> Result<String, AgentError> {
+    std::fs::read_to_string(layout.app_toml()).map_err(|err| {
+        config_invalid(
+            layout,
+            if err.kind() == std::io::ErrorKind::NotFound {
+                ConfigError::missing()
+            } else {
+                ConfigError::unreadable(&err)
+            },
+        )
+    })
+}
+
+pub fn config_invalid(layout: &Layout, problem: ConfigError) -> AgentError {
+    AgentError::ConfigInvalid {
+        file: layout.app_toml().display().to_string(),
         problem,
-    };
-    let text = std::fs::read_to_string(&path).map_err(|err| {
-        invalid(if err.kind() == std::io::ErrorKind::NotFound {
-            ConfigError::missing()
-        } else {
-            ConfigError::unreadable(&err)
-        })
-    })?;
-    AppConfig::parse(&text).map_err(invalid)
+    }
 }
 
 /// On a fresh root, writes the commented default `app.toml` first.
