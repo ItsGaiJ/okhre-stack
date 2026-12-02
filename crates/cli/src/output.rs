@@ -447,7 +447,7 @@ pub fn describe_warning(warning: &Warning) -> String {
     }
 }
 
-pub const FIREFOX_NOTE: &str = "Firefox uses its own certificate store: set security.enterprise_roots.enabled to true in about:config for it to trust Ochre's CA.";
+pub const FIREFOX_NOTE: &str = "Firefox 120 and later trust it too once restarted; older versions need security.enterprise_roots.enabled set to true in about:config.";
 
 pub fn hosts_status(status: &HostsStatus) -> String {
     if status.malformed {
