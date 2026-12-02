@@ -73,6 +73,12 @@ impl Version {
             minor: self.minor,
         }
     }
+
+    /// Whether a build of this version may report itself as `found`: a
+    /// rebuild such as 8.3.36-1 still prints 8.3.36.
+    pub fn reports_as(self, found: Version) -> bool {
+        found == self || (found.build == 0 && found == Version { build: 0, ..self })
+    }
 }
 
 impl fmt::Display for Version {
@@ -145,6 +151,17 @@ fn parse_number(s: &str) -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rebuild_reports_its_release() {
+        let v = |text: &str| text.parse::<Version>().unwrap();
+        assert!(v("8.3.36-1").reports_as(v("8.3.36")));
+        assert!(v("8.3.36-1").reports_as(v("8.3.36-1")));
+        assert!(v("8.3.36").reports_as(v("8.3.36")));
+        assert!(!v("8.3.36").reports_as(v("8.3.36-1")));
+        assert!(!v("8.3.36-1").reports_as(v("8.3.35")));
+        assert!(!v("8.3.36-2").reports_as(v("8.3.36-1")));
+    }
 
     #[test]
     fn slot_parses_and_names_its_group() {

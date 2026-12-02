@@ -929,7 +929,7 @@ impl Installer {
         expected: Version,
     ) -> anyhow::Result<Identified> {
         let identified = identify(provider, folder, self.spawner).await?;
-        if identified.version != expected {
+        if !expected.reports_as(identified.version) {
             return Err(AgentError::BinaryNotIdentified {
                 folder: folder.display().to_string(),
                 detail: format!("found {}, expected {expected}", identified.version),
