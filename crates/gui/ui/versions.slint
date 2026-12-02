@@ -1,0 +1,465 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { Theme } from "theme.slint";
+import { Texts } from "texts.slint";
+import { SlotRow, Offer, Task, Conn, Ask, Tone, Notice } from "types.slint";
+import { AgentBanner, Badge, Button, Dot, IconButton, Icons, ProgressBar } from "controls.slint";
+
+component SlotLine inherits VerticalLayout {
+    in property <SlotRow> entry;
+    in property <bool> busy;
+    callback update(string, string);
+    callback rollback(string, string);
+    callback remove(SlotRow);
+    callback use-nginx(string);
+
+    Rectangle {
+        min-height: Theme.row-height;
+        border-radius: Theme.radius-control;
+        background: touch.has-hover ? Theme.hover : transparent;
+        accessible-role: list-item;
+        accessible-label: root.entry.title;
+
+        touch := TouchArea { }
+
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 4px;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            spacing: 8px;
+            Text {
+                text: root.entry.title;
+                color: Theme.text;
+                font-weight: 600;
+                min-width: 72px;
+                vertical-alignment: center;
+            }
+
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                spacing: 1px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    Text {
+                        text: root.entry.active == "" ? @tr("no active version") : root.entry.active;
+                        color: Theme.text-2;
+                        vertical-alignment: center;
+                    }
+
+                    if root.entry.in-use: VerticalLayout {
+                        alignment: center;
+                        Badge {
+                            text: @tr("in use");
+                            tone: Tone.ok;
+                        }
+                    }
+                    if root.entry.manual: VerticalLayout {
+                        alignment: center;
+                        Badge {
+                            text: @tr("added by hand");
+                            tone: Tone.off;
+                        }
+                    }
+                    if root.entry.newer != "": VerticalLayout {
+                        alignment: center;
+                        Badge {
+                            text: @tr("{} available", root.entry.newer);
+                            tone: Tone.busy;
+                        }
+                    }
+                }
+
+                // One nginx serves every site; its badge says which.
+                if root.entry.tool != "nginx": Text {
+                    text: root.entry.used-by == "" ? @tr("not used by a site") : @tr("used by {}", root.entry.used-by);
+                    color: Theme.muted;
+                    font-size: Theme.font-small;
+                    overflow: elide;
+                }
+            }
+
+            if root.entry.tool == "nginx" && !root.entry.in-use: VerticalLayout {
+                alignment: center;
+                Button {
+                    text: @tr("Use this version");
+                    enabled: !root.busy;
+                    clicked => {
+                        root.use-nginx(root.entry.slot);
+                    }
+                }
+            }
+            if !root.entry.hold: VerticalLayout {
+                alignment: center;
+                Button {
+                    text: @tr("Update");
+                    enabled: !root.busy;
+                    clicked => {
+                        root.update(root.entry.tool, root.entry.slot);
+                    }
+                }
+            }
+            if root.entry.previous != "": VerticalLayout {
+                alignment: center;
+                Button {
+                    text: @tr("Roll back");
+                    enabled: !root.busy;
+                    clicked => {
+                        root.rollback(root.entry.tool, root.entry.slot);
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Button {
+                    text: @tr("Remove");
+                    enabled: !root.busy;
+                    clicked => {
+                        root.remove(root.entry);
+                    }
+                }
+            }
+        }
+    }
+
+    for warning in root.entry.warnings: Text {
+        text: Texts.notice-text(warning);
+        color: Theme.warn;
+        font-size: Theme.font-small;
+        wrap: word-wrap;
+    }
+}
+
+component SlotGroup inherits VerticalLayout {
+    in property <string> title;
+    in property <string> tool;
+    in property <string> empty;
+    in property <[SlotRow]> slots;
+    in property <bool> busy;
+    callback install-version(string);
+    callback update(string, string);
+    callback rollback(string, string);
+    callback remove(SlotRow);
+    callback use-nginx(string);
+
+    spacing: 4px;
+
+    HorizontalLayout {
+        spacing: 10px;
+        alignment: start;
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+
+        Button {
+            text: @tr("Install a version");
+            enabled: !root.busy;
+            clicked => {
+                root.install-version(root.tool);
+            }
+        }
+    }
+
+    if root.slots.length == 0: Text {
+        text: root.empty;
+        color: Theme.muted;
+    }
+    for row in root.slots: SlotLine {
+        entry: row;
+        busy: root.busy;
+        update(tool, slot) => {
+            root.update(tool, slot);
+        }
+        rollback(tool, slot) => {
+            root.rollback(tool, slot);
+        }
+        remove(row) => {
+            root.remove(row);
+        }
+        use-nginx(slot) => {
+            root.use-nginx(slot);
+        }
+    }
+}
+
+component OfferLine inherits Rectangle {
+    in property <Offer> offer;
+    in property <bool> busy;
+    callback install(Offer);
+
+    height: Theme.row-height;
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 4px;
+        spacing: 8px;
+        Text {
+            text: root.offer.title;
+            color: Theme.text;
+            font-weight: 600;
+            min-width: 72px;
+            vertical-alignment: center;
+        }
+
+        Text {
+            text: root.offer.version;
+            color: Theme.text-2;
+            vertical-alignment: center;
+        }
+
+        if root.offer.support == "security_only" || root.offer.support == "end_of_life": VerticalLayout {
+            alignment: center;
+            Badge {
+                text: Texts.support-name(root.offer.support);
+                tone: root.offer.support == "end_of_life" ? Tone.bad : Tone.warn;
+            }
+        }
+        if !root.offer.verified: VerticalLayout {
+            alignment: center;
+            Badge {
+                text: @tr("no checksum");
+                tone: Tone.off;
+            }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+
+        if root.offer.installed: Text {
+            text: @tr("installed");
+            color: Theme.muted;
+            font-size: Theme.font-small;
+            vertical-alignment: center;
+        }
+        if !root.offer.installed: VerticalLayout {
+            alignment: center;
+            Button {
+                text: @tr("Install");
+                enabled: !root.busy;
+                clicked => {
+                    root.install(root.offer);
+                }
+            }
+        }
+    }
+}
+
+export component Versions inherits VerticalLayout {
+    in property <Conn> connection;
+    in property <[SlotRow]> php-slots;
+    in property <[SlotRow]> nginx-slots;
+    in property <[Offer]> offers;
+    // php or nginx while its offers are shown.
+    in-out property <string> offers-tool;
+    in property <Task> task;
+    // What the last task or check found; empty when there is nothing to say.
+    in-out property <Notice> result;
+    callback start-agent();
+    callback check-updates();
+    callback show-offers(string);
+    callback install(string, string, bool);
+    callback update(string, string);
+    callback rollback(string, string);
+    callback use-nginx(string);
+    callback ask(Ask);
+
+    property <bool> busy: root.task.code != "";
+
+    padding: 12px;
+    spacing: 8px;
+    alignment: start;
+
+    HorizontalLayout {
+        spacing: 8px;
+        if root.offers-tool != "": VerticalLayout {
+            alignment: center;
+            Button {
+                text: @tr("Back");
+                clicked => {
+                    root.offers-tool = "";
+                }
+            }
+        }
+
+        Text {
+            color: Theme.text;
+            text: root.offers-tool == "" ? @tr("Versions") : root.offers-tool == "php" ? @tr("Install PHP") : @tr("Install nginx");
+            font-size: Theme.font-heading;
+            font-weight: 600;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+
+        if root.connection == Conn.connected && root.offers-tool == "": VerticalLayout {
+            alignment: center;
+            Button {
+                text: @tr("Check for new versions");
+                enabled: !root.busy;
+                clicked => {
+                    root.check-updates();
+                }
+            }
+        }
+    }
+
+    if root.connection != Conn.connected: AgentBanner {
+        connection: root.connection;
+        start-agent => {
+            root.start-agent();
+        }
+    }
+
+    if root.busy: VerticalLayout {
+        vertical-stretch: 0;
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: Texts.task-text(root.task);
+                color: Theme.text;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+
+            Text {
+                text: Texts.megabytes(root.task);
+                color: Theme.muted;
+                font-size: Theme.font-small;
+            }
+        }
+
+        ProgressBar {
+            value: root.task.total > 0 ? root.task.received / root.task.total : -1;
+        }
+    }
+
+    if !root.busy && root.result.code != "": Rectangle {
+        border-radius: Theme.radius-control;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.card;
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 4px;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                Dot {
+                    tone: root.result.code == "updates_available" ? Tone.busy : Tone.ok;
+                }
+            }
+
+            Text {
+                text: Texts.notice-text(root.result);
+                color: Theme.text;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+
+            VerticalLayout {
+                alignment: center;
+                IconButton {
+                    icon: Icons.close;
+                    label: @tr("Dismiss");
+                    clicked => {
+                        root.result = { code: "", first: "", second: "", action: "", target: "" };
+                    }
+                }
+            }
+        }
+    }
+
+    if root.connection == Conn.connected && root.offers-tool == "": Flickable {
+        vertical-stretch: 1;
+        content-width: self.width;
+        content-height: lists.preferred-height;
+        lists := VerticalLayout {
+            width: parent.width;
+            spacing: 12px;
+            alignment: start;
+
+            SlotGroup {
+                title: "PHP";
+                tool: "php";
+                empty: @tr("No PHP version is installed.");
+                slots: root.php-slots;
+                busy: root.busy;
+                install-version(tool) => {
+                    root.offers-tool = tool;
+                    root.show-offers(tool);
+                }
+                update(tool, slot) => {
+                    root.update(tool, slot);
+                }
+                rollback(tool, slot) => {
+                    root.rollback(tool, slot);
+                }
+                remove(row) => {
+                    root.ask({ code: "remove_slot", first: row.title, tool: row.tool, target: row.slot });
+                }
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.border;
+            }
+
+            SlotGroup {
+                title: "nginx";
+                tool: "nginx";
+                empty: @tr("nginx is not installed.");
+                slots: root.nginx-slots;
+                busy: root.busy;
+                use-nginx(slot) => {
+                    root.use-nginx(slot);
+                }
+                install-version(tool) => {
+                    root.offers-tool = tool;
+                    root.show-offers(tool);
+                }
+                update(tool, slot) => {
+                    root.update(tool, slot);
+                }
+                rollback(tool, slot) => {
+                    root.rollback(tool, slot);
+                }
+                remove(row) => {
+                    root.ask({ code: "remove_slot", first: row.title, tool: row.tool, target: row.slot });
+                }
+            }
+        }
+    }
+
+    if root.connection == Conn.connected && root.offers-tool != "": Flickable {
+        vertical-stretch: 1;
+        content-width: self.width;
+        content-height: offer-list.preferred-height;
+        offer-list := VerticalLayout {
+            width: parent.width;
+            alignment: start;
+            if root.offers.length == 0 && !root.busy: Text {
+                text: @tr("Nothing on offer could be read.");
+                color: Theme.muted;
+            }
+            for offer in root.offers: OfferLine {
+                offer: offer;
+                busy: root.busy;
+                install(offer) => {
+                    if offer.verified {
+                        root.install(offer.tool, offer.version, false);
+                    } else {
+                        root.ask({ code: "install_unverified", first: offer.title + " (" + offer.version + ")", tool: offer.tool, target: offer.version });
+                    }
+                }
+            }
+        }
+    }
+}

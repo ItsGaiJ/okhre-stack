@@ -4,8 +4,12 @@
 #![windows_subsystem = "windows"]
 
 mod backend;
+mod form;
+mod notices;
 mod settings;
+mod sites;
 mod state;
+mod versions;
 mod view;
 
 // Slint-generated code calls unwrap() internally.
@@ -17,10 +21,12 @@ mod ui {
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use slint::ComponentHandle;
+use ochre_proto::Tool;
+use slint::{ComponentHandle, Model, VecModel};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::backend::{Action, UiCommand};
+use crate::form::FormData;
 use crate::settings::Settings;
 use crate::ui::AppWindow;
 
@@ -205,6 +211,9 @@ fn connect_callbacks(window: &AppWindow, commands: &UnboundedSender<UiCommand>) 
     let to_backend = send(commands);
     window.on_start_agent(move || to_backend(UiCommand::StartAgent));
 
+    connect_sites(window, commands);
+    connect_versions(window, commands);
+
     window.on_language_selected(|index| {
         let language = usize::try_from(index)
             .ok()
@@ -215,4 +224,231 @@ fn connect_callbacks(window: &AppWindow, commands: &UnboundedSender<UiCommand>) 
             tracing::warn!("cannot select the {language} translation: {err}");
         }
     });
+}
+
+fn tool(name: &str) -> Tool {
+    if name == "nginx" {
+        Tool::Nginx
+    } else {
+        Tool::Php
+    }
+}
+
+fn sender(commands: &UnboundedSender<UiCommand>) -> impl Fn(UiCommand) + 'static {
+    let commands = commands.clone();
+    move |command| {
+        let _ = commands.send(command);
+    }
+}
+
+fn connect_sites(window: &AppWindow, commands: &UnboundedSender<UiCommand>) {
+    let to_backend = sender(commands);
+    let weak = window.as_weak();
+    window.on_pick_folder(move |title| {
+        let for_form = weak.upgrade().is_some_and(|w| {
+            let form = w.get_form();
+            form.open && form.editing
+        });
+        to_backend(UiCommand::PickFolder {
+            title: title.into(),
+            for_form,
+        });
+    });
+
+    let to_backend = sender(commands);
+    window.on_new_site(move || to_backend(UiCommand::NewSite));
+
+    let to_backend = sender(commands);
+    window.on_folder_entered(move |path| {
+        to_backend(UiCommand::Done(backend::Done::FolderPicked {
+            path: std::path::PathBuf::from(path.as_str()),
+            for_form: false,
+        }));
+    });
+
+    let weak = window.as_weak();
+    window.on_preset_chosen(move |preset| {
+        let Some(window) = weak.upgrade() else {
+            return;
+        };
+        let mut form = window.get_form();
+        form.docroot = form::docroot_after(&form.preset, &preset, &form.docroot).into();
+        form.php_allowed = ochre_core::project::php_allowed(&preset);
+        if !form.php_allowed {
+            form.php = "".into();
+        } else if form.php.is_empty() {
+            form.php = window.get_php_slots().row_data(0).unwrap_or_default();
+        }
+        form.preset = preset;
+        window.set_form(form);
+    });
+
+    let weak = window.as_weak();
+    window.on_add_domain(move |text| {
+        let Some(window) = weak.upgrade() else {
+            return;
+        };
+        let mut errors = window.get_form_errors();
+        errors.domains = ui::Notice::default();
+        match form::check(&text) {
+            Err(body) => {
+                errors.domains = view::ui_notice(backend::agent_notice(&body));
+            }
+            Ok((clean, warning)) => {
+                let domains = window.get_form_domains();
+                if let Some(model) = domains.as_any().downcast_ref::<VecModel<ui::DomainRow>>()
+                    && !model.iter().any(|row| row.name == clean.as_str())
+                {
+                    model.push(ui::DomainRow {
+                        name: clean.as_str().into(),
+                        warning: warning
+                            .map(|code| view::domain_warning(code, &clean))
+                            .unwrap_or_default(),
+                    });
+                }
+            }
+        }
+        window.set_form_errors(errors);
+    });
+
+    let weak = window.as_weak();
+    window.on_remove_domain(move |index| {
+        let Some(window) = weak.upgrade() else {
+            return;
+        };
+        let domains = window.get_form_domains();
+        if let Some(model) = domains.as_any().downcast_ref::<VecModel<ui::DomainRow>>()
+            && let Ok(index) = usize::try_from(index)
+            && index < model.row_count()
+        {
+            model.remove(index);
+        }
+    });
+
+    let to_backend = sender(commands);
+    let weak = window.as_weak();
+    window.on_save_site(move || {
+        let Some(window) = weak.upgrade() else {
+            return;
+        };
+        let form = window.get_form();
+        let data = FormData {
+            editing: form.editing,
+            id: form.id.into(),
+            path: form.path.into(),
+            name: form.name.into(),
+            preset: form.preset.into(),
+            docroot: form.docroot.into(),
+            php: form.php.into(),
+            domains: window
+                .get_form_domains()
+                .iter()
+                .map(|row| row.name.into())
+                .collect(),
+            tls: form.tls,
+            proxy_port: form.proxy_port.into(),
+        };
+        window.set_form_errors(ui::FormErrors::default());
+        to_backend(UiCommand::SaveSite(data));
+    });
+
+    let weak = window.as_weak();
+    window.on_open_url(move |url| {
+        // Only the agent's own addresses.
+        if url.starts_with("http://") || url.starts_with("https://") {
+            open_in_shell(&weak, &url);
+        }
+    });
+
+    let weak = window.as_weak();
+    window.on_open_folder(move |path| {
+        if std::path::Path::new(path.as_str()).is_dir() {
+            open_in_shell(&weak, &path.replace('/', "\\"));
+        }
+    });
+
+    let to_backend = sender(commands);
+    window.on_site_enabled(move |id, on| to_backend(UiCommand::SetSiteEnabled(id.into(), on)));
+    let to_backend = sender(commands);
+    window.on_edit_site(move |id| to_backend(UiCommand::EditSite(id.into())));
+    let to_backend = sender(commands);
+    window.on_eject(move |id, eject| to_backend(UiCommand::Eject(id.into(), eject)));
+    let to_backend = sender(commands);
+    window.on_remove_site(move |id| to_backend(UiCommand::RemoveSite(id.into())));
+    let to_backend = sender(commands);
+    window.on_update_hosts(move || to_backend(UiCommand::UpdateHosts));
+
+    let to_backend = sender(commands);
+    window.on_notice_action(move |action, target| {
+        to_backend(match action.as_str() {
+            "update_hosts" => UiCommand::UpdateHosts,
+            "trust" => UiCommand::Trust,
+            _ => UiCommand::Act {
+                action: Action::Restart,
+                target: target.into(),
+            },
+        });
+    });
+    let to_backend = sender(commands);
+    window.on_dismiss_status(move || to_backend(UiCommand::DismissStatus));
+}
+
+fn connect_versions(window: &AppWindow, commands: &UnboundedSender<UiCommand>) {
+    let to_backend = sender(commands);
+    window.on_check_updates(move || to_backend(UiCommand::CheckUpdates));
+    let to_backend = sender(commands);
+    window.on_show_offers(move |name| to_backend(UiCommand::ShowOffers(tool(&name))));
+    let to_backend = sender(commands);
+    window.on_install(move |name, version, unverified| {
+        to_backend(UiCommand::Install {
+            tool: tool(&name),
+            version: version.into(),
+            unverified,
+        });
+    });
+    let to_backend = sender(commands);
+    window.on_update_slot(move |name, slot| {
+        to_backend(UiCommand::UpdateSlot {
+            tool: tool(&name),
+            slot: slot.into(),
+        });
+    });
+    let to_backend = sender(commands);
+    window.on_rollback(move |name, slot| {
+        to_backend(UiCommand::Rollback {
+            tool: tool(&name),
+            slot: slot.into(),
+        });
+    });
+    let to_backend = sender(commands);
+    window.on_use_nginx(move |slot| to_backend(UiCommand::UseNginx(slot.into())));
+    let to_backend = sender(commands);
+    window.on_remove_slot(move |name, slot| {
+        to_backend(UiCommand::RemoveSlot {
+            tool: tool(&name),
+            slot: slot.into(),
+        });
+    });
+}
+
+/// Opens a web address in the default browser, or a folder in Explorer.
+fn open_in_shell(window: &slint::Weak<AppWindow>, target: &str) {
+    let opened = ochre_platform::system::explorer()
+        .map_err(|err| err.to_string())
+        .and_then(|explorer| {
+            std::process::Command::new(explorer)
+                .arg(target)
+                .spawn()
+                .map(drop)
+                .map_err(|err| err.to_string())
+        });
+    if let Err(err) = opened
+        && let Some(window) = window.upgrade()
+    {
+        window.set_notice(view::ui_notice(view::NoticeView::new(
+            "open_failed",
+            target,
+            &err,
+        )));
+    }
 }

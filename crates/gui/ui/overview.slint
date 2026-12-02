@@ -5,7 +5,7 @@
 
 import { Theme } from "theme.slint";
 import { Texts } from "texts.slint";
-import { Summary, Conn, Tone } from "types.slint";
+import { Summary, Conn, Tone, Site } from "types.slint";
 import { AgentBanner, Dot, IconButton, Icons, MemberDots } from "controls.slint";
 
 component Stat inherits Rectangle {
@@ -63,8 +63,11 @@ component SectionTitle inherits Text {
 
 export component Overview inherits Flickable {
     in property <Summary> summary;
+    // The sites that answer.
+    in property <[Site]> sites;
     in property <Conn> connection;
     callback start-agent();
+    callback open-sites();
     callback open-services();
     callback open-logs(string);
 
@@ -104,6 +107,65 @@ export component Overview inherits Flickable {
                 value: root.summary.attention.length;
                 label: @tr("Need attention");
                 tone: root.summary.attention.length == 0 ? Tone.ok : Tone.bad;
+            }
+        }
+
+        if root.connection == Conn.connected: SectionTitle {
+            text: @tr("Sites up");
+        }
+
+        if root.connection == Conn.connected && root.sites.length == 0: Text {
+            text: @tr("No site is up.");
+            color: Theme.muted;
+        }
+
+        // Wraps onto as many lines as the window needs.
+        if root.connection == Conn.connected && root.sites.length > 0: Rectangle {
+            property <length> chip-width: 150px;
+            property <int> columns: Math.max(1, Math.floor((self.width + 6px) / (chip-width + 6px)));
+            height: Math.ceil(root.sites.length / columns) * 34px - 6px;
+            for site[index] in root.sites: Rectangle {
+                x: Math.mod(index, columns) * (chip-width + 6px);
+                y: Math.floor(index / columns) * 34px;
+                width: chip-width;
+                height: 28px;
+                border-radius: Theme.radius-control;
+                background: site-chip.has-hover ? Theme.hover : Theme.card;
+                border-width: 1px;
+                border-color: Theme.border;
+                accessible-role: button;
+                accessible-label: site.name;
+                accessible-action-default => {
+                    root.open-sites();
+                }
+
+                site-chip := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.open-sites();
+                    }
+                }
+
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 10px;
+                    spacing: 6px;
+                    VerticalLayout {
+                        alignment: center;
+                        Dot {
+                            tone: site.tone;
+                        }
+                    }
+
+                    Text {
+                        text: site.domain != "" ? site.domain : site.name;
+                        color: Theme.text;
+                        font-weight: 600;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                    }
+                }
             }
         }
 

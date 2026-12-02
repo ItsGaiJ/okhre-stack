@@ -2,18 +2,20 @@
 
 import { Theme, Appearance } from "theme.slint";
 import { Texts } from "texts.slint";
-import { Group, Conn, Notice, Tone, SvcState, Member, Summary, LogRow } from "types.slint";
-import { Dot, Icons, IconButton, NavItem, TopTab, WindowButtons } from "controls.slint";
+import { Group, Conn, Notice, Tone, SvcState, Member, Summary, LogRow, Site, SiteState, SiteForm, DomainRow, FormErrors, SlotRow, Offer, Task, Ask } from "types.slint";
+import { Button, Dot, Icons, IconButton, NavItem, TopTab, WindowButtons } from "controls.slint";
 import { Overview } from "overview.slint";
+import { Sites } from "sites.slint";
 import { Services } from "services.slint";
 import { Logs } from "logs.slint";
+import { Versions } from "versions.slint";
 import { Settings } from "settings.slint";
 // Inter, under the SIL Open Font License (fonts/OFL.txt).
 import "../fonts/Inter-Regular.ttf";
 import "../fonts/Inter-Medium.ttf";
 import "../fonts/Inter-SemiBold.ttf";
 
-export { Theme, Appearance, Texts, Tone, SvcState, Member }
+export { Theme, Appearance, Texts, Tone, SvcState, Member, SiteState }
 
 export component AppWindow inherits Window {
     in property <[Group]> groups;
@@ -27,24 +29,68 @@ export component AppWindow inherits Window {
     in property <string> log-filter;
     in property <Group> log-group;
     in property <[LogRow]> log-rows;
+    // An error from the user's last action; shown before the status notice.
     in-out property <Notice> notice;
+    // The most important thing to fix, from the agent's state.
+    in property <Notice> status-notice;
     in-out property <int> language;
+    in property <[Site]> sites;
+    // Sites that answer, for the Overview.
+    in property <[Site]> site-chips;
+    in-out property <SiteForm> form;
+    in property <[DomainRow]> form-domains;
+    in property <FormErrors> form-errors;
+    in property <[string]> presets;
+    in property <[string]> php-slots;
+    in property <bool> saving;
+    in property <[SlotRow]> php-slot-rows;
+    in property <[SlotRow]> nginx-slot-rows;
+    in property <[string]> idle-services;
+    in property <[Offer]> offers;
+    in-out property <string> offers-tool;
+    in property <Task> task;
+    in-out property <Notice> versions-result;
+    in-out property <Ask> ask;
 
     callback act(string, string);
     callback select-log(string);
     callback toggle-group(string);
     callback start-agent();
     callback language-selected(int);
+    callback new-site();
+    callback pick-folder(string);
+    callback folder-entered(string);
+    callback preset-chosen(string);
+    callback add-domain(string);
+    callback remove-domain(int);
+    callback save-site();
+    callback open-url(string);
+    callback open-folder(string);
+    callback site-enabled(string, bool);
+    callback edit-site(string);
+    callback eject(string, bool);
+    callback remove-site(string);
+    callback notice-action(string, string);
+    callback dismiss-status();
+    callback check-updates();
+    callback show-offers(string);
+    callback install(string, string, bool);
+    callback update-slot(string, string);
+    callback rollback(string, string);
+    callback use-nginx(string);
+    callback remove-slot(string, string);
+    callback update-hosts();
     // A saved preference changed; the Rust side writes the settings file.
     callback settings-changed();
 
-    property <int> page; // 0 overview, 1 services, 2 logs, 3 settings
+    in-out property <int> page; // 0 overview, 1 sites, 2 services, 3 logs, 4 versions, 5 settings
     in-out property <int> view; // 0 list, 1 cards
     property <bool> log-open;
     in-out property <int> navigation; // 0 sidebar, 1 top bar
     in-out property <bool> advanced;
     in-out property <bool> rail-wanted;
     property <Appearance> appearance: Theme.appearance;
+    property <Notice> shown-notice: root.notice.code != "" ? root.notice : root.connection == Conn.connected ? root.status-notice : { code: "", first: "", second: "", action: "", target: "" };
 
     changed language => {
         root.settings-changed();
@@ -66,7 +112,7 @@ export component AppWindow inherits Window {
     }
     // Below these widths the sidebar shrinks to icons, and top tabs lose their text.
     property <bool> rail: rail-wanted || root.width < 680px;
-    property <bool> compact-tabs: root.width < 640px;
+    property <bool> compact-tabs: root.width < 860px;
 
     title: @tr("Ochre Stack");
     min-width: 560px;
@@ -148,8 +194,8 @@ export component AppWindow inherits Window {
                 }
 
                 NavItem {
-                    text: @tr("Services");
-                    icon: Icons.services;
+                    text: @tr("Sites");
+                    icon: Icons.sites;
                     active: root.page == 1;
                     rail: root.rail;
                     clicked => {
@@ -158,12 +204,32 @@ export component AppWindow inherits Window {
                 }
 
                 NavItem {
-                    text: @tr("Logs");
-                    icon: Icons.logs;
+                    text: @tr("Services");
+                    icon: Icons.services;
                     active: root.page == 2;
                     rail: root.rail;
                     clicked => {
                         root.page = 2;
+                    }
+                }
+
+                NavItem {
+                    text: @tr("Logs");
+                    icon: Icons.logs;
+                    active: root.page == 3;
+                    rail: root.rail;
+                    clicked => {
+                        root.page = 3;
+                    }
+                }
+
+                NavItem {
+                    text: @tr("Versions");
+                    icon: Icons.versions;
+                    active: root.page == 4;
+                    rail: root.rail;
+                    clicked => {
+                        root.page = 4;
                     }
                 }
 
@@ -172,10 +238,10 @@ export component AppWindow inherits Window {
                 NavItem {
                     text: @tr("Settings");
                     icon: Icons.settings;
-                    active: root.page == 3;
+                    active: root.page == 5;
                     rail: root.rail;
                     clicked => {
-                        root.page = 3;
+                        root.page = 5;
                     }
                 }
             }
@@ -269,8 +335,8 @@ export component AppWindow inherits Window {
                             alignment: center;
                             horizontal-stretch: 0;
                             TopTab {
-                                text: @tr("Services");
-                                icon: Icons.services;
+                                text: @tr("Sites");
+                                icon: Icons.sites;
                                 active: root.page == 1;
                                 compact: root.compact-tabs;
                                 clicked => {
@@ -283,12 +349,40 @@ export component AppWindow inherits Window {
                             alignment: center;
                             horizontal-stretch: 0;
                             TopTab {
-                                text: @tr("Logs");
-                                icon: Icons.logs;
+                                text: @tr("Services");
+                                icon: Icons.services;
                                 active: root.page == 2;
                                 compact: root.compact-tabs;
                                 clicked => {
                                     root.page = 2;
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 0;
+                            TopTab {
+                                text: @tr("Logs");
+                                icon: Icons.logs;
+                                active: root.page == 3;
+                                compact: root.compact-tabs;
+                                clicked => {
+                                    root.page = 3;
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 0;
+                            TopTab {
+                                text: @tr("Versions");
+                                icon: Icons.versions;
+                                active: root.page == 4;
+                                compact: root.compact-tabs;
+                                clicked => {
+                                    root.page = 4;
                                 }
                             }
                         }
@@ -303,10 +397,10 @@ export component AppWindow inherits Window {
                             TopTab {
                                 text: @tr("Settings");
                                 icon: Icons.settings;
-                                active: root.page == 3;
+                                active: root.page == 5;
                                 compact: root.compact-tabs;
                                 clicked => {
-                                    root.page = 3;
+                                    root.page = 5;
                                 }
                             }
                         }
@@ -337,7 +431,7 @@ export component AppWindow inherits Window {
                 }
             }
 
-            if root.notice.code != "": Rectangle {
+            if root.shown-notice.code != "": Rectangle {
                 background: Theme.notice-bg;
                 HorizontalLayout {
                     padding-left: 12px;
@@ -348,16 +442,27 @@ export component AppWindow inherits Window {
                     VerticalLayout {
                         alignment: center;
                         Dot {
-                            tone: Tone.bad;
+                            tone: root.notice.code != "" ? Tone.bad : Tone.warn;
                         }
                     }
 
                     Text {
                         color: Theme.text;
-                        text: Texts.notice-text(root.notice);
+                        text: Texts.notice-text(root.shown-notice);
                         wrap: word-wrap;
                         horizontal-stretch: 1;
                         vertical-alignment: center;
+                    }
+
+                    if root.shown-notice.action != "": VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: Texts.action-name(root.shown-notice.action);
+                            primary: true;
+                            clicked => {
+                                root.notice-action(root.shown-notice.action, root.shown-notice.target);
+                            }
+                        }
                     }
 
                     VerticalLayout {
@@ -366,7 +471,11 @@ export component AppWindow inherits Window {
                             icon: Icons.close;
                             label: @tr("Dismiss");
                             clicked => {
-                                root.notice = { code: "", first: "", second: "" };
+                                if root.notice.code != "" {
+                                    root.notice = { code: "", first: "", second: "", action: "", target: "" };
+                                } else {
+                                    root.dismiss-status();
+                                }
                             }
                         }
                     }
@@ -376,7 +485,11 @@ export component AppWindow inherits Window {
             if root.page == 0: Overview {
                 vertical-stretch: 1;
                 summary: root.summary;
+                sites: root.site-chips;
                 connection: root.connection;
+                open-sites => {
+                    root.page = 1;
+                }
                 start-agent => {
                     root.start-agent();
                 }
@@ -385,11 +498,65 @@ export component AppWindow inherits Window {
                 }
                 open-logs(name) => {
                     root.select-log(name);
-                    root.page = 2;
+                    root.page = 3;
                 }
             }
 
-            if root.page == 1: Services {
+            if root.page == 1: Sites {
+                vertical-stretch: 1;
+                sites: root.sites;
+                connection: root.connection;
+                form <=> root.form;
+                form-domains: root.form-domains;
+                form-errors: root.form-errors;
+                presets: root.presets;
+                php-slots: root.php-slots;
+                saving: root.saving;
+                start-agent => {
+                    root.start-agent();
+                }
+                new-site => {
+                    root.new-site();
+                }
+                pick-folder(title) => {
+                    root.pick-folder(title);
+                }
+                folder-entered(path) => {
+                    root.folder-entered(path);
+                }
+                preset-chosen(preset) => {
+                    root.preset-chosen(preset);
+                }
+                add-domain(text) => {
+                    root.add-domain(text);
+                }
+                remove-domain(index) => {
+                    root.remove-domain(index);
+                }
+                save-site => {
+                    root.save-site();
+                }
+                open(url) => {
+                    root.open-url(url);
+                }
+                enabled(id, on) => {
+                    root.site-enabled(id, on);
+                }
+                edit(id) => {
+                    root.edit-site(id);
+                }
+                open-folder(path) => {
+                    root.open-folder(path);
+                }
+                eject(id, on) => {
+                    root.eject(id, on);
+                }
+                ask(question) => {
+                    root.ask = question;
+                }
+            }
+
+            if root.page == 2: Services {
                 vertical-stretch: 1;
                 groups: root.groups;
                 connection: root.connection;
@@ -415,14 +582,19 @@ export component AppWindow inherits Window {
                     root.log-open = true;
                 }
                 open-logs => {
-                    root.page = 2;
+                    root.page = 3;
+                }
+                installed: root.php-slot-rows.length > 0 || root.nginx-slot-rows.length > 0;
+                idle: root.idle-services;
+                open-page(page) => {
+                    root.page = page;
                 }
                 start-agent => {
                     root.start-agent();
                 }
             }
 
-            if root.page == 2: Logs {
+            if root.page == 3: Logs {
                 vertical-stretch: 1;
                 groups: root.groups;
                 connection: root.connection;
@@ -438,7 +610,42 @@ export component AppWindow inherits Window {
                 }
             }
 
-            if root.page == 3: Settings {
+            if root.page == 4: Versions {
+                vertical-stretch: 1;
+                connection: root.connection;
+                php-slots: root.php-slot-rows;
+                nginx-slots: root.nginx-slot-rows;
+                offers: root.offers;
+                offers-tool <=> root.offers-tool;
+                task: root.task;
+                result <=> root.versions-result;
+                start-agent => {
+                    root.start-agent();
+                }
+                check-updates => {
+                    root.check-updates();
+                }
+                show-offers(tool) => {
+                    root.show-offers(tool);
+                }
+                install(tool, version, unverified) => {
+                    root.install(tool, version, unverified);
+                }
+                update(tool, slot) => {
+                    root.update-slot(tool, slot);
+                }
+                rollback(tool, slot) => {
+                    root.rollback(tool, slot);
+                }
+                use-nginx(slot) => {
+                    root.use-nginx(slot);
+                }
+                ask(question) => {
+                    root.ask = question;
+                }
+            }
+
+            if root.page == 5: Settings {
                 vertical-stretch: 1;
                 language <=> root.language;
                 navigation <=> root.navigation;
@@ -478,6 +685,60 @@ export component AppWindow inherits Window {
                         color: Theme.muted;
                         font-size: Theme.font-small;
                         vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+
+    if root.ask.code != "": Rectangle {
+        background: #00000059;
+        TouchArea { }
+
+        Rectangle {
+            width: Math.min(parent.width - 48px, 380px);
+            height: question.preferred-height;
+            border-radius: Theme.radius-card;
+            background: Theme.dark ? #2a221c : #ffffff;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 16px;
+            drop-shadow-color: #00000040;
+
+            question := VerticalLayout {
+                padding: 16px;
+                spacing: 14px;
+                Text {
+                    text: Texts.ask-text(root.ask);
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: end;
+                    Button {
+                        text: @tr("Cancel");
+                        clicked => {
+                            root.ask = { code: "", first: "", tool: "", target: "" };
+                        }
+                    }
+
+                    Button {
+                        text: Texts.ask-button(root.ask);
+                        primary: true;
+                        clicked => {
+                            if root.ask.code == "remove_site" {
+                                root.remove-site(root.ask.target);
+                            } else if root.ask.code == "remove_slot" {
+                                root.remove-slot(root.ask.tool, root.ask.target);
+                            } else if root.ask.code == "install_unverified" {
+                                root.install(root.ask.tool, root.ask.target, true);
+                            } else if root.ask.code == "update_hosts" {
+                                root.update-hosts();
+                            }
+                            root.ask = { code: "", first: "", tool: "", target: "" };
+                        }
                     }
                 }
             }

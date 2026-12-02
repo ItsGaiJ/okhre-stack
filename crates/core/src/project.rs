@@ -450,6 +450,11 @@ enum PhpNeed {
     Optional,
 }
 
+/// False for the presets that never run PHP (`static`, `proxy`).
+pub fn php_allowed(preset: &str) -> bool {
+    !matches!(php_need(preset), PhpNeed::Forbidden)
+}
+
 fn php_need(preset: &str) -> PhpNeed {
     match preset {
         "laravel" | "symfony" | "wordpress" | "php" => PhpNeed::Required,

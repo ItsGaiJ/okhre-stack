@@ -272,3 +272,417 @@ msgstr "Ouvrir dans Journaux"
 
 msgid "Close log"
 msgstr "Fermer le journal"
+
+msgid "Sites"
+msgstr "Sites"
+
+msgid "Versions"
+msgstr "Versions"
+
+msgid "Cancel"
+msgstr "Annuler"
+
+msgid "Sites up"
+msgstr "Sites en ligne"
+
+msgid "No site is up."
+msgstr "Aucun site en ligne."
+
+msgid "no domain"
+msgstr "aucun domaine"
+
+msgid "Open {}"
+msgstr "Ouvrir {}"
+
+msgid "More for {}"
+msgstr "Plus pour {}"
+
+msgid "Edit"
+msgstr "Modifier"
+
+msgid "Open folder"
+msgstr "Ouvrir le dossier"
+
+msgid "Uneject"
+msgstr "Revenir au preset"
+
+msgid "Eject"
+msgstr "Éjecter"
+
+msgid "Remove"
+msgstr "Supprimer"
+
+msgid "Edit {}"
+msgstr "Modifier {}"
+
+msgid "Add a site"
+msgstr "Ajouter un site"
+
+msgid "Folder"
+msgstr "Dossier"
+
+msgid "Choose the site's folder"
+msgstr "Choisissez le dossier du site"
+
+msgid "Name"
+msgstr "Nom"
+
+msgid "Preset"
+msgstr "Preset"
+
+msgid "Web root"
+msgstr "Racine web"
+
+msgid "the folder itself"
+msgstr "le dossier lui-même"
+
+msgid "PHP"
+msgstr "PHP"
+
+msgid "PHP version"
+msgstr "Version de PHP"
+
+msgid "App port"
+msgstr "Port de l'app"
+
+msgid "Domains"
+msgstr "Domaines"
+
+msgid "Remove {}"
+msgstr "Retirer {}"
+
+msgid "shop.test"
+msgstr "shop.test"
+
+msgid "New domain"
+msgstr "Nouveau domaine"
+
+msgid "Add"
+msgstr "Ajouter"
+
+msgid "HTTPS"
+msgstr "HTTPS"
+
+msgid "Serve the domains over HTTPS too"
+msgstr "Servir aussi les domaines en HTTPS"
+
+msgid "Save"
+msgstr "Enregistrer"
+
+msgid "Add site"
+msgstr "Ajouter un site"
+
+msgid "No site yet. Add a folder to serve it on its own address."
+msgstr "Aucun site pour l'instant. Ajoutez un dossier pour le servir à sa propre adresse."
+
+msgid "Not in the hosts file yet: {}."
+msgstr "Pas encore dans le fichier hosts : {}."
+
+msgid "The hosts file still lists {}, which no site uses."
+msgstr "Le fichier hosts liste encore {}, qu'aucun site n'utilise."
+
+msgid "The ochre block of the hosts file is damaged: fix its # BEGIN ochre and # END ochre lines by hand."
+msgstr "Le bloc ochre du fichier hosts est abîmé : corrigez ses lignes # BEGIN ochre et # END ochre à la main."
+
+msgid "Windows does not trust Ochre's certificate authority yet, so HTTPS sites show a warning."
+msgstr "Windows ne fait pas encore confiance à l'autorité de certification d'Ochre : les sites HTTPS affichent un avertissement."
+
+msgid "{} must restart to apply the new {}."
+msgstr "{} doit redémarrer pour appliquer le nouveau réglage {}."
+
+msgid "{} did not start, so {} is active again."
+msgstr "{} n'a pas démarré, {} est donc de nouveau active."
+
+msgid "Restart to apply the new {}."
+msgstr "Redémarrez pour appliquer le nouveau réglage {}."
+
+msgid "PHP {} only gets security fixes, until {}."
+msgstr "PHP {} ne reçoit plus que des correctifs de sécurité, jusqu'au {}."
+
+msgid "PHP {} gets no fixes any more (end of life since {})."
+msgstr "PHP {} ne reçoit plus aucun correctif (fin de vie depuis le {})."
+
+msgid "Left in place because they were put there by hand: {}."
+msgstr "Laissés en place car déposés à la main : {}."
+
+msgid "PHP {} is used by a site but not installed."
+msgstr "PHP {} est utilisé par un site mais n'est pas installé."
+
+msgid "nginx {} gets no fixes any more: only the newest stable and mainline branches do."
+msgstr "nginx {} ne reçoit plus de correctifs : seules les dernières branches stable et mainline en reçoivent."
+
+msgid "{}: browsers open .dev and .app domains over HTTPS only."
+msgstr "{} : les navigateurs n'ouvrent les domaines .dev et .app qu'en HTTPS."
+
+msgid "{}: Windows looks up .local names on the network first, which can be slow."
+msgstr "{} : Windows cherche d'abord les noms .local sur le réseau, ce qui peut être lent."
+
+msgid "{}: this ending may exist on the internet; .test is always safe."
+msgstr "{} : cette terminaison peut exister sur Internet ; .test est toujours sûr."
+
+msgid "{} contains a character nginx would misread ($ ; {{ }} \" ' #): rename the folder."
+msgstr "{} contient un caractère que nginx lirait mal ($ ; {{ }} \" ' #) : renommez le dossier."
+
+msgid "{} is not a full path such as D:\\work\\shop."
+msgstr "{} n'est pas un chemin complet comme D:\\work\\shop."
+
+msgid "{} must not contain . or .. folders."
+msgstr "{} ne doit pas contenir de dossier . ou ..."
+
+msgid "{} must be inside the site's folder."
+msgstr "{} doit se trouver dans le dossier du site."
+
+msgid "{} is not a valid domain: use letters, digits and hyphens with a dot, such as shop.test."
+msgstr "{} n'est pas un domaine valide : utilisez des lettres, des chiffres et des tirets avec un point, comme shop.test."
+
+msgid "{} is already used by {}."
+msgstr "{} est déjà utilisé par {}."
+
+msgid "No site named {}."
+msgstr "Aucun site nommé {}."
+
+msgid "A site with the id {} exists already."
+msgstr "Un site avec l'identifiant {} existe déjà."
+
+msgid "Enter the port your app listens on, from 1 to 65535."
+msgstr "Saisissez le port sur lequel votre app écoute, de 1 à 65535."
+
+msgid "{} is not installed."
+msgstr "{} n'est pas installé."
+
+msgid "{} is used by {}: move those sites to another version first."
+msgstr "{} est utilisé par {} : passez d'abord ces sites à une autre version."
+
+msgid "{} is on hold (hold = true in app.toml), so it is not updated."
+msgstr "{} est figé (hold = true dans app.toml), il n'est donc pas mis à jour."
+
+msgid "{} is not offered by its publisher."
+msgstr "{} n'est pas proposé par son éditeur."
+
+msgid "{} is already installed."
+msgstr "{} est déjà installé."
+
+msgid "{} has no earlier version to go back to."
+msgstr "{} n'a pas de version précédente à restaurer."
+
+msgid "The download failed: {} {}"
+msgstr "Le téléchargement a échoué : {} {}"
+
+msgid "The list of versions at {} could not be read."
+msgstr "La liste des versions à {} n'a pas pu être lue."
+
+msgid "{} does not match its published checksum; nothing was installed."
+msgstr "{} ne correspond pas à sa somme de contrôle publiée ; rien n'a été installé."
+
+msgid "{} has no published checksum."
+msgstr "{} n'a pas de somme de contrôle publiée."
+
+msgid "This PHP build cannot be used: Ochre needs the x64 non-thread-safe build."
+msgstr "Cette build de PHP ne convient pas : Ochre a besoin de la build x64 non thread-safe."
+
+msgid "{} does not say which version it is."
+msgstr "{} n'indique pas sa version."
+
+msgid "Cancelled: the hosts file is unchanged."
+msgstr "Annulé : le fichier hosts n'a pas changé."
+
+msgid "The hosts file is unchanged: the list of domains Ochre left for it is not valid."
+msgstr "Le fichier hosts n'a pas changé : la liste de domaines préparée par Ochre n'est pas valide."
+
+msgid "The hosts file could not be read or written; another program may hold it."
+msgstr "Le fichier hosts n'a pas pu être lu ou écrit ; un autre programme le bloque peut-être."
+
+msgid "The hosts file is unchanged: its backup could not be written."
+msgstr "Le fichier hosts n'a pas changé : sa sauvegarde n'a pas pu être écrite."
+
+msgid "The hosts file is updated, but Windows' DNS cache could not be flushed: new domains may take a minute."
+msgstr "Le fichier hosts est à jour, mais le cache DNS de Windows n'a pas pu être vidé : les nouveaux domaines peuvent mettre une minute à répondre."
+
+msgid "ochre-helper failed: {}"
+msgstr "ochre-helper a échoué : {}"
+
+msgid "Cancelled: Ochre's certificate authority is not trusted."
+msgstr "Annulé : l'autorité de certification d'Ochre n'est pas approuvée."
+
+msgid "Windows did not add Ochre's certificate authority: {}"
+msgstr "Windows n'a pas ajouté l'autorité de certification d'Ochre : {}"
+
+msgid "Cannot open {}: {}"
+msgstr "Impossible d'ouvrir {} : {}"
+
+msgid "The folder picker failed: {}"
+msgstr "Le sélecteur de dossier a échoué : {}"
+
+msgid "Update hosts"
+msgstr "Mettre à jour hosts"
+
+msgid "Trust"
+msgstr "Approuver"
+
+msgid "Remove {}? Its folder and files stay on disk."
+msgstr "Supprimer {} ? Son dossier et ses fichiers restent sur le disque."
+
+msgid "Remove {}? Its downloaded files are deleted."
+msgstr "Supprimer {} ? Ses fichiers téléchargés sont effacés."
+
+msgid "{} has no published checksum, so Ochre cannot check the download. Install it anyway?"
+msgstr "{} n'a pas de somme de contrôle publiée : Ochre ne peut pas vérifier le téléchargement. L'installer quand même ?"
+
+msgid "Add {} to the hosts file? Windows asks for administrator rights."
+msgstr "Ajouter {} au fichier hosts ? Windows demande les droits d'administrateur."
+
+msgid "Install"
+msgstr "Installer"
+
+msgid "Installing {}…"
+msgstr "Installation de {}…"
+
+msgid "Updating {}…"
+msgstr "Mise à jour de {}…"
+
+msgid "Rolling back {}…"
+msgstr "Retour en arrière de {}…"
+
+msgid "Removing {}…"
+msgstr "Suppression de {}…"
+
+msgid "Checking for updates…"
+msgstr "Recherche de mises à jour…"
+
+msgid "Loading the versions on offer…"
+msgstr "Chargement des versions proposées…"
+
+msgid "{} of {} MB"
+msgstr "{} sur {} Mo"
+
+msgid "{} MB"
+msgstr "{} Mo"
+
+msgid "security fixes only"
+msgstr "sécurité uniquement"
+
+msgid "end of life"
+msgstr "fin de vie"
+
+msgid "None"
+msgstr "Aucune"
+
+msgid "Static files"
+msgstr "Fichiers statiques"
+
+msgid "Proxy to a local app"
+msgstr "Proxy vers une app locale"
+
+msgid "Custom"
+msgstr "Personnalisé"
+
+msgid "no active version"
+msgstr "aucune version active"
+
+msgid "added by hand"
+msgstr "ajouté à la main"
+
+msgid "{} available"
+msgstr "{} disponible"
+
+msgid "not used by a site"
+msgstr "utilisé par aucun site"
+
+msgid "used by {}"
+msgstr "utilisé par {}"
+
+msgid "Update"
+msgstr "Mettre à jour"
+
+msgid "Roll back"
+msgstr "Revenir en arrière"
+
+msgid "no checksum"
+msgstr "sans somme de contrôle"
+
+msgid "installed"
+msgstr "installé"
+
+msgid "Install PHP"
+msgstr "Installer PHP"
+
+msgid "Install nginx"
+msgstr "Installer nginx"
+
+msgid "Back"
+msgstr "Retour"
+
+msgid "Install a version"
+msgstr "Installer une version"
+
+msgid "No PHP version is installed."
+msgstr "Aucune version de PHP n'est installée."
+
+msgid "nginx is not installed."
+msgstr "nginx n'est pas installé."
+
+msgid "Nothing on offer could be read."
+msgstr "Aucune version proposée n'a pu être lue."
+
+msgid "Nothing runs yet. PHP and nginx start on their own while an enabled site needs them."
+msgstr "Rien ne tourne pour l'instant. PHP et nginx démarrent d'eux-mêmes tant qu'un site activé en a besoin."
+
+msgid "Nothing runs yet. Install PHP and nginx, then add a site: they start while a site needs them."
+msgstr "Rien ne tourne pour l'instant. Installez PHP et nginx, puis ajoutez un site : ils démarrent tant qu'un site en a besoin."
+
+msgid "Go to Sites"
+msgstr "Aller aux sites"
+
+msgid "Go to Versions"
+msgstr "Aller aux versions"
+
+msgid "PHP and nginx are on the newest patch of their branch."
+msgstr "PHP et nginx sont sur le dernier correctif de leur branche."
+
+msgid "Newer patches are available: {}. Use Update on their row."
+msgstr "Des correctifs plus récents sont disponibles : {}. Utilisez Mettre à jour sur leur ligne."
+
+msgid "Nothing to check: no PHP or nginx version is installed yet."
+msgstr "Rien à vérifier : aucune version de PHP ou de nginx n'est encore installée."
+
+msgid "{} is installed."
+msgstr "{} est installé."
+
+msgid "{} is updated to {}."
+msgstr "{} est mis à jour vers {}."
+
+msgid "{} is already on the newest patch, {}."
+msgstr "{} est déjà sur le dernier correctif, {}."
+
+msgid "{} is back on {}."
+msgstr "{} est revenu à {}."
+
+msgid "{} is removed."
+msgstr "{} est supprimé."
+
+msgid "D:\\work\\shop"
+msgstr "D:\\work\\shop"
+
+msgid "Browse…"
+msgstr "Parcourir…"
+
+msgid "Choose the folder that holds the site, or type its path and press Enter. Ochre reads it and fills in the rest, which you can change before saving."
+msgstr "Choisissez le dossier du site, ou tapez son chemin et appuyez sur Entrée. Ochre le lit et remplit le reste, que vous pouvez modifier avant d'enregistrer."
+
+msgid "Check for new versions"
+msgstr "Rechercher de nouvelles versions"
+
+msgid "Idle: starts when an enabled site needs it"
+msgstr "Au repos : démarre quand un site activé en a besoin"
+
+msgid "in use"
+msgstr "utilisé"
+
+msgid "Use this version"
+msgstr "Utiliser cette version"
+
+msgid "nginx {} now serves every site."
+msgstr "nginx {} sert désormais tous les sites."
+
+msgid "Switching every site to nginx {}…"
+msgstr "Passage de tous les sites à nginx {}…"

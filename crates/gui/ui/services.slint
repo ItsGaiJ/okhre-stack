@@ -2,7 +2,7 @@
 
 import { Theme } from "theme.slint";
 import { Texts } from "texts.slint";
-import { Group, Member, Conn, LogRow } from "types.slint";
+import { Group, Member, Conn, LogRow, Tone } from "types.slint";
 import { AgentBanner, Button, Dot, Icon, Icons, IconButton, MemberDots, Segmented, Switch } from "controls.slint";
 import { LogView } from "logs.slint";
 
@@ -281,6 +281,96 @@ component GroupRow inherits VerticalLayout {
     }
 }
 
+// An installed service that no enabled site needs, so it does not run.
+component IdleRow inherits VerticalLayout {
+    in property <string> title;
+    in property <bool> first;
+
+    if !root.first: Rectangle {
+        height: 5px;
+        Rectangle {
+            x: 6px;
+            width: parent.width - 12px;
+            height: 1px;
+            background: Theme.border;
+        }
+    }
+
+    Rectangle {
+        height: Theme.row-height;
+        accessible-role: list-item;
+        accessible-label: root.title;
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 6px;
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                Dot {
+                    tone: Tone.off;
+                }
+            }
+
+            Text {
+                color: Theme.muted;
+                text: root.title;
+                font-weight: 600;
+                min-width: 84px;
+                vertical-alignment: center;
+            }
+
+            Text {
+                text: @tr("Idle: starts when an enabled site needs it");
+                color: Theme.muted;
+                horizontal-stretch: 1;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+component IdleCard inherits Rectangle {
+    in property <string> title;
+
+    border-radius: Theme.radius-card;
+    border-width: 1px;
+    border-color: Theme.border;
+    accessible-role: list-item;
+    accessible-label: root.title;
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 6px;
+        alignment: start;
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                Dot {
+                    tone: Tone.off;
+                }
+            }
+
+            Text {
+                color: Theme.muted;
+                text: root.title;
+                font-weight: 600;
+                horizontal-stretch: 1;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+        }
+
+        Text {
+            text: @tr("Idle: starts when an enabled site needs it");
+            color: Theme.muted;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+    }
+}
+
 component Card inherits Rectangle {
     in property <Group> group;
     in property <bool> selected;
@@ -385,6 +475,11 @@ export component Services inherits VerticalLayout {
     callback logs(string);
     callback open-logs();
     callback start-agent();
+    // Whether any PHP or nginx version is installed; picks the empty page's hint.
+    in property <bool> installed;
+    // Installed services no enabled site needs: `PHP 8.3`, `nginx`.
+    in property <[string]> idle;
+    callback open-page(int);
 
     // Whether any group is on; decides between Stop all / Restart all and Start all.
     in property <bool> any-on;
@@ -451,6 +546,27 @@ export component Services inherits VerticalLayout {
         }
     }
 
+    if root.connection == Conn.connected && root.groups.length == 0: HorizontalLayout {
+        spacing: 10px;
+        Text {
+            text: root.installed ? @tr("Nothing runs yet. PHP and nginx start on their own while an enabled site needs them.") : @tr("Nothing runs yet. Install PHP and nginx, then add a site: they start while a site needs them.");
+            color: Theme.muted;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            Button {
+                text: root.installed ? @tr("Go to Sites") : @tr("Go to Versions");
+                clicked => {
+                    root.open-page(root.installed ? 1 : 4);
+                }
+            }
+        }
+    }
+
     Rectangle {
         vertical-stretch: 1;
         if root.view == 0: Flickable {
@@ -478,6 +594,10 @@ export component Services inherits VerticalLayout {
                         root.logs(name);
                     }
                 }
+                for title[index] in root.idle: IdleRow {
+                    title: title;
+                    first: index == 0 && root.groups.length == 0;
+                }
             }
         }
 
@@ -485,7 +605,7 @@ export component Services inherits VerticalLayout {
             property <int> columns: Math.max(1, Math.floor((self.width + root.gap) / (root.card-min + root.gap)));
             property <length> card-width: (self.width - (columns - 1) * root.gap) / columns;
             content-width: self.width;
-            content-height: Math.ceil(root.groups.length / columns) * (root.card-height + root.gap);
+            content-height: Math.ceil((root.groups.length + root.idle.length) / columns) * (root.card-height + root.gap);
             for group[index] in root.groups: Card {
                 x: Math.mod(index, columns) * (card-width + root.gap);
                 y: Math.floor(index / columns) * (root.card-height + root.gap);
@@ -502,6 +622,14 @@ export component Services inherits VerticalLayout {
                 logs(name) => {
                     root.logs(name);
                 }
+            }
+            for title[index] in root.idle: IdleCard {
+                property <int> slot: root.groups.length + index;
+                x: Math.mod(slot, columns) * (card-width + root.gap);
+                y: Math.floor(slot / columns) * (root.card-height + root.gap);
+                width: card-width;
+                height: root.card-height;
+                title: title;
             }
         }
     }

@@ -4,21 +4,29 @@
 //! what changed to the window. It never touches Slint types itself; see
 //! `view` for that.
 
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use ochre_core::layout::{Layout, agent_root};
 use ochre_proto::client::{Caller, Client, ClientError};
 use ochre_proto::{
-    Call, ErrorBody, ErrorCode, Event, Hello, LogLines, LogsTail, PROTOCOL_VERSION, ServiceStatus,
-    Subscribe, Target, Topic, Warning, WarningCode,
+    Available, Call, ErrorBody, ErrorCode, Event, Hello, HostsStatus, LogLines, LogsTail,
+    NginxSelected, NginxUse, PROTOCOL_VERSION, ProjectId, ProjectInfo, ProjectRecord,
+    ServiceStatus, SlotInstall, SlotInstalled, SlotList, SlotParams, SlotRolledBack, SlotUpdated,
+    Subscribe, Target, TlsStatus, Tool, ToolParams, Topic, Warning, WarningCode,
 };
 use serde_json::{Map, Value};
 use tokio::sync::mpsc;
 
+use crate::form::{self, FormData};
+use crate::notices::{self, Facts, RolledBack};
 use crate::state::{State, without_stamp};
-use crate::view::{Connection, NoticeView, Ui};
+use crate::view::{Connection, NoticeView, TaskView, Ui, tool_title};
+use crate::{sites, versions};
 
 const AGENT_EXE: &str = "ochre-agent.exe";
+const HELPER_EXE: &str = "ochre-helper.exe";
 const RETRY: Duration = Duration::from_secs(2);
 const START_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -31,10 +39,66 @@ pub enum Action {
 
 #[derive(Debug)]
 pub enum UiCommand {
-    Act { action: Action, target: String },
+    Act {
+        action: Action,
+        target: String,
+    },
     SelectLog(String),
     ToggleGroup(String),
     StartAgent,
+    /// An empty Add site form.
+    NewSite,
+    /// Opens the folder picker. `for_form`: the Edit form is open, so only
+    /// its path changes; otherwise the folder is read with `project.suggest`.
+    PickFolder {
+        title: String,
+        for_form: bool,
+    },
+    EditSite(String),
+    SaveSite(FormData),
+    SetSiteEnabled(String, bool),
+    RemoveSite(String),
+    Eject(String, bool),
+    UpdateHosts,
+    Trust,
+    DismissStatus,
+    CheckUpdates,
+    ShowOffers(Tool),
+    Install {
+        tool: Tool,
+        version: String,
+        unverified: bool,
+    },
+    UpdateSlot {
+        tool: Tool,
+        slot: String,
+    },
+    Rollback {
+        tool: Tool,
+        slot: String,
+    },
+    RemoveSlot {
+        tool: Tool,
+        slot: String,
+    },
+    UseNginx(String),
+    /// Work that ran off the loop and came back.
+    Done(Done),
+}
+
+#[derive(Debug)]
+pub enum Done {
+    FolderPicked {
+        path: PathBuf,
+        for_form: bool,
+    },
+    Saved(Box<ProjectInfo>),
+    SaveFailed(ErrorBody),
+    Available(Tool, Box<Available>),
+    /// A Versions task ended; what to say about it, if anything.
+    TaskEnded(Option<NoticeView>),
+    /// The hosts file or the certificate store changed.
+    SystemChanged,
 }
 
 pub fn spawn(ui: Ui) -> anyhow::Result<mpsc::UnboundedSender<UiCommand>> {
@@ -42,21 +106,44 @@ pub fn spawn(ui: Ui) -> anyhow::Result<mpsc::UnboundedSender<UiCommand>> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
+    let back = commands_tx.clone();
     std::thread::Builder::new()
         .name("ochre-backend".to_owned())
         .spawn(move || {
             let backend = Backend {
                 ui,
+                back,
                 state: State::default(),
+                agent: AgentView::default(),
             };
             runtime.block_on(backend.run(commands));
         })?;
     Ok(commands_tx)
 }
 
+/// What the agent last said about projects, slots, the hosts file and the CA.
+#[derive(Default)]
+struct AgentView {
+    projects: Vec<ProjectInfo>,
+    hosts: Option<HostsStatus>,
+    tls: Option<TlsStatus>,
+    php: Option<SlotList>,
+    nginx: Option<SlotList>,
+    available: HashMap<Tool, Available>,
+    rolled_back: Option<RolledBack>,
+    dismissed: Vec<NoticeView>,
+    /// The saved record of the site being edited.
+    editing: Option<ProjectRecord>,
+    task: Option<TaskView>,
+    offers: Option<Tool>,
+}
+
 struct Backend {
     ui: Ui,
+    /// For work spawned off the loop to report back.
+    back: mpsc::UnboundedSender<UiCommand>,
     state: State,
+    agent: AgentView,
 }
 
 impl Backend {
@@ -77,7 +164,13 @@ impl Backend {
                 Err(err) => tracing::warn!("cannot connect to the agent: {err}"),
             }
             self.state.clear();
+            self.agent = AgentView {
+                dismissed: std::mem::take(&mut self.agent.dismissed),
+                ..AgentView::default()
+            };
             self.push_services();
+            self.push_agent_view();
+            self.ui.task(None);
             self.ui.connection(Connection::Disconnected, String::new());
 
             let retry = tokio::time::sleep(RETRY);
@@ -96,7 +189,7 @@ impl Backend {
                             self.state.toggle(&group);
                             self.push_services();
                         }
-                        Some(UiCommand::Act { .. }) => {}
+                        Some(_) => {}
                     },
                 }
             }
@@ -112,10 +205,10 @@ impl Backend {
         let caller = client.caller();
         self.ui
             .connection(Connection::Connected, client.hello().agent_version.clone());
-        // Subscribed before the list is read, so no change falls in between;
+        // Subscribed before the lists are read, so no change falls in between;
         // State::update drops events older than what the list returned.
         let subscribe = Call::Subscribe(Subscribe {
-            topics: vec![Topic::Status, Topic::Logs],
+            topics: vec![Topic::Status, Topic::Logs, Topic::Slots, Topic::Projects],
         });
         if let Err(err) = caller.call(subscribe).await {
             self.ui.notice(notice(&err));
@@ -125,6 +218,8 @@ impl Backend {
             self.ui.notice(notice(&err));
             return true;
         }
+        self.refresh_projects(&caller).await;
+        self.refresh_slots(&caller).await;
         // Follows the first service until the user picks another.
         let first = self.state.groups().first().map(|group| group.name.clone());
         match (self.state.log_target(), first) {
@@ -152,6 +247,7 @@ impl Backend {
                 self.state.update(status);
                 self.push_services();
                 self.push_log();
+                self.push_agent_view();
             }
             Event::LogLine { service, line } => {
                 self.state.push_line(&service, line);
@@ -161,16 +257,40 @@ impl Backend {
                 if let Err(err) = self.refresh(caller).await {
                     self.ui.notice(notice(&err));
                 }
+                self.refresh_projects(caller).await;
+                self.refresh_slots(caller).await;
             }
-            // The GUI shows slots and projects in Task 6.
-            Event::PortReassigned { .. }
-            | Event::ProjectChanged { .. }
-            | Event::HostsOutOfSync { .. }
-            | Event::ServiceFailed { .. }
-            | Event::SlotChanged { .. }
-            | Event::DownloadProgress { .. }
-            | Event::SlotUpdated { .. }
-            | Event::SlotUpdateRolledBack { .. } => {}
+            Event::ProjectChanged { .. } | Event::HostsOutOfSync { .. } => {
+                self.refresh_projects(caller).await;
+            }
+            Event::SlotChanged { .. } | Event::SlotUpdated { .. } => {
+                self.refresh_slots(caller).await;
+                self.refresh_projects(caller).await;
+            }
+            Event::SlotUpdateRolledBack {
+                tool,
+                slot,
+                from,
+                to,
+                ..
+            } => {
+                self.agent.rolled_back = Some(RolledBack {
+                    title: tool_title(tool, &slot),
+                    to,
+                    from,
+                });
+                self.refresh_slots(caller).await;
+            }
+            Event::DownloadProgress {
+                received, total, ..
+            } => {
+                if let Some(task) = &mut self.agent.task {
+                    task.received = received;
+                    task.total = total;
+                    self.ui.task(Some(task.clone()));
+                }
+            }
+            Event::PortReassigned { .. } | Event::ServiceFailed { .. } => {}
         }
     }
 
@@ -183,14 +303,7 @@ impl Backend {
                     Action::Stop => Call::ServiceStop(target),
                     Action::Restart => Call::ServiceRestart(target),
                 };
-                // A restart takes seconds; events must keep flowing meanwhile.
-                let caller = caller.clone();
-                let ui = self.ui.clone();
-                tokio::spawn(async move {
-                    if let Err(err) = caller.call(call).await {
-                        ui.notice(notice(&err));
-                    }
-                });
+                self.spawn_call(caller, call, None);
             }
             UiCommand::SelectLog(name) => self.select_log(&name, Some(caller)).await,
             UiCommand::ToggleGroup(group) => {
@@ -198,7 +311,376 @@ impl Backend {
                 self.push_services();
             }
             UiCommand::StartAgent => {}
+            UiCommand::PickFolder { title, for_form } => self.pick_folder(title, for_form),
+            UiCommand::NewSite => {
+                self.agent.editing = None;
+                let blank = FormData {
+                    tls: true,
+                    ..FormData::default()
+                };
+                self.ui.open_form(blank, presets(""), self.php_slots());
+            }
+            UiCommand::EditSite(id) => self.edit_site(&id),
+            UiCommand::SaveSite(data) => self.save_site(caller, &data),
+            UiCommand::SetSiteEnabled(id, on) => {
+                let id = ProjectId { id };
+                let call = if on {
+                    Call::ProjectEnable(id)
+                } else {
+                    Call::ProjectDisable(id)
+                };
+                self.spawn_call(caller, call, None);
+            }
+            UiCommand::RemoveSite(id) => {
+                self.spawn_call(caller, Call::ProjectRemove(ProjectId { id }), None);
+            }
+            UiCommand::Eject(id, eject) => {
+                let id = ProjectId { id };
+                let call = if eject {
+                    Call::ProjectEject(id)
+                } else {
+                    Call::ProjectUneject(id)
+                };
+                self.spawn_call(caller, call, None);
+            }
+            UiCommand::UpdateHosts => self.update_hosts(),
+            UiCommand::Trust => self.trust(),
+            UiCommand::DismissStatus => {
+                if let Some(shown) = self.status_notice(&[]) {
+                    if shown.code == "slot_rolled_back" {
+                        self.agent.rolled_back = None;
+                    } else {
+                        self.agent.dismissed.push(shown);
+                    }
+                }
+                self.push_status_notice();
+            }
+            UiCommand::CheckUpdates => {
+                self.start_task("checking", String::new());
+                for tool in [Tool::Php, Tool::Nginx] {
+                    self.fetch_available(caller, tool);
+                }
+            }
+            UiCommand::ShowOffers(tool) => {
+                self.agent.offers = Some(tool);
+                self.ui.offers(Vec::new());
+                self.start_task("loading_offers", String::new());
+                self.fetch_available(caller, tool);
+            }
+            UiCommand::Install {
+                tool,
+                version,
+                unverified,
+            } => {
+                self.start_task("installing", tool_title(tool, &version));
+                let call = Call::SlotInstall(SlotInstall {
+                    tool,
+                    version: Some(version),
+                    unverified,
+                });
+                self.spawn_task(caller, call, installed_result);
+            }
+            UiCommand::UpdateSlot { tool, slot } => {
+                self.start_task("updating", tool_title(tool, &slot));
+                let call = Call::SlotUpdate(SlotParams {
+                    tool,
+                    slot,
+                    unverified: false,
+                });
+                self.spawn_task(caller, call, updated_result);
+            }
+            UiCommand::Rollback { tool, slot } => {
+                self.start_task("rolling_back", tool_title(tool, &slot));
+                let call = Call::SlotRollback(SlotParams {
+                    tool,
+                    slot,
+                    unverified: false,
+                });
+                self.spawn_task(caller, call, rolled_back_result);
+            }
+            UiCommand::RemoveSlot { tool, slot } => {
+                let title = tool_title(tool, &slot);
+                self.start_task("removing", title.clone());
+                let call = Call::SlotRemove(SlotParams {
+                    tool,
+                    slot,
+                    unverified: false,
+                });
+                self.spawn_task(caller, call, move |_| {
+                    Some(NoticeView::new("slot_removed", &title, ""))
+                });
+            }
+            UiCommand::UseNginx(slot) => {
+                self.start_task("switching_nginx", slot.clone());
+                let call = Call::NginxUse(NginxUse { slot });
+                self.spawn_task(caller, call, |value| {
+                    let selected: NginxSelected = parse(value).ok()?;
+                    Some(NoticeView::new("nginx_selected", &selected.slot, ""))
+                });
+            }
+            UiCommand::Done(done) => self.on_done(done, caller).await,
         }
+    }
+
+    async fn on_done(&mut self, done: Done, caller: &Caller) {
+        match done {
+            Done::FolderPicked { path, for_form } => {
+                let path = path.to_string_lossy().into_owned();
+                if for_form {
+                    self.ui.set_form_path(path);
+                    return;
+                }
+                let call = Call::ProjectSuggest(ochre_proto::PathParams { path: path.clone() });
+                match caller.call(call).await.and_then(parse::<ProjectRecord>) {
+                    Ok(record) => {
+                        self.agent.editing = None;
+                        self.ui.open_form(
+                            FormData::from_record(&record, false),
+                            presets(&record.preset),
+                            self.php_slots(),
+                        );
+                    }
+                    Err(err) => {
+                        self.ui.set_form_path(path);
+                        self.ui.form_error(form::Field::Path, notice(&err));
+                    }
+                }
+            }
+            Done::Saved(info) => {
+                self.ui.close_form();
+                self.agent.editing = None;
+                let missing = info
+                    .warnings
+                    .iter()
+                    .find(|warning| warning.code == WarningCode::HostsOutOfSync)
+                    .map(|warning| param_text(&warning.params, "missing"));
+                if let Some(missing) = missing {
+                    self.ui.ask("update_hosts", missing);
+                }
+                self.refresh_projects(caller).await;
+            }
+            Done::SaveFailed(body) => {
+                self.ui
+                    .form_error(form::field_of(&body), agent_notice(&body));
+            }
+            Done::Available(tool, available) => {
+                self.agent.available.insert(tool, *available);
+                let code = self.agent.task.as_ref().map(|task| task.code);
+                let both = self.agent.available.contains_key(&Tool::Php)
+                    && self.agent.available.contains_key(&Tool::Nginx);
+                if code == Some("loading_offers") {
+                    self.end_task();
+                } else if code == Some("checking") && both {
+                    self.end_task();
+                    let (php, nginx) = self.slot_rows();
+                    let rows: Vec<_> = php.into_iter().chain(nginx).collect();
+                    let (code, first) = versions::check_outcome(&rows);
+                    self.ui
+                        .versions_result(Some(NoticeView::new(code, &first, "")));
+                }
+                self.push_slots();
+            }
+            Done::TaskEnded(result) => {
+                self.end_task();
+                self.refresh_slots(caller).await;
+                self.refresh_projects(caller).await;
+                self.ui.versions_result(result);
+            }
+            Done::SystemChanged => self.refresh_projects(caller).await,
+        }
+    }
+
+    /// Runs `call` without blocking events; an error becomes a notice, and
+    /// `then` comes back to the loop either way.
+    fn spawn_call(&self, caller: &Caller, call: Call, then: Option<Done>) {
+        let caller = caller.clone();
+        let ui = self.ui.clone();
+        let back = self.back.clone();
+        tokio::spawn(async move {
+            if let Err(err) = caller.call(call).await {
+                ui.notice(notice(&err));
+            }
+            if let Some(then) = then {
+                let _ = back.send(UiCommand::Done(then));
+            }
+        });
+    }
+
+    /// Runs a Versions task; `outcome` turns its answer into the line the
+    /// page shows, and an error becomes a notice.
+    fn spawn_task<F>(&self, caller: &Caller, call: Call, outcome: F)
+    where
+        F: FnOnce(Value) -> Option<NoticeView> + Send + 'static,
+    {
+        let caller = caller.clone();
+        let ui = self.ui.clone();
+        let back = self.back.clone();
+        tokio::spawn(async move {
+            let result = match caller.call(call).await {
+                Ok(value) => outcome(value),
+                Err(err) => {
+                    ui.notice(notice(&err));
+                    None
+                }
+            };
+            let _ = back.send(UiCommand::Done(Done::TaskEnded(result)));
+        });
+    }
+
+    fn fetch_available(&self, caller: &Caller, tool: Tool) {
+        let caller = caller.clone();
+        let ui = self.ui.clone();
+        let back = self.back.clone();
+        tokio::spawn(async move {
+            let call = Call::SlotAvailable(ToolParams { tool });
+            match caller.call(call).await.and_then(parse::<Available>) {
+                Ok(available) => {
+                    let _ = back.send(UiCommand::Done(Done::Available(tool, Box::new(available))));
+                }
+                Err(err) => {
+                    ui.notice(notice(&err));
+                    let _ = back.send(UiCommand::Done(Done::TaskEnded(None)));
+                }
+            }
+        });
+    }
+
+    fn start_task(&mut self, code: &'static str, first: String) {
+        let task = TaskView {
+            code,
+            first,
+            received: 0,
+            total: None,
+        };
+        self.ui.task(Some(task.clone()));
+        self.ui.versions_result(None);
+        self.agent.task = Some(task);
+    }
+
+    fn end_task(&mut self) {
+        self.agent.task = None;
+        self.ui.task(None);
+    }
+
+    /// The dialog blocks, so it runs on a thread of its own.
+    fn pick_folder(&self, title: String, for_form: bool) {
+        let back = self.back.clone();
+        let ui = self.ui.clone();
+        let spawned = std::thread::Builder::new()
+            .name("ochre-folder-picker".to_owned())
+            .spawn(move || match ochre_platform::dialog::pick_folder(&title) {
+                Ok(Some(path)) => {
+                    let _ = back.send(UiCommand::Done(Done::FolderPicked { path, for_form }));
+                }
+                Ok(None) => {}
+                Err(err) => ui.notice(NoticeView::new(
+                    "folder_picker_failed",
+                    &err.to_string(),
+                    "",
+                )),
+            });
+        if let Err(err) = spawned {
+            self.ui.notice(NoticeView::new(
+                "folder_picker_failed",
+                &err.to_string(),
+                "",
+            ));
+        }
+    }
+
+    fn edit_site(&mut self, id: &str) {
+        let Some(record) = self
+            .agent
+            .projects
+            .iter()
+            .find(|info| info.id == id)
+            .and_then(|info| info.project.clone())
+        else {
+            return;
+        };
+        self.ui.open_form(
+            FormData::from_record(&record, true),
+            presets(&record.preset),
+            self.php_slots(),
+        );
+        self.agent.editing = Some(record);
+    }
+
+    fn save_site(&mut self, caller: &Caller, data: &FormData) {
+        let call = match (&self.agent.editing, data.editing) {
+            (Some(saved), true) => data.update(saved).map(Call::ProjectUpdate),
+            _ => data.record().map(Call::ProjectAdd),
+        };
+        let call = match call {
+            Ok(call) => call,
+            Err(field) => {
+                self.ui
+                    .form_error(field, NoticeView::new("proxy_port_invalid", "", ""));
+                return;
+            }
+        };
+        self.ui.saving(true);
+        let caller = caller.clone();
+        let ui = self.ui.clone();
+        let back = self.back.clone();
+        tokio::spawn(async move {
+            let done = match caller.call(call).await.and_then(parse::<ProjectInfo>) {
+                Ok(info) => Done::Saved(Box::new(info)),
+                Err(ClientError::Agent(body)) => Done::SaveFailed(body),
+                Err(err) => {
+                    ui.saving(false);
+                    ui.notice(notice(&err));
+                    return;
+                }
+            };
+            let _ = back.send(UiCommand::Done(done));
+        });
+    }
+
+    /// Starts `ochre-helper.exe` through the UAC prompt, like `ochre hosts sync`.
+    fn update_hosts(&self) {
+        let Some(root) = self.agent.hosts.as_ref().map(|hosts| hosts.root.clone()) else {
+            return;
+        };
+        let ui = self.ui.clone();
+        let back = self.back.clone();
+        tokio::task::spawn_blocking(move || {
+            if let Some(problem) = run_helper(&root) {
+                ui.notice(problem);
+            }
+            let _ = back.send(UiCommand::Done(Done::SystemChanged));
+        });
+    }
+
+    /// Adds the CA to the current user's root store; Windows asks to confirm.
+    fn trust(&self) {
+        let Some(path) = self.agent.tls.as_ref().map(|tls| tls.ca_cert.clone()) else {
+            return;
+        };
+        let ui = self.ui.clone();
+        let back = self.back.clone();
+        tokio::task::spawn_blocking(move || {
+            let der = std::fs::read_to_string(&path)
+                .map_err(|err| err.to_string())
+                .and_then(|text| {
+                    ochre_core::certs::pem_to_der(&text)
+                        .ok_or_else(|| format!("{path} holds no certificate"))
+                });
+            let problem = match der {
+                Err(detail) => Some(NoticeView::new("trust_failed", &detail, "")),
+                Ok(der) => match ochre_platform::certstore::add_user_root(&der) {
+                    Ok(()) => None,
+                    Err(ochre_platform::PlatformError::Cancelled) => {
+                        Some(NoticeView::new("trust_cancelled", "", ""))
+                    }
+                    Err(err) => Some(NoticeView::new("trust_failed", &err.to_string(), "")),
+                },
+            };
+            if let Some(problem) = problem {
+                ui.notice(problem);
+            }
+            let _ = back.send(UiCommand::Done(Done::SystemChanged));
+        });
     }
 
     async fn refresh(&mut self, caller: &Caller) -> Result<(), ClientError> {
@@ -208,6 +690,115 @@ impl Backend {
         self.push_services();
         self.push_log();
         Ok(())
+    }
+
+    /// Projects, the hosts file and the CA, which change together.
+    async fn refresh_projects(&mut self, caller: &Caller) {
+        match caller.call(Call::ProjectList).await.and_then(parse) {
+            Ok(projects) => self.agent.projects = projects,
+            Err(err) => self.ui.notice(notice(&err)),
+        }
+        match caller.call(Call::HostsStatus).await.and_then(parse) {
+            Ok(hosts) => self.agent.hosts = Some(hosts),
+            Err(err) => tracing::warn!("cannot read the hosts status: {err}"),
+        }
+        match caller.call(Call::TlsStatus).await.and_then(parse) {
+            Ok(tls) => self.agent.tls = Some(tls),
+            Err(err) => tracing::warn!("cannot read the TLS status: {err}"),
+        }
+        self.push_agent_view();
+    }
+
+    async fn refresh_slots(&mut self, caller: &Caller) {
+        for tool in [Tool::Php, Tool::Nginx] {
+            let call = Call::SlotList(ToolParams { tool });
+            match caller.call(call).await.and_then(parse::<SlotList>) {
+                Ok(list) => match tool {
+                    Tool::Php => self.agent.php = Some(list),
+                    Tool::Nginx => self.agent.nginx = Some(list),
+                },
+                Err(err) => self.ui.notice(notice(&err)),
+            }
+        }
+        self.push_slots();
+    }
+
+    /// Installed PHP slots, newest first.
+    fn php_slots(&self) -> Vec<String> {
+        let mut slots: Vec<String> = self
+            .agent
+            .php
+            .iter()
+            .flat_map(|list| list.slots.iter().map(|slot| slot.slot.clone()))
+            .collect();
+        slots.sort_by_key(|slot| {
+            std::cmp::Reverse(
+                slot.split('.')
+                    .map(|part| part.parse::<u32>().unwrap_or(0))
+                    .collect::<Vec<_>>(),
+            )
+        });
+        slots
+    }
+
+    fn slot_rows(&self) -> (Vec<versions::SlotView>, Vec<versions::SlotView>) {
+        let empty = SlotList {
+            slots: Vec::new(),
+            unidentified: Vec::new(),
+        };
+        let rows = |tool: Tool, list: &Option<SlotList>| {
+            versions::slots(
+                list.as_ref().unwrap_or(&empty),
+                self.agent.available.get(&tool),
+            )
+        };
+        (
+            rows(Tool::Php, &self.agent.php),
+            rows(Tool::Nginx, &self.agent.nginx),
+        )
+    }
+
+    fn push_slots(&self) {
+        let empty = SlotList {
+            slots: Vec::new(),
+            unidentified: Vec::new(),
+        };
+        let (php, nginx) = self.slot_rows();
+        self.ui.slots(php, nginx);
+        self.push_idle();
+        if let Some(tool) = self.agent.offers
+            && let Some(available) = self.agent.available.get(&tool)
+        {
+            let list = match tool {
+                Tool::Php => &self.agent.php,
+                Tool::Nginx => &self.agent.nginx,
+            };
+            self.ui
+                .offers(versions::offers(available, list.as_ref().unwrap_or(&empty)));
+        }
+    }
+
+    fn push_agent_view(&self) {
+        let rows = sites::sites(&self.agent.projects, &self.state.groups());
+        let chips = sites::up(&rows);
+        self.ui.sites(rows, chips);
+        self.push_status_notice();
+    }
+
+    fn status_notice(&self, dismissed: &[NoticeView]) -> Option<NoticeView> {
+        let groups = self.state.groups();
+        let facts = Facts {
+            hosts: self.agent.hosts.as_ref(),
+            tls: self.agent.tls.as_ref(),
+            groups: &groups,
+            rolled_back: self.agent.rolled_back.as_ref(),
+        };
+        notices::status_notice(&facts, dismissed)
+    }
+
+    fn push_status_notice(&self) {
+        self.ui
+            .status_notice(self.status_notice(&self.agent.dismissed));
     }
 
     /// Without a caller only the choice is kept; the next session loads it.
@@ -249,11 +840,7 @@ impl Backend {
     /// Launches the agent like `ochre agent start` and waits until it answers.
     async fn start_agent(&mut self) -> Option<Client> {
         self.ui.connection(Connection::StartingAgent, String::new());
-        let failed = |detail: String| NoticeView {
-            code: "agent_start_failed".to_owned(),
-            first: detail,
-            second: String::new(),
-        };
+        let failed = |detail: String| NoticeView::new("agent_start_failed", &detail, "");
         let exe = match std::env::current_exe() {
             Ok(path) => path.with_file_name(AGENT_EXE),
             Err(err) => {
@@ -313,6 +900,15 @@ impl Backend {
             .find(|group| Some(group.name.as_str()) == self.state.log_target())
             .cloned();
         self.ui.services(groups, summary, log_group);
+        self.push_idle();
+    }
+
+    fn push_idle(&self) {
+        let groups = self.state.groups();
+        let running: Vec<&str> = groups.iter().map(|group| group.name.as_str()).collect();
+        let (php, nginx) = self.slot_rows();
+        self.ui
+            .idle_services(versions::idle(&php, &nginx, &running));
     }
 
     fn push_log(&mut self) {
@@ -322,6 +918,40 @@ impl Backend {
             self.state.log_filter().unwrap_or_default().to_owned(),
             change,
         );
+    }
+}
+
+/// The built-in presets, and the site's own when it is a user preset.
+fn presets(current: &str) -> Vec<String> {
+    let mut presets: Vec<String> = ochre_core::project::BUILT_IN_PRESETS
+        .iter()
+        .map(|preset| (*preset).to_owned())
+        .collect();
+    if !current.is_empty() && !presets.iter().any(|preset| preset == current) {
+        presets.push(current.to_owned());
+    }
+    presets
+}
+
+/// Runs the helper next to this exe; what to tell the user, if anything.
+fn run_helper(root: &str) -> Option<NoticeView> {
+    use ochre_core::hosts::exit;
+    let helper = match std::env::current_exe() {
+        Ok(exe) => exe.with_file_name(HELPER_EXE),
+        Err(err) => return Some(NoticeView::new("helper_failed", &err.to_string(), "")),
+    };
+    let root = root.replace('/', "\\");
+    match ochre_platform::launch::run_elevated(&helper, &["hosts", "--root", &root]) {
+        Ok(code) if code == exit::OK as u32 => None,
+        Ok(code) => Some(NoticeView::new(&format!("helper_failed_{code}"), "", "")),
+        Err(ochre_platform::PlatformError::Cancelled) => {
+            Some(NoticeView::new("helper_cancelled", "", ""))
+        }
+        Err(err) => Some(NoticeView::new(
+            "helper_failed",
+            &format!("{}: {err}", helper.display()),
+            "",
+        )),
     }
 }
 
@@ -339,6 +969,29 @@ async fn connect() -> Result<Client, ClientError> {
     .await
 }
 
+fn installed_result(value: Value) -> Option<NoticeView> {
+    let installed: SlotInstalled = parse(value).ok()?;
+    let title = tool_title(installed.tool, &installed.version);
+    Some(NoticeView::new("slot_installed", &title, ""))
+}
+
+fn updated_result(value: Value) -> Option<NoticeView> {
+    let updated: SlotUpdated = parse(value).ok()?;
+    let code = if updated.updated {
+        "slot_updated"
+    } else {
+        "already_newest"
+    };
+    let title = tool_title(updated.tool, &updated.slot);
+    Some(NoticeView::new(code, &title, &updated.to))
+}
+
+fn rolled_back_result(value: Value) -> Option<NoticeView> {
+    let rolled: SlotRolledBack = parse(value).ok()?;
+    let title = tool_title(rolled.tool, &rolled.slot);
+    Some(NoticeView::new("slot_rolled_back_to", &title, &rolled.to))
+}
+
 fn parse<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, ClientError> {
     serde_json::from_value(value)
         .map_err(|err| ClientError::Connection(format!("unexpected answer from the agent: {err}")))
@@ -347,58 +1000,85 @@ fn parse<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, ClientError>
 fn notice(err: &ClientError) -> NoticeView {
     match err {
         ClientError::Agent(body) => agent_notice(body),
-        ClientError::NotRunning => NoticeView {
-            code: "connection_failed".to_owned(),
-            first: "not running".to_owned(),
-            second: String::new(),
-        },
-        ClientError::Connection(text) => NoticeView {
-            code: "connection_failed".to_owned(),
-            first: text.clone(),
-            second: String::new(),
-        },
-        ClientError::NotOurs => NoticeView {
-            code: "pipe_owner_mismatch".to_owned(),
-            first: String::new(),
-            second: String::new(),
-        },
+        ClientError::NotRunning => NoticeView::new("connection_failed", "not running", ""),
+        ClientError::Connection(text) => NoticeView::new("connection_failed", text, ""),
+        ClientError::NotOurs => NoticeView::new("pipe_owner_mismatch", "", ""),
     }
 }
 
+/// A parameter as text; a list reads `a, b`.
 fn param_text(params: &Map<String, Value>, key: &str) -> String {
     match params.get(key) {
         Some(Value::String(text)) => text.clone(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|item| match item {
+                Value::String(text) => text.clone(),
+                other => other.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
         Some(other) => other.to_string(),
         None => String::new(),
     }
 }
 
-/// `port_in_use` as a sentence of `ui/texts.slint`; the other warnings do
-/// not come with a service's status.
+fn code_name<T: serde::Serialize>(code: T) -> String {
+    serde_json::to_value(code)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// A warning as a sentence of `ui/texts.slint`, with the parameters it uses.
 pub fn warning_notice(warning: &Warning) -> NoticeView {
     let param = |key: &str| param_text(&warning.params, key);
-    let code = match warning.code {
-        WarningCode::PortInUse => match param("process").as_str() {
-            "System" => "port_in_use_http_sys",
-            "" => "port_in_use_unknown",
-            _ => "port_in_use",
+    let (code, first, second) = match warning.code {
+        WarningCode::PortInUse => (
+            match param("process").as_str() {
+                "System" => "port_in_use_http_sys",
+                "" => "port_in_use_unknown",
+                _ => "port_in_use",
+            }
+            .to_owned(),
+            param("port"),
+            param("process"),
+        ),
+        WarningCode::PhpSecurityOnly => (code_name(warning.code), param("slot"), param("until")),
+        WarningCode::PhpEndOfLife => (code_name(warning.code), param("slot"), param("since")),
+        WarningCode::ManualFoldersKept => (code_name(warning.code), param("paths"), String::new()),
+        WarningCode::SlotNotInstalled | WarningCode::NginxUnsupported => {
+            (code_name(warning.code), param("slot"), String::new())
         }
-        .to_owned(),
-        _ => serde_json::to_value(warning.code)
-            .ok()
-            .and_then(|value| value.as_str().map(str::to_owned))
-            .unwrap_or_default(),
+        WarningCode::DomainForcesHttps
+        | WarningCode::DomainMdns
+        | WarningCode::DomainMayBePublic => {
+            (code_name(warning.code), param("domain"), String::new())
+        }
+        WarningCode::HostsOutOfSync => (code_name(warning.code), param("missing"), String::new()),
+        WarningCode::RestartRequired => (
+            "restart_to_apply".to_owned(),
+            param("reason"),
+            String::new(),
+        ),
     };
-    NoticeView {
-        code,
-        first: param("port"),
-        second: param("process"),
-    }
+    NoticeView::new(&code, &first, &second)
 }
 
 /// Picks the parameters each code's sentence uses (see `ui/texts.slint`).
 pub fn agent_notice(body: &ErrorBody) -> NoticeView {
     let param = |key: &str| param_text(&body.params, key);
+    let tool = || {
+        body.params
+            .get("tool")
+            .cloned()
+            .and_then(|value| serde_json::from_value::<Tool>(value).ok())
+    };
+    let titled = |key: &str| match tool() {
+        Some(tool) => tool_title(tool, &param(key)),
+        None => param(key),
+    };
+    let mut code = code_name(body.code);
     let (first, second) = match body.code {
         ErrorCode::UnknownMethod => (param("method"), String::new()),
         ErrorCode::InvalidParams | ErrorCode::InternalError => (param("detail"), String::new()),
@@ -408,6 +1088,7 @@ pub fn agent_notice(body: &ErrorBody) -> NoticeView {
         ErrorCode::PortUnavailable => (param("service"), param("tried")),
         ErrorCode::NginxConfigInvalid => (param("output"), String::new()),
         ErrorCode::BinaryNotFound if body.params.contains_key("tool") => {
+            code.push_str("_tool");
             (param("tool"), String::new())
         }
         ErrorCode::VcRuntimeMissing | ErrorCode::BinaryNotFound => (param("path"), String::new()),
@@ -420,6 +1101,8 @@ pub fn agent_notice(body: &ErrorBody) -> NoticeView {
                 place = format!("{place}:{}", param("line"));
             }
             let reason = param("reason");
+            // One sentence per reason: `config_invalid_unknown_key` and so on.
+            code = format!("{code}_{reason}");
             let second = if reason == "syntax" {
                 param("detail")
             } else {
@@ -427,56 +1110,41 @@ pub fn agent_notice(body: &ErrorBody) -> NoticeView {
             };
             (place, second)
         }
-        // Not reachable from the GUI before it manages slots and projects (Task 6): the
-        // fallback sentence shows the code and its parameters.
-        ErrorCode::SlotNotFound
-        | ErrorCode::SlotInUse
-        | ErrorCode::SlotOnHold
-        | ErrorCode::VersionNotFound
+        ErrorCode::SlotNotFound | ErrorCode::SlotOnHold | ErrorCode::NoPreviousVersion => {
+            (titled("slot"), String::new())
+        }
+        ErrorCode::SlotInUse => (titled("slot"), param("projects")),
+        ErrorCode::VersionNotFound
         | ErrorCode::VersionAlreadyInstalled
-        | ErrorCode::NoPreviousVersion
-        | ErrorCode::DownloadFailed
-        | ErrorCode::IndexInvalid
-        | ErrorCode::ChecksumMismatch
-        | ErrorCode::ChecksumUnavailable
-        | ErrorCode::PhpBuildUnsupported
-        | ErrorCode::BinaryNotIdentified
-        | ErrorCode::SlotUpdateRolledBack
-        | ErrorCode::PathNotAllowed
-        | ErrorCode::DomainInvalid
-        | ErrorCode::DomainInUse
-        | ErrorCode::ProjectNotFound
-        | ErrorCode::ProjectExists
-        | ErrorCode::HelperFailed
-        | ErrorCode::MkcertNotFound
-        | ErrorCode::CaInUse => (
-            format!(
-                "{} {}",
-                serde_json::to_value(body.code)
-                    .ok()
-                    .and_then(|value| value.as_str().map(str::to_owned))
-                    .unwrap_or_default(),
-                Value::Object(body.params.clone())
-            ),
+        | ErrorCode::ChecksumUnavailable => (titled("version"), String::new()),
+        ErrorCode::DownloadFailed => (param("url"), param("status")),
+        ErrorCode::IndexInvalid => (param("url"), String::new()),
+        ErrorCode::ChecksumMismatch => (param("file"), String::new()),
+        ErrorCode::PhpBuildUnsupported => (param("reason"), String::new()),
+        ErrorCode::BinaryNotIdentified => (param("folder"), String::new()),
+        ErrorCode::SlotUpdateRolledBack => {
+            code = "slot_rolled_back".to_owned();
+            (format!("{} {}", titled("slot"), param("to")), param("from"))
+        }
+        ErrorCode::PathNotAllowed => {
+            code = format!("{code}_{}", param("reason"));
+            (param("value"), String::new())
+        }
+        ErrorCode::DomainInvalid => (param("domain"), String::new()),
+        ErrorCode::DomainInUse => (param("domain"), param("project")),
+        ErrorCode::ProjectNotFound | ErrorCode::ProjectExists => (param("id"), String::new()),
+        ErrorCode::HelperFailed => {
+            code = format!("{code}_{}", param("code"));
+            (String::new(), String::new())
+        }
+        // Not reachable from the GUI, which has no mkcert import: the fallback
+        // sentence shows the code and its parameters.
+        ErrorCode::MkcertNotFound | ErrorCode::CaInUse => (
+            format!("{code} {}", Value::Object(body.params.clone())),
             String::new(),
         ),
     };
-    let mut code = serde_json::to_value(body.code)
-        .ok()
-        .and_then(|value| value.as_str().map(str::to_owned))
-        .unwrap_or_default();
-    // One sentence per reason: `config_invalid_unknown_key` and so on.
-    if body.code == ErrorCode::ConfigInvalid {
-        code = format!("{code}_{}", param("reason"));
-    }
-    if body.code == ErrorCode::BinaryNotFound && body.params.contains_key("tool") {
-        code.push_str("_tool");
-    }
-    NoticeView {
-        code,
-        first,
-        second,
-    }
+    NoticeView::new(&code, &first, &second)
 }
 
 #[cfg(test)]
@@ -509,7 +1177,47 @@ mod tests {
         let view = agent_notice(&body);
         assert_eq!(view.code, "port_unavailable");
         assert_eq!(view.first, "php84-2");
-        assert_eq!(view.second, "[15841,25841]");
+        assert_eq!(view.second, "15841, 25841");
+    }
+
+    #[test]
+    fn slot_and_site_errors_read_with_their_tool_and_reason() {
+        let body = ErrorBody::new(ErrorCode::SlotInUse)
+            .with("tool", "php")
+            .with("slot", "8.4")
+            .with("projects", serde_json::json!(["shop", "blog"]));
+        let view = agent_notice(&body);
+        assert_eq!(
+            (
+                view.code.as_str(),
+                view.first.as_str(),
+                view.second.as_str()
+            ),
+            ("slot_in_use", "PHP 8.4", "shop, blog")
+        );
+        let body = ErrorBody::new(ErrorCode::PathNotAllowed)
+            .with("field", "path")
+            .with("value", "D:/a$b")
+            .with("reason", "characters");
+        let view = agent_notice(&body);
+        assert_eq!(
+            (view.code.as_str(), view.first.as_str()),
+            ("path_not_allowed_characters", "D:/a$b")
+        );
+        let body = ErrorBody::new(ErrorCode::SlotUpdateRolledBack)
+            .with("tool", "nginx")
+            .with("slot", "1.30")
+            .with("from", "1.30.7")
+            .with("to", "1.30.8");
+        let view = agent_notice(&body);
+        assert_eq!(
+            (
+                view.code.as_str(),
+                view.first.as_str(),
+                view.second.as_str()
+            ),
+            ("slot_rolled_back", "nginx 1.30 1.30.8", "1.30.7")
+        );
     }
 
     #[test]
@@ -539,6 +1247,14 @@ mod tests {
         );
         assert_eq!(taken(Some("System")).code, "port_in_use_http_sys");
         assert_eq!(taken(None).code, "port_in_use_unknown");
+
+        let warning = Warning::new(WarningCode::HostsOutOfSync)
+            .with("missing", serde_json::json!(["shop.test", "blog.test"]));
+        let view = warning_notice(&warning);
+        assert_eq!(
+            (view.code.as_str(), view.first.as_str()),
+            ("hosts_out_of_sync", "shop.test, blog.test")
+        );
     }
 
     #[test]
@@ -546,5 +1262,11 @@ mod tests {
         let view = notice(&ClientError::Connection("pipe broken".to_owned()));
         assert_eq!(view.code, "connection_failed");
         assert_eq!(view.first, "pipe broken");
+    }
+
+    #[test]
+    fn the_site_presets_include_a_users_own() {
+        assert_eq!(presets("laravel").len(), 7);
+        assert_eq!(presets("mine").last().map(String::as_str), Some("mine"));
     }
 }

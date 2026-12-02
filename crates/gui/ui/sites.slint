@@ -1,0 +1,569 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { Theme } from "theme.slint";
+import { Texts } from "texts.slint";
+import { Site, SiteState, SiteForm, DomainRow, FormErrors, Conn, Ask, Tone } from "types.slint";
+import { AgentBanner, Button, Choice, Dot, Field, Icon, IconButton, Icons, MenuFrame, MenuItem, Switch } from "controls.slint";
+
+component GroupTitle inherits Text {
+    color: Theme.text-2;
+    font-size: Theme.font-small;
+    font-weight: 600;
+}
+
+component SiteRow inherits VerticalLayout {
+    in property <Site> site;
+    callback open(string);
+    callback enabled(string, bool);
+    callback edit(string);
+    callback open-folder(string);
+    callback eject(string, bool);
+    callback remove(Site);
+
+    if root.site.group-start: GroupTitle {
+        text: root.site.group;
+    }
+
+    Rectangle {
+        height: Theme.row-height;
+        border-radius: Theme.radius-control;
+        background: touch.has-hover ? Theme.hover : transparent;
+        accessible-role: list-item;
+        accessible-label: root.site.name;
+
+        touch := TouchArea { }
+
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 4px;
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                Dot {
+                    tone: root.site.tone;
+                }
+            }
+
+            Text {
+                text: root.site.name;
+                color: Theme.text;
+                font-weight: 600;
+                min-width: 70px;
+                max-width: 160px;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+
+            Text {
+                text: root.site.domain == "" ? @tr("no domain") : root.site.more > 0 ? root.site.domain + "  +" + root.site.more : root.site.domain;
+                color: root.site.domain == "" ? Theme.muted : Theme.text-2;
+                horizontal-stretch: 1;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+
+            Text {
+                text: root.site.php == "" ? "" : "PHP " + root.site.php;
+                color: Theme.muted;
+                font-size: Theme.font-small;
+                min-width: 52px;
+                vertical-alignment: center;
+            }
+
+            VerticalLayout {
+                alignment: center;
+                IconButton {
+                    icon: Icons.open;
+                    label: @tr("Open {}", root.site.name);
+                    opacity: root.site.url == "" ? 0.35 : 1;
+                    clicked => {
+                        if root.site.url != "" {
+                            root.open(root.site.url);
+                        }
+                    }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                Switch {
+                    checked: root.site.state == SiteState.enabled;
+                    label: root.site.name;
+                    toggled => {
+                        if root.site.state != SiteState.invalid {
+                            root.enabled(root.site.id, root.site.state != SiteState.enabled);
+                        }
+                    }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                more := IconButton {
+                    icon: Icons.more;
+                    label: @tr("More for {}", root.site.name);
+                    clicked => {
+                        menu.show();
+                    }
+                }
+            }
+        }
+
+        menu := PopupWindow {
+            x: parent.width - 170px;
+            y: parent.height;
+            width: 166px;
+            MenuFrame {
+                if root.site.state != SiteState.invalid: MenuItem {
+                    text: @tr("Edit");
+                    clicked => {
+                        root.edit(root.site.id);
+                    }
+                }
+                MenuItem {
+                    text: @tr("Open folder");
+                    clicked => {
+                        root.open-folder(root.site.path);
+                    }
+                }
+                if root.site.state != SiteState.invalid: MenuItem {
+                    text: root.site.ejected ? @tr("Uneject") : @tr("Eject");
+                    clicked => {
+                        root.eject(root.site.id, !root.site.ejected);
+                    }
+                }
+                MenuItem {
+                    text: @tr("Remove");
+                    clicked => {
+                        root.remove(root.site);
+                    }
+                }
+            }
+        }
+    }
+
+    if root.site.error.code != "" || root.site.warnings.length > 0: VerticalLayout {
+        padding-left: 22px;
+        padding-right: 6px;
+        padding-bottom: 4px;
+        spacing: 2px;
+        if root.site.error.code != "": Text {
+            text: Texts.notice-text(root.site.error);
+            color: Theme.bad;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+        for warning in root.site.warnings: Text {
+            text: Texts.notice-text(warning);
+            color: Theme.warn;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// A label, the control, and the error under it.
+component FormRow inherits VerticalLayout {
+    in property <string> label;
+    in property <string> error;
+    spacing: 2px;
+    HorizontalLayout {
+        spacing: 10px;
+        Text {
+            text: root.label;
+            color: Theme.text-2;
+            width: 96px;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+
+        @children
+    }
+
+    if root.error != "": HorizontalLayout {
+        padding-left: 106px;
+        Text {
+            text: root.error;
+            color: Theme.bad;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+    }
+}
+
+component SiteFormPanel inherits Flickable {
+    in-out property <SiteForm> form;
+    in property <[DomainRow]> domains;
+    in property <FormErrors> errors;
+    in property <[string]> presets;
+    in property <[string]> php-slots;
+    in property <bool> saving;
+    callback pick-folder(string);
+    callback folder-entered(string);
+    callback preset-chosen(string);
+    callback add-domain(string);
+    callback remove-domain(int);
+    callback save();
+    callback cancel();
+
+    content-width: self.width;
+    content-height: body.preferred-height;
+
+    body := VerticalLayout {
+        width: parent.width;
+        spacing: 10px;
+        alignment: start;
+
+        Text {
+            text: root.form.editing ? @tr("Edit {}", root.form.name) : @tr("Add a site");
+            color: Theme.text;
+            font-size: Theme.font-heading;
+            font-weight: 600;
+        }
+
+        FormRow {
+            label: @tr("Folder");
+            error: root.errors.path.code == "" ? "" : Texts.notice-text(root.errors.path);
+            Field {
+                horizontal-stretch: 1;
+                text: root.form.path;
+                label: @tr("Folder");
+                invalid: root.errors.path.code != "";
+                placeholder: @tr("D:\\work\\shop");
+                edited(text) => {
+                    root.form.path = text;
+                }
+                accepted(text) => {
+                    if !root.form.editing && text != "" {
+                        root.folder-entered(text);
+                    }
+                }
+            }
+
+            Button {
+                text: @tr("Browse…");
+                primary: !root.form.filled;
+                clicked => {
+                    root.pick-folder(@tr("Choose the site's folder"));
+                }
+            }
+        }
+
+        if !root.form.filled: Text {
+            text: @tr("Choose the folder that holds the site, or type its path and press Enter. Ochre reads it and fills in the rest, which you can change before saving.");
+            color: Theme.muted;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+
+        if root.form.filled: FormRow {
+            label: @tr("Name");
+            error: root.errors.name.code == "" ? "" : Texts.notice-text(root.errors.name);
+            Field {
+                horizontal-stretch: 1;
+                text: root.form.name;
+                label: @tr("Name");
+                invalid: root.errors.name.code != "";
+                edited(text) => {
+                    root.form.name = text;
+                }
+            }
+        }
+
+        if root.form.filled: FormRow {
+            label: @tr("Preset");
+            Choice {
+                horizontal-stretch: 1;
+                options: root.presets;
+                current: root.form.preset;
+                kind: "preset";
+                label: @tr("Preset");
+                chosen(preset) => {
+                    root.preset-chosen(preset);
+                }
+            }
+        }
+
+        if root.form.filled: FormRow {
+            label: @tr("Web root");
+            error: root.errors.docroot.code == "" ? "" : Texts.notice-text(root.errors.docroot);
+            Field {
+                horizontal-stretch: 1;
+                text: root.form.docroot;
+                placeholder: @tr("the folder itself");
+                label: @tr("Web root");
+                invalid: root.errors.docroot.code != "";
+                edited(text) => {
+                    root.form.docroot = text;
+                }
+            }
+        }
+
+        if root.form.filled && root.form.php-allowed: FormRow {
+            label: @tr("PHP");
+            error: root.errors.php.code == "" ? "" : Texts.notice-text(root.errors.php);
+            Choice {
+                horizontal-stretch: 1;
+                options: root.php-slots;
+                current: root.form.php;
+                kind: "php";
+                label: @tr("PHP version");
+                chosen(slot) => {
+                    root.form.php = slot;
+                }
+            }
+        }
+
+        if root.form.filled && root.form.preset == "proxy": FormRow {
+            label: @tr("App port");
+            error: root.errors.proxy-port.code == "" ? "" : Texts.notice-text(root.errors.proxy-port);
+            Field {
+                horizontal-stretch: 1;
+                text: root.form.proxy-port;
+                placeholder: "3000";
+                label: @tr("App port");
+                invalid: root.errors.proxy-port.code != "";
+                edited(text) => {
+                    root.form.proxy-port = text;
+                }
+            }
+        }
+
+        if root.form.filled: FormRow {
+            label: @tr("Domains");
+            error: root.errors.domains.code == "" ? "" : Texts.notice-text(root.errors.domains);
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 4px;
+                for domain[index] in root.domains: VerticalLayout {
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: domain.name;
+                            color: Theme.text;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+
+                        IconButton {
+                            icon: Icons.close;
+                            label: @tr("Remove {}", domain.name);
+                            clicked => {
+                                root.remove-domain(index);
+                            }
+                        }
+                    }
+
+                    if domain.warning.code != "": Text {
+                        text: Texts.notice-text(domain.warning);
+                        color: Theme.warn;
+                        font-size: Theme.font-small;
+                        wrap: word-wrap;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    new-domain := Field {
+                        horizontal-stretch: 1;
+                        placeholder: @tr("shop.test");
+                        label: @tr("New domain");
+                        invalid: root.errors.domains.code != "";
+                        accepted(text) => {
+                            add.clicked();
+                        }
+                    }
+
+                    add := Button {
+                        text: @tr("Add");
+                        clicked => {
+                            if new-domain.text != "" {
+                                root.add-domain(new-domain.text);
+                                if root.errors.domains.code == "" {
+                                    new-domain.text = "";
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if root.form.filled: FormRow {
+            label: @tr("HTTPS");
+            VerticalLayout {
+                alignment: center;
+                Switch {
+                    checked: root.form.tls;
+                    label: @tr("Serve the domains over HTTPS too");
+                    toggled => {
+                        root.form.tls = !root.form.tls;
+                    }
+                }
+            }
+
+            Text {
+                text: @tr("Serve the domains over HTTPS too");
+                color: Theme.text;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+
+        if root.errors.general.code != "": Text {
+            text: Texts.notice-text(root.errors.general);
+            color: Theme.bad;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: end;
+            Button {
+                text: @tr("Cancel");
+                clicked => {
+                    root.cancel();
+                }
+            }
+
+            Button {
+                text: root.form.editing ? @tr("Save") : @tr("Add site");
+                primary: true;
+                enabled: !root.saving && root.form.filled && root.form.path != "" && root.form.name != "";
+                clicked => {
+                    root.save();
+                }
+            }
+        }
+    }
+}
+
+export component Sites inherits VerticalLayout {
+    in property <[Site]> sites;
+    in property <Conn> connection;
+    in-out property <SiteForm> form;
+    in property <[DomainRow]> form-domains;
+    in property <FormErrors> form-errors;
+    in property <[string]> presets;
+    in property <[string]> php-slots;
+    in property <bool> saving;
+    callback start-agent();
+    callback new-site();
+    callback pick-folder(string);
+    callback folder-entered(string);
+    callback preset-chosen(string);
+    callback add-domain(string);
+    callback remove-domain(int);
+    callback save-site();
+    callback open(string);
+    callback enabled(string, bool);
+    callback edit(string);
+    callback open-folder(string);
+    callback eject(string, bool);
+    callback ask(Ask);
+
+    padding: 12px;
+    spacing: 8px;
+
+    if !root.form.open: HorizontalLayout {
+        spacing: 6px;
+        Text {
+            color: Theme.text;
+            text: @tr("Sites");
+            font-size: Theme.font-heading;
+            font-weight: 600;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+
+        if root.connection == Conn.connected: VerticalLayout {
+            alignment: center;
+            Button {
+                text: @tr("Add site");
+                primary: true;
+                clicked => {
+                    root.new-site();
+                }
+            }
+        }
+    }
+
+    if root.connection != Conn.connected: AgentBanner {
+        connection: root.connection;
+        start-agent => {
+            root.start-agent();
+        }
+    }
+
+    if root.form.open: SiteFormPanel {
+        vertical-stretch: 1;
+        form <=> root.form;
+        domains: root.form-domains;
+        errors: root.form-errors;
+        presets: root.presets;
+        php-slots: root.php-slots;
+        saving: root.saving;
+        pick-folder(title) => {
+            root.pick-folder(title);
+        }
+        folder-entered(path) => {
+            root.folder-entered(path);
+        }
+        preset-chosen(preset) => {
+            root.preset-chosen(preset);
+        }
+        add-domain(text) => {
+            root.add-domain(text);
+        }
+        remove-domain(index) => {
+            root.remove-domain(index);
+        }
+        save => {
+            root.save-site();
+        }
+        cancel => {
+            root.form.open = false;
+        }
+    }
+
+    if !root.form.open && root.connection == Conn.connected && root.sites.length == 0: Text {
+        text: @tr("No site yet. Add a folder to serve it on its own address.");
+        color: Theme.muted;
+        wrap: word-wrap;
+    }
+
+    if !root.form.open: Flickable {
+        vertical-stretch: 1;
+        content-width: self.width;
+        content-height: rows.preferred-height;
+        rows := VerticalLayout {
+            width: parent.width;
+            alignment: start;
+            spacing: 2px;
+            for site in root.sites: SiteRow {
+                site: site;
+                open(url) => {
+                    root.open(url);
+                }
+                enabled(id, on) => {
+                    root.enabled(id, on);
+                }
+                edit(id) => {
+                    root.edit(id);
+                }
+                open-folder(path) => {
+                    root.open-folder(path);
+                }
+                eject(id, on) => {
+                    root.eject(id, on);
+                }
+                remove(site) => {
+                    root.ask({ code: "remove_site", first: site.name, tool: "", target: site.id });
+                }
+            }
+        }
+    }
+}

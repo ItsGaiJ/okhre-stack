@@ -2,7 +2,7 @@
 
 // The one place where agent codes become translated sentences.
 
-import { SvcState, Notice, Group, Member } from "types.slint";
+import { SvcState, Notice, Group, Member, Ask, Task } from "types.slint";
 
 export global Texts {
     public pure function ports(group: Group) -> string {
@@ -122,6 +122,301 @@ export global Texts {
         if notice.code == "connection_failed" {
             return @tr("Cannot talk to the agent: {}", notice.first);
         }
+        return site-notice-text(notice);
+    }
+
+    // Status notices, warnings and site errors; split from notice-text to
+    // keep each function short.
+    pure function site-notice-text(notice: Notice) -> string {
+        if notice.code == "hosts_out_of_sync" {
+            return @tr("Not in the hosts file yet: {}.", notice.first);
+        }
+        if notice.code == "hosts_extra" {
+            return @tr("The hosts file still lists {}, which no site uses.", notice.first);
+        }
+        if notice.code == "hosts_malformed" || notice.code == "helper_failed_6" {
+            return @tr("The ochre block of the hosts file is damaged: fix its # BEGIN ochre and # END ochre lines by hand.");
+        }
+        if notice.code == "ca_not_trusted" {
+            return @tr("Windows does not trust Ochre's certificate authority yet, so HTTPS sites show a warning.");
+        }
+        if notice.code == "restart_required" {
+            return @tr("{} must restart to apply the new {}.", notice.first, notice.second);
+        }
+        if notice.code == "slot_rolled_back" {
+            return @tr("{} did not start, so {} is active again.", notice.first, notice.second);
+        }
+        if notice.code == "restart_to_apply" {
+            return @tr("Restart to apply the new {}.", notice.first);
+        }
+        if notice.code == "php_security_only" {
+            return @tr("PHP {} only gets security fixes, until {}.", notice.first, notice.second);
+        }
+        if notice.code == "php_end_of_life" {
+            return @tr("PHP {} gets no fixes any more (end of life since {}).", notice.first, notice.second);
+        }
+        if notice.code == "manual_folders_kept" {
+            return @tr("Left in place because they were put there by hand: {}.", notice.first);
+        }
+        if notice.code == "slot_not_installed" {
+            return @tr("PHP {} is used by a site but not installed.", notice.first);
+        }
+        if notice.code == "nginx_unsupported" {
+            return @tr("nginx {} gets no fixes any more: only the newest stable and mainline branches do.", notice.first);
+        }
+        if notice.code == "domain_forces_https" {
+            return @tr("{}: browsers open .dev and .app domains over HTTPS only.", notice.first);
+        }
+        if notice.code == "domain_mdns" {
+            return @tr("{}: Windows looks up .local names on the network first, which can be slow.", notice.first);
+        }
+        if notice.code == "domain_may_be_public" {
+            return @tr("{}: this ending may exist on the internet; .test is always safe.", notice.first);
+        }
+        if notice.code == "path_not_allowed_characters" {
+            return @tr("{} contains a character nginx would misread ($ ; {{ }} \" ' #): rename the folder.", notice.first);
+        }
+        if notice.code == "path_not_allowed_not_absolute" {
+            return @tr("{} is not a full path such as D:\\work\\shop.", notice.first);
+        }
+        if notice.code == "path_not_allowed_dot_segment" {
+            return @tr("{} must not contain . or .. folders.", notice.first);
+        }
+        if notice.code == "path_not_allowed_not_found" {
+            return @tr("{} does not exist.", notice.first);
+        }
+        if notice.code == "path_not_allowed_outside_path" {
+            return @tr("{} must be inside the site's folder.", notice.first);
+        }
+        if notice.code == "domain_invalid" {
+            return @tr("{} is not a valid domain: use letters, digits and hyphens with a dot, such as shop.test.", notice.first);
+        }
+        if notice.code == "domain_in_use" {
+            return @tr("{} is already used by {}.", notice.first, notice.second);
+        }
+        if notice.code == "project_not_found" {
+            return @tr("No site named {}.", notice.first);
+        }
+        if notice.code == "project_exists" {
+            return @tr("A site with the id {} exists already.", notice.first);
+        }
+        if notice.code == "proxy_port_invalid" {
+            return @tr("Enter the port your app listens on, from 1 to 65535.");
+        }
+        return version-notice-text(notice);
+    }
+
+    // Version errors and the GUI's own actions.
+    pure function version-notice-text(notice: Notice) -> string {
+        if notice.code == "up_to_date" {
+            return @tr("PHP and nginx are on the newest patch of their branch.");
+        }
+        if notice.code == "updates_available" {
+            return @tr("Newer patches are available: {}. Use Update on their row.", notice.first);
+        }
+        if notice.code == "nothing_installed" {
+            return @tr("Nothing to check: no PHP or nginx version is installed yet.");
+        }
+        if notice.code == "slot_installed" {
+            return @tr("{} is installed.", notice.first);
+        }
+        if notice.code == "slot_updated" {
+            return @tr("{} is updated to {}.", notice.first, notice.second);
+        }
+        if notice.code == "already_newest" {
+            return @tr("{} is already on the newest patch, {}.", notice.first, notice.second);
+        }
+        if notice.code == "slot_rolled_back_to" {
+            return @tr("{} is back on {}.", notice.first, notice.second);
+        }
+        if notice.code == "slot_removed" {
+            return @tr("{} is removed.", notice.first);
+        }
+        if notice.code == "nginx_selected" {
+            return @tr("nginx {} now serves every site.", notice.first);
+        }
+        if notice.code == "slot_not_found" {
+            return @tr("{} is not installed.", notice.first);
+        }
+        if notice.code == "slot_in_use" {
+            return @tr("{} is used by {}: move those sites to another version first.", notice.first, notice.second);
+        }
+        if notice.code == "slot_on_hold" {
+            return @tr("{} is on hold (hold = true in app.toml), so it is not updated.", notice.first);
+        }
+        if notice.code == "version_not_found" {
+            return @tr("{} is not offered by its publisher.", notice.first);
+        }
+        if notice.code == "version_already_installed" {
+            return @tr("{} is already installed.", notice.first);
+        }
+        if notice.code == "no_previous_version" {
+            return @tr("{} has no earlier version to go back to.", notice.first);
+        }
+        if notice.code == "download_failed" {
+            return @tr("The download failed: {} {}", notice.first, notice.second);
+        }
+        if notice.code == "index_invalid" {
+            return @tr("The list of versions at {} could not be read.", notice.first);
+        }
+        if notice.code == "checksum_mismatch" {
+            return @tr("{} does not match its published checksum; nothing was installed.", notice.first);
+        }
+        if notice.code == "checksum_unavailable" {
+            return @tr("{} has no published checksum.", notice.first);
+        }
+        if notice.code == "php_build_unsupported" {
+            return @tr("This PHP build cannot be used: Ochre needs the x64 non-thread-safe build.");
+        }
+        if notice.code == "binary_not_identified" {
+            return @tr("{} does not say which version it is.", notice.first);
+        }
+        if notice.code == "helper_cancelled" {
+            return @tr("Cancelled: the hosts file is unchanged.");
+        }
+        if notice.code == "helper_failed_3" || notice.code == "helper_failed_4" {
+            return @tr("The hosts file is unchanged: the list of domains Ochre left for it is not valid.");
+        }
+        if notice.code == "helper_failed_5" || notice.code == "helper_failed_8" {
+            return @tr("The hosts file could not be read or written; another program may hold it.");
+        }
+        if notice.code == "helper_failed_7" {
+            return @tr("The hosts file is unchanged: its backup could not be written.");
+        }
+        if notice.code == "helper_failed_9" {
+            return @tr("The hosts file is updated, but Windows' DNS cache could not be flushed: new domains may take a minute.");
+        }
+        if notice.code == "helper_failed" {
+            return @tr("ochre-helper failed: {}", notice.first);
+        }
+        if notice.code == "trust_cancelled" {
+            return @tr("Cancelled: Ochre's certificate authority is not trusted.");
+        }
+        if notice.code == "trust_failed" {
+            return @tr("Windows did not add Ochre's certificate authority: {}", notice.first);
+        }
+        if notice.code == "open_failed" {
+            return @tr("Cannot open {}: {}", notice.first, notice.second);
+        }
+        if notice.code == "folder_picker_failed" {
+            return @tr("The folder picker failed: {}", notice.first);
+        }
         return @tr("The agent failed: {}", notice.first);
+    }
+
+    // The button of a status notice.
+    public pure function action-name(action: string) -> string {
+        if action == "update_hosts" {
+            return @tr("Update hosts");
+        }
+        if action == "trust" {
+            return @tr("Trust");
+        }
+        if action == "restart" {
+            return @tr("Restart");
+        }
+        return "";
+    }
+
+    public pure function ask-text(ask: Ask) -> string {
+        if ask.code == "remove_site" {
+            return @tr("Remove {}? Its folder and files stay on disk.", ask.first);
+        }
+        if ask.code == "remove_slot" {
+            return @tr("Remove {}? Its downloaded files are deleted.", ask.first);
+        }
+        if ask.code == "install_unverified" {
+            return @tr("{} has no published checksum, so Ochre cannot check the download. Install it anyway?", ask.first);
+        }
+        if ask.code == "update_hosts" {
+            return @tr("Add {} to the hosts file? Windows asks for administrator rights.", ask.first);
+        }
+        return "";
+    }
+
+    public pure function ask-button(ask: Ask) -> string {
+        if ask.code == "install_unverified" {
+            return @tr("Install");
+        }
+        if ask.code == "update_hosts" {
+            return @tr("Update hosts");
+        }
+        return @tr("Remove");
+    }
+
+    public pure function task-text(task: Task) -> string {
+        if task.code == "installing" {
+            return @tr("Installing {}…", task.first);
+        }
+        if task.code == "updating" {
+            return @tr("Updating {}…", task.first);
+        }
+        if task.code == "rolling_back" {
+            return @tr("Rolling back {}…", task.first);
+        }
+        if task.code == "removing" {
+            return @tr("Removing {}…", task.first);
+        }
+        if task.code == "switching_nginx" {
+            return @tr("Switching every site to nginx {}…", task.first);
+        }
+        if task.code == "checking" {
+            return @tr("Checking for updates…");
+        }
+        if task.code == "loading_offers" {
+            return @tr("Loading the versions on offer…");
+        }
+        return "";
+    }
+
+    public pure function megabytes(task: Task) -> string {
+        if task.total > 0 {
+            return @tr("{} of {} MB", Math.round(task.received * 10) / 10, Math.round(task.total * 10) / 10);
+        }
+        if task.received > 0 {
+            return @tr("{} MB", Math.round(task.received * 10) / 10);
+        }
+        return "";
+    }
+
+    public pure function support-name(support: string) -> string {
+        if support == "security_only" {
+            return @tr("security fixes only");
+        }
+        if support == "end_of_life" {
+            return @tr("end of life");
+        }
+        return "";
+    }
+
+    public pure function option-name(kind: string, value: string) -> string {
+        if kind == "php" {
+            return value == "" ? @tr("None") : "PHP " + value;
+        }
+        if kind != "preset" {
+            return value;
+        }
+        if value == "laravel" {
+            return "Laravel";
+        }
+        if value == "symfony" {
+            return "Symfony";
+        }
+        if value == "wordpress" {
+            return "WordPress";
+        }
+        if value == "php" {
+            return "PHP";
+        }
+        if value == "static" {
+            return @tr("Static files");
+        }
+        if value == "proxy" {
+            return @tr("Proxy to a local app");
+        }
+        if value == "custom" {
+            return @tr("Custom");
+        }
+        return value;
     }
 }

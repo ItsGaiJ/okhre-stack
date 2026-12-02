@@ -5,22 +5,33 @@
 use std::path::PathBuf;
 
 use windows::Win32::System::Com::CoTaskMemFree;
-use windows::Win32::UI::Shell::{FOLDERID_System, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+use windows::Win32::UI::Shell::{
+    FOLDERID_System, FOLDERID_Windows, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
+};
+use windows::core::GUID;
 
 use crate::PlatformError;
 
 /// `C:\Windows\System32`, asked of Windows rather than read from an
 /// environment variable another program could have set.
 pub fn system_dir() -> Result<PathBuf, PlatformError> {
+    known_folder(&FOLDERID_System)
+}
+
+/// `C:\Windows\explorer.exe`, which opens a folder, or a web address in the
+/// default browser.
+pub fn explorer() -> Result<PathBuf, PlatformError> {
+    Ok(known_folder(&FOLDERID_Windows)?.join("explorer.exe"))
+}
+
+fn known_folder(id: &GUID) -> Result<PathBuf, PlatformError> {
     // SAFETY: the returned string is copied, then freed once with
     // CoTaskMemFree as the API requires.
     unsafe {
         let path =
-            SHGetKnownFolderPath(&FOLDERID_System, KF_FLAG_DEFAULT, None).map_err(|err| {
-                PlatformError::Os {
-                    call: "SHGetKnownFolderPath",
-                    source: err.into(),
-                }
+            SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).map_err(|err| PlatformError::Os {
+                call: "SHGetKnownFolderPath",
+                source: err.into(),
             })?;
         let text = path.to_string();
         CoTaskMemFree(Some(path.as_ptr().cast_const().cast()));

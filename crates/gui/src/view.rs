@@ -5,15 +5,18 @@
 
 use std::rc::Rc;
 
-use ochre_proto::ServiceState;
+use ochre_proto::{ProjectState, ServiceState, Tool};
 use slint::{Model, ModelRc, SharedString, VecModel};
 
 use crate::backend::{agent_notice, warning_notice};
+use crate::form::{Field, FormData};
+use crate::sites::SiteView;
 use crate::state::{
     GroupView, LOG_ENTRIES, LogChange, LogKind, LogRow, MemberView, Summary, Tone, is_on,
     member_number,
 };
 use crate::ui;
+use crate::versions::{OfferView, SlotView};
 
 #[derive(Debug, Clone, Copy)]
 pub enum Connection {
@@ -22,12 +25,56 @@ pub enum Connection {
     StartingAgent,
 }
 
-/// An error code with the parameters its sentence needs.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// An error code with the parameters its sentence needs, and for a status
+/// notice the action its button takes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NoticeView {
     pub code: String,
     pub first: String,
     pub second: String,
+    pub action: String,
+    pub target: String,
+}
+
+impl NoticeView {
+    pub fn new(code: &str, first: &str, second: &str) -> Self {
+        NoticeView {
+            code: code.to_owned(),
+            first: first.to_owned(),
+            second: second.to_owned(),
+            ..NoticeView::default()
+        }
+    }
+
+    pub fn with_action(mut self, action: &str, target: &str) -> Self {
+        self.action = action.to_owned();
+        self.target = target.to_owned();
+        self
+    }
+}
+
+/// What the Versions page is busy with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskView {
+    pub code: &'static str,
+    pub first: String,
+    pub received: u64,
+    pub total: Option<u64>,
+}
+
+/// `PHP 8.4`, `nginx 1.30`, or with a full version.
+pub fn tool_title(tool: Tool, version: &str) -> String {
+    match tool {
+        Tool::Php => format!("PHP {version}"),
+        Tool::Nginx => format!("nginx {version}"),
+    }
+}
+
+pub fn tool_name(tool: Tool) -> &'static str {
+    match tool {
+        Tool::Php => "php",
+        Tool::Nginx => "nginx",
+    }
 }
 
 #[derive(Clone)]
@@ -95,13 +142,276 @@ impl Ui {
     pub fn notice(&self, notice: NoticeView) {
         self.apply(move |window| window.set_notice(ui_notice(notice)));
     }
+
+    /// Replaced only when it changes: a new model on every status event
+    /// rebuilds the Services list under the pointer and loses clicks.
+    pub fn idle_services(&self, titles: Vec<String>) {
+        self.apply(move |window| {
+            let current = window.get_idle_services();
+            let same = current.row_count() == titles.len()
+                && current
+                    .iter()
+                    .zip(&titles)
+                    .all(|(old, new)| old.as_str() == new);
+            if !same {
+                window.set_idle_services(strings(titles));
+            }
+        });
+    }
+
+    /// The Versions page's line about the last task or check.
+    pub fn versions_result(&self, result: Option<NoticeView>) {
+        self.apply(move |window| {
+            window.set_versions_result(result.map(ui_notice).unwrap_or_default());
+        });
+    }
+
+    pub fn status_notice(&self, notice: Option<NoticeView>) {
+        self.apply(move |window| {
+            window.set_status_notice(notice.map(ui_notice).unwrap_or_default());
+        });
+    }
+
+    pub fn sites(&self, rows: Vec<SiteView>, chips: Vec<SiteView>) {
+        self.apply(move |window| {
+            let rows: Vec<ui::Site> = rows.iter().map(site).collect();
+            set_rows(&window.get_sites(), rows, |model| window.set_sites(model));
+            let chips: Vec<ui::Site> = chips.iter().map(site).collect();
+            window.set_site_chips(ModelRc::from(Rc::new(VecModel::from(chips))));
+        });
+    }
+
+    pub fn open_form(&self, data: FormData, presets: Vec<String>, php_slots: Vec<String>) {
+        self.apply(move |window| {
+            let domains: Vec<ui::DomainRow> = data
+                .domains
+                .iter()
+                .map(|domain| ui::DomainRow {
+                    name: domain.as_str().into(),
+                    warning: crate::form::check(domain)
+                        .ok()
+                        .and_then(|(_, warning)| warning)
+                        .map(|code| domain_warning(code, domain))
+                        .unwrap_or_default(),
+                })
+                .collect();
+            window.set_form_domains(ModelRc::from(Rc::new(VecModel::from(domains))));
+            window.set_form_errors(ui::FormErrors::default());
+            window.set_presets(strings(presets));
+            window.set_php_slots(strings(php_slots));
+            window.set_saving(false);
+            window.set_form(ui::SiteForm {
+                open: true,
+                editing: data.editing,
+                filled: data.editing || !data.path.is_empty(),
+                php_allowed: ochre_core::project::php_allowed(&data.preset),
+                id: data.id.into(),
+                path: data.path.into(),
+                name: data.name.into(),
+                preset: data.preset.into(),
+                docroot: data.docroot.into(),
+                php: data.php.into(),
+                tls: data.tls,
+                proxy_port: data.proxy_port.into(),
+            });
+            window.set_page(1);
+        });
+    }
+
+    pub fn set_form_path(&self, path: String) {
+        self.apply(move |window| {
+            let mut form = window.get_form();
+            form.path = path.into();
+            window.set_form(form);
+        });
+    }
+
+    pub fn close_form(&self) {
+        self.apply(|window| {
+            let mut form = window.get_form();
+            form.open = false;
+            window.set_form(form);
+            window.set_saving(false);
+        });
+    }
+
+    pub fn saving(&self, saving: bool) {
+        self.apply(move |window| window.set_saving(saving));
+    }
+
+    /// Shows `notice` under `field`, and clears the other errors.
+    pub fn form_error(&self, field: Field, notice: NoticeView) {
+        self.apply(move |window| {
+            window.set_saving(false);
+            window.set_form_errors(form_errors(field, notice));
+        });
+    }
+
+    pub fn slots(&self, php: Vec<SlotView>, nginx: Vec<SlotView>) {
+        self.apply(move |window| {
+            window.set_php_slot_rows(ModelRc::from(Rc::new(VecModel::from(
+                php.iter().map(slot_row).collect::<Vec<_>>(),
+            ))));
+            window.set_nginx_slot_rows(ModelRc::from(Rc::new(VecModel::from(
+                nginx.iter().map(slot_row).collect::<Vec<_>>(),
+            ))));
+        });
+    }
+
+    pub fn offers(&self, offers: Vec<OfferView>) {
+        self.apply(move |window| {
+            let rows: Vec<ui::Offer> = offers.iter().map(offer).collect();
+            window.set_offers(ModelRc::from(Rc::new(VecModel::from(rows))));
+        });
+    }
+
+    pub fn task(&self, task: Option<TaskView>) {
+        self.apply(move |window| {
+            let megabytes = |bytes: u64| (bytes as f64 / 1_048_576.0) as f32;
+            window.set_task(match task {
+                Some(task) => ui::Task {
+                    code: task.code.into(),
+                    first: task.first.into(),
+                    received: megabytes(task.received),
+                    total: task.total.map_or(0.0, megabytes),
+                },
+                None => ui::Task::default(),
+            });
+        });
+    }
+
+    pub fn ask(&self, code: &str, first: String) {
+        let code = code.to_owned();
+        self.apply(move |window| {
+            window.set_ask(ui::Ask {
+                code: code.into(),
+                first: first.into(),
+                tool: SharedString::new(),
+                target: SharedString::new(),
+            });
+        });
+    }
 }
 
-fn ui_notice(notice: NoticeView) -> ui::Notice {
+/// Same row count: updated in place, so the list keeps its widgets and an
+/// open menu stays open.
+fn set_rows<T: Clone + 'static>(
+    current: &ModelRc<T>,
+    rows: Vec<T>,
+    replace: impl FnOnce(ModelRc<T>),
+) {
+    match current.as_any().downcast_ref::<VecModel<T>>() {
+        Some(model) if model.row_count() == rows.len() => {
+            for (index, row) in rows.into_iter().enumerate() {
+                model.set_row_data(index, row);
+            }
+        }
+        Some(model) => model.set_vec(rows),
+        None => replace(ModelRc::from(Rc::new(VecModel::from(rows)))),
+    }
+}
+
+fn strings(values: Vec<String>) -> ModelRc<SharedString> {
+    let values: Vec<SharedString> = values.into_iter().map(SharedString::from).collect();
+    ModelRc::from(Rc::new(VecModel::from(values)))
+}
+
+pub fn ui_notice(notice: NoticeView) -> ui::Notice {
     ui::Notice {
         code: notice.code.into(),
         first: notice.first.into(),
         second: notice.second.into(),
+        action: notice.action.into(),
+        target: notice.target.into(),
+    }
+}
+
+/// The sentence of a domain warning shown in the form.
+pub fn domain_warning(code: ochre_proto::WarningCode, domain: &str) -> ui::Notice {
+    let code = serde_json::to_value(code)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    ui_notice(NoticeView::new(&code, domain, ""))
+}
+
+fn form_errors(field: Field, notice: NoticeView) -> ui::FormErrors {
+    let mut errors = ui::FormErrors::default();
+    let notice = ui_notice(notice);
+    match field {
+        Field::Path => errors.path = notice,
+        Field::Name => errors.name = notice,
+        Field::Docroot => errors.docroot = notice,
+        Field::Php => errors.php = notice,
+        Field::Domains => errors.domains = notice,
+        Field::ProxyPort => errors.proxy_port = notice,
+        Field::General => errors.general = notice,
+    }
+    errors
+}
+
+fn notices(warnings: &[ochre_proto::Warning]) -> ModelRc<ui::Notice> {
+    ModelRc::from(Rc::new(VecModel::from(
+        warnings
+            .iter()
+            .map(|warning| ui_notice(warning_notice(warning)))
+            .collect::<Vec<_>>(),
+    )))
+}
+
+fn site(view: &SiteView) -> ui::Site {
+    ui::Site {
+        id: view.id.as_str().into(),
+        name: view.name.as_str().into(),
+        group: view.group.as_str().into(),
+        group_start: view.group_start,
+        path: view.path.as_str().into(),
+        domain: view.domain.as_str().into(),
+        more: count(view.more),
+        php: view.php.as_str().into(),
+        state: match view.state {
+            ProjectState::Enabled => ui::SiteState::Enabled,
+            ProjectState::Disabled => ui::SiteState::Disabled,
+            ProjectState::Invalid => ui::SiteState::Invalid,
+        },
+        tone: tone(view.tone),
+        url: view.url.as_str().into(),
+        ejected: view.ejected,
+        error: view
+            .error
+            .as_ref()
+            .map(|error| ui_notice(agent_notice(error)))
+            .unwrap_or_default(),
+        warnings: notices(&view.warnings),
+    }
+}
+
+fn slot_row(view: &SlotView) -> ui::SlotRow {
+    ui::SlotRow {
+        tool: tool_name(view.tool).into(),
+        slot: view.slot.as_str().into(),
+        title: tool_title(view.tool, &view.slot).into(),
+        active: view.active.as_str().into(),
+        manual: view.manual,
+        previous: view.previous.as_str().into(),
+        used_by: view.used_by.join(", ").into(),
+        warnings: notices(&view.warnings),
+        newer: view.newer.as_str().into(),
+        hold: view.hold,
+        in_use: view.selected,
+    }
+}
+
+fn offer(view: &OfferView) -> ui::Offer {
+    ui::Offer {
+        tool: tool_name(view.tool).into(),
+        slot: view.slot.as_str().into(),
+        title: tool_title(view.tool, &view.slot).into(),
+        version: view.version.as_str().into(),
+        verified: view.verified,
+        installed: view.installed,
+        support: view.support.as_str().into(),
+        date: view.date.as_str().into(),
     }
 }
 

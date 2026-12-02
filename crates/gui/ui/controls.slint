@@ -4,6 +4,7 @@
 // compile time, so nothing visible uses them.
 
 import { Theme } from "theme.slint";
+import { Texts } from "texts.slint";
 import { Tone, Conn, Member } from "types.slint";
 
 // Drawn on a 16 px grid and shown at 16 px: 1 px lines sit on pixel centres
@@ -22,6 +23,11 @@ export global Icons {
     out property <string> maximize: "M3.5 3.5h9v9h-9z";
     out property <string> restore: "M3.5 5.5h7v7h-7z M5.5 5.5v-2h7v7h-2";
     out property <string> check: "M3 8.5l3 3 7-7";
+    out property <string> sites: "M8 2.5a5.5 5.5 0 1 1 0 11a5.5 5.5 0 1 1 0-11 M2.5 8h11 M8 2.5c-2.5 2.5-2.5 8.5 0 11 M8 2.5c2.5 2.5 2.5 8.5 0 11";
+    out property <string> versions: "M8 2.5l5.5 3l-5.5 3l-5.5-3z M2.5 8.5l5.5 3l5.5-3 M2.5 11.5l5.5 3l5.5-3";
+    out property <string> plus: "M8 3v10 M3 8h10";
+    out property <string> more: "M3.5 7.5h1v1h-1z M7.5 7.5h1v1h-1z M11.5 7.5h1v1h-1z";
+    out property <string> open: "M9.5 2.5h4v4 M13.5 2.5l-6 6 M11.5 9.5v4h-9v-9h4";
 }
 
 export component Icon inherits Path {
@@ -546,5 +552,125 @@ export component WindowButtons inherits HorizontalLayout {
         clicked => {
             root.close();
         }
+    }
+}
+
+// A one-line text input drawn from Theme.
+export component Field inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <string> label;
+    in property <bool> invalid;
+    in property <bool> read-only;
+    callback accepted(string);
+    callback edited(string);
+
+    height: Theme.control-height + 6px;
+    border-radius: Theme.radius-control;
+    border-width: 1px;
+    border-color: root.invalid ? Theme.bad : input.has-focus ? Theme.accent : Theme.border;
+    background: root.read-only ? Theme.panel : Theme.card;
+    clip: true;
+
+    if root.text == "" && !input.has-focus: Text {
+        x: 8px;
+        width: parent.width - 16px;
+        height: parent.height;
+        text: root.placeholder;
+        color: Theme.muted;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    input := TextInput {
+        x: 8px;
+        width: parent.width - 16px;
+        height: parent.height;
+        text <=> root.text;
+        color: Theme.text;
+        selection-background-color: Theme.selected;
+        single-line: true;
+        read-only: root.read-only;
+        vertical-alignment: center;
+        accessible-label: root.label;
+        accepted => {
+            root.accepted(self.text);
+        }
+        edited => {
+            root.edited(self.text);
+        }
+    }
+}
+
+// A list to pick one value from. `kind` decides how a value reads:
+// "preset" (translated preset names), "php" (PHP 8.4, None), or as it is.
+export component Choice inherits Rectangle {
+    in property <[string]> options;
+    in property <string> current;
+    in property <string> kind;
+    in property <string> label;
+    callback chosen(string);
+
+    height: drop.height;
+    min-width: 140px;
+
+    drop := DropButton {
+        width: parent.width;
+        text: Texts.option-name(root.kind, root.current);
+        label: root.label;
+        clicked => {
+            popup.show();
+        }
+    }
+
+    popup := PopupWindow {
+        x: 0;
+        y: root.height + 4px;
+        width: root.width;
+        MenuFrame {
+            for option in root.options: MenuItem {
+                text: Texts.option-name(root.kind, option);
+                active: option == root.current;
+                clicked => {
+                    root.chosen(option);
+                    popup.close();
+                }
+            }
+        }
+    }
+}
+
+export component ProgressBar inherits Rectangle {
+    // 0 to 1; below 0 the bar shows no fill.
+    in property <float> value;
+
+    height: 6px;
+    border-radius: 3px;
+    background: Theme.hover;
+    clip: true;
+    Rectangle {
+        x: 0;
+        width: parent.width * Math.clamp(root.value, 0, 1);
+        border-radius: 3px;
+        background: Theme.accent;
+    }
+}
+
+// A short label in a coloured pill.
+export component Badge inherits Rectangle {
+    in property <string> text;
+    in property <Tone> tone: Tone.warn;
+
+    height: 18px;
+    width: label.preferred-width + 12px;
+    border-radius: 9px;
+    background: Theme.tone-color(root.tone).with-alpha(0.18);
+    label := Text {
+        text: root.text;
+        color: Theme.text;
+        font-size: 11px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
     }
 }

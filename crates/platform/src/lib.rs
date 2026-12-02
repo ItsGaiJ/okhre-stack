@@ -9,6 +9,8 @@
 pub mod certstore;
 pub mod console;
 #[cfg(windows)]
+pub mod dialog;
+#[cfg(windows)]
 pub mod launch;
 #[cfg(windows)]
 pub mod pipe;

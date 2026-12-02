@@ -20,11 +20,14 @@ export struct Member {
 }
 
 // An error to show: an agent error code or one of the GUI's own codes
-// (agent_start_failed, connection_failed), with up to two parameters.
+// (agent_start_failed, connection_failed), with up to two parameters. A
+// status notice may offer an action (update_hosts, trust, restart) on a target.
 export struct Notice {
     code: string,
     first: string,
     second: string,
+    action: string,
+    target: string,
 }
 
 export struct Group {
@@ -63,3 +66,109 @@ export struct LogRow {
     text: string,
 }
 
+
+export enum SiteState { enabled, disabled, invalid }
+
+// One row of the Sites page.
+export struct Site {
+    id: string,
+    name: string,
+    group: string,
+    // The first of its group: the group's name shows above it.
+    group-start: bool,
+    path: string,
+    domain: string,
+    // Domains besides the first.
+    more: int,
+    // A slot such as 8.4; empty without PHP.
+    php: string,
+    state: SiteState,
+    tone: Tone,
+    // Where Open goes; empty while not served.
+    url: string,
+    ejected: bool,
+    error: Notice,
+    warnings: [Notice],
+}
+
+// The Add / Edit site form. Domains are a separate list (form-domains).
+export struct SiteForm {
+    open: bool,
+    editing: bool,
+    // A folder is chosen and read: the other fields show.
+    filled: bool,
+    id: string,
+    path: string,
+    name: string,
+    preset: string,
+    docroot: string,
+    php: string,
+    php-allowed: bool,
+    tls: bool,
+    proxy-port: string,
+}
+
+export struct DomainRow {
+    name: string,
+    warning: Notice,
+}
+
+// Errors placed under the form's fields; an empty code shows nothing.
+export struct FormErrors {
+    path: Notice,
+    name: Notice,
+    docroot: Notice,
+    php: Notice,
+    domains: Notice,
+    proxy-port: Notice,
+    general: Notice,
+}
+
+// An installed PHP or nginx slot.
+export struct SlotRow {
+    tool: string,
+    slot: string,
+    title: string,
+    active: string,
+    manual: bool,
+    previous: string,
+    used-by: string,
+    warnings: [Notice],
+    // A newer patch, known after Check for updates.
+    newer: string,
+    hold: bool,
+    // nginx only: the version that serves every site.
+    in-use: bool,
+}
+
+// A branch the publisher offers, at its newest patch.
+export struct Offer {
+    tool: string,
+    slot: string,
+    title: string,
+    version: string,
+    verified: bool,
+    installed: bool,
+    // active, security_only, end_of_life, or empty.
+    support: string,
+    date: string,
+}
+
+// What the Versions page is busy with: installing, updating, rolling_back,
+// removing, checking; a download shows its progress.
+export struct Task {
+    code: string,
+    first: string,
+    // Megabytes received and expected; total is 0 when unknown.
+    received: float,
+    total: float,
+}
+
+// A question before an action that cannot be undone, or that needs consent:
+// remove_site, remove_slot, install_unverified, update_hosts.
+export struct Ask {
+    code: string,
+    first: string,
+    tool: string,
+    target: string,
+}
