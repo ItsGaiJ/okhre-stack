@@ -81,10 +81,26 @@ pub fn ensure_php_ini(layout: &Layout, pool: &PhpPool) -> anyhow::Result<()> {
     let ext_dir = php_dir.join("ext");
     // PHP 8.5 builds OPcache in and ships no DLL; loading it again would fail.
     let opcache = ext_dir.join("php_opcache.dll").is_file();
-    let text = php_ini::from_development(&template, &forward_slashes(&ext_dir), opcache);
+    let available = extension_dlls(&ext_dir);
+    let text =
+        php_ini::from_development(&template, &forward_slashes(&ext_dir), opcache, &available);
     std::fs::write(&ini, text).with_context(|| format!("cannot write {}", ini.display()))?;
     tracing::info!(path = %ini.display(), "created php.ini");
     Ok(())
+}
+
+/// `curl` for `ext/php_curl.dll`; empty when the folder cannot be read.
+fn extension_dlls(ext_dir: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(ext_dir) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(|entry| {
+            let name = entry.ok()?.file_name().into_string().ok()?;
+            let stem = name.strip_prefix("php_")?.strip_suffix(".dll")?;
+            Some(stem.to_owned())
+        })
+        .collect()
 }
 
 /// Points `extension_dir` at the active patch; written only when it changes.

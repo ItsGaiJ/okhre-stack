@@ -2,19 +2,52 @@
 
 //! The slot's `php.ini`, made once from the build's `php.ini-development`.
 
-/// Sets `extension_dir` to `ext_dir` and, when `opcache` is true, loads the
-/// OPcache extension. Edits the commented-out defaults in place so the file
-/// still reads like the original, and appends any line it could not find.
-pub fn from_development(template: &str, ext_dir: &str, opcache: bool) -> String {
+/// Enabled in a new php.ini when the build has them: what Laravel, Symfony
+/// and WordPress need, and the MySQL and SQLite drivers.
+pub const DEFAULT_EXTENSIONS: [&str; 13] = [
+    "curl",
+    "exif",
+    "fileinfo",
+    "gd",
+    "intl",
+    "mbstring",
+    "mysqli",
+    "openssl",
+    "pdo_mysql",
+    "pdo_sqlite",
+    "sodium",
+    "sqlite3",
+    "zip",
+];
+
+/// Sets `extension_dir` to `ext_dir`, loads OPcache when `opcache` is true,
+/// and enables the [`DEFAULT_EXTENSIONS`] found in `available` (the DLL names
+/// in `ext`, without `php_` and `.dll`). Edits the commented-out defaults in
+/// place so the file still reads like the original, and appends any line it
+/// could not find.
+pub fn from_development(
+    template: &str,
+    ext_dir: &str,
+    opcache: bool,
+    available: &[String],
+) -> String {
     let extension_dir = format!("extension_dir = \"{ext_dir}\"");
     let mut set_extension_dir = false;
     let mut set_opcache = !opcache;
-    let mut out = String::with_capacity(template.len() + 128);
+    let mut wanted: Vec<&str> = DEFAULT_EXTENSIONS
+        .iter()
+        .filter_map(|name| dll_for(name, available))
+        .collect();
+    let mut out = String::with_capacity(template.len() + 512);
 
     for line in template.split_inclusive('\n') {
         let content = line.trim_end_matches(['\r', '\n']);
         let eol = &line[content.len()..];
         let setting = content.trim_start_matches(';').trim();
+        // `;extension=curl` only: the examples in the comments are indented.
+        let extension = content
+            .strip_prefix(";extension=")
+            .map(|name| dll_name(name.trim()));
         if !set_extension_dir && setting == "extension_dir = \"ext\"" {
             out.push_str(&extension_dir);
             out.push_str(eol);
@@ -23,12 +56,18 @@ pub fn from_development(template: &str, ext_dir: &str, opcache: bool) -> String 
             out.push_str("zend_extension=opcache");
             out.push_str(eol);
             set_opcache = true;
+        } else if let Some(position) =
+            extension.and_then(|name| wanted.iter().position(|dll| *dll == name))
+        {
+            out.push_str(&content[1..]);
+            out.push_str(eol);
+            wanted.remove(position);
         } else {
             out.push_str(line);
         }
     }
 
-    if !(set_extension_dir && set_opcache) {
+    if !(set_extension_dir && set_opcache && wanted.is_empty()) {
         if !out.is_empty() && !out.ends_with('\n') {
             out.push_str("\r\n");
         }
@@ -40,8 +79,26 @@ pub fn from_development(template: &str, ext_dir: &str, opcache: bool) -> String 
         if !set_opcache {
             out.push_str("zend_extension=opcache\r\n");
         }
+        for dll in wanted {
+            out.push_str(&format!("extension={dll}\r\n"));
+        }
     }
     out
+}
+
+/// `php_curl.dll` and `curl` both name curl.
+fn dll_name(value: &str) -> &str {
+    let value = value.strip_prefix("php_").unwrap_or(value);
+    value.strip_suffix(".dll").unwrap_or(value)
+}
+
+/// The DLL that provides `extension` in this build: PHP 7 calls gd `gd2`.
+fn dll_for<'a>(extension: &str, available: &'a [String]) -> Option<&'a str> {
+    let legacy = (extension == "gd").then_some("gd2");
+    available
+        .iter()
+        .map(String::as_str)
+        .find(|dll| *dll == extension || Some(*dll) == legacy)
 }
 
 /// `conf.d/00-ochre.ini`: rewritten whenever the slot's active patch changes.
@@ -72,7 +129,7 @@ mod tests {
 
     #[test]
     fn edits_the_windows_defaults_in_place() {
-        let ini = from_development(EXCERPT, "D:/r/bin/php/8.4.28/ext", true);
+        let ini = from_development(EXCERPT, "D:/r/bin/php/8.4.28/ext", true, &[]);
         assert_eq!(
             ini,
             "[PHP]\r\n; On windows:\r\nextension_dir = \"D:/r/bin/php/8.4.28/ext\"\r\n;extension=curl\r\n[opcache]\r\nzend_extension=opcache\r\n;opcache.enable=1\r\n"
@@ -80,15 +137,28 @@ mod tests {
     }
 
     #[test]
+    fn enables_the_default_extensions_the_build_has() {
+        let template = ";   extension=mysqli\r\n;extension=curl\r\n;extension=ldap\r\n;extension=gd2\r\n;extension=php_openssl.dll\r\n;extension=pdo_mysql\r\n";
+        let available: Vec<String> = ["curl", "ldap", "gd2", "openssl", "mysqli", "zip"]
+            .map(str::to_owned)
+            .to_vec();
+        let ini = from_development(template, "D:/ext", false, &available);
+        assert_eq!(
+            ini,
+            ";   extension=mysqli\r\nextension=curl\r\n;extension=ldap\r\nextension=gd2\r\nextension=php_openssl.dll\r\n;extension=pdo_mysql\r\n\r\n[Ochre]\r\nextension_dir = \"D:/ext\"\r\nextension=mysqli\r\nextension=zip\r\n"
+        );
+    }
+
+    #[test]
     fn leaves_opcache_alone_when_not_asked() {
-        let ini = from_development(EXCERPT, "x", false);
+        let ini = from_development(EXCERPT, "x", false, &[]);
         assert!(ini.contains(";zend_extension=opcache\r\n"));
         assert!(!ini.contains("[Ochre]"));
     }
 
     #[test]
     fn appends_what_it_cannot_find() {
-        let ini = from_development("[PHP]\nmemory_limit = 128M", "D:/ext", true);
+        let ini = from_development("[PHP]\nmemory_limit = 128M", "D:/ext", true, &[]);
         assert_eq!(
             ini,
             "[PHP]\nmemory_limit = 128M\r\n\r\n[Ochre]\r\nextension_dir = \"D:/ext\"\r\nzend_extension=opcache\r\n"
@@ -97,7 +167,7 @@ mod tests {
 
     #[test]
     fn ignores_the_unix_default() {
-        let ini = from_development(";extension_dir = \"./\"\n", "D:/ext", false);
+        let ini = from_development(";extension_dir = \"./\"\n", "D:/ext", false, &[]);
         assert!(ini.starts_with(";extension_dir = \"./\"\n"));
         assert!(ini.contains("[Ochre]\r\nextension_dir = \"D:/ext\""));
     }
