@@ -203,12 +203,13 @@ async fn invalid_nginx_config_is_rejected() {
         .join("nginx.conf");
     let original = std::fs::read_to_string(&app_toml).unwrap();
     let live_before = std::fs::read_to_string(&live_conf).unwrap();
+    // Before app.toml is edited: without an agent the test stops here.
+    let mut client = Client::connect("test").await;
 
     let broken = format!(
         "{original}\n[[site]]\nname = \"bad\"\nroot = \"D:/nowhere/$nope\"\ndomain = \"bad.test\"\nphp = \"8.4\"\n"
     );
     std::fs::write(&app_toml, broken).unwrap();
-    let mut client = Client::connect("test").await;
     let outcome = client.call(Call::ConfigReload).await;
     std::fs::write(&app_toml, &original).unwrap();
 

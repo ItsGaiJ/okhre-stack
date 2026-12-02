@@ -204,6 +204,8 @@ async fn m5_reload_under_load() {
     let app_toml = Path::new(&root).join("etc").join("app.toml");
     let original = std::fs::read_to_string(&app_toml).expect("read app.toml");
     assert!(original.contains("instances = 3"), "start from 3 instances");
+    // Before app.toml is edited: without an agent the test stops here.
+    let mut pipe = common::Client::connect("measurements").await;
 
     let client = client();
     let url = format!("{}/slow.php", base_url());
@@ -228,7 +230,6 @@ async fn m5_reload_under_load() {
         original.replace("instances = 3", "instances = 4"),
     )
     .expect("write app.toml");
-    let mut pipe = common::Client::connect("measurements").await;
     let reload_started = Instant::now();
     let outcome = pipe.call(ochre_proto::Call::ConfigReload).await;
     let reload_took = reload_started.elapsed();
