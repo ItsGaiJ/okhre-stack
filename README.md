@@ -147,8 +147,8 @@ keep it to yourself. To use the CA mkcert already installed instead,
 already signed certificates; they are issued again).
 
 To remove every trace: `ochre hosts clear` (removes the block), `ochre tls untrust`
-(removes every CA Ochre made from the store, and works without the agent), then delete
-the root folder.
+(removes every CA Ochre made from the store, and works without the agent), `ochre gui
+reset` (removes the window's settings), then delete the root folder.
 
 ## Using it
 
@@ -185,8 +185,9 @@ cargo build --workspace
 | `ochre php rollback <8.4>` | Switches back to the patch active before the last update. |
 | `ochre php remove <8.4>` | Uninstalls a version no enabled project uses; folders placed by hand are left on disk. |
 | `ochre nginx list \| available \| install \| update \| rollback \| remove` | The same for nginx, from its GitHub releases. Slots are nginx's branches: 1.30 stable (even), 1.31 mainline (odd). `install` without a version takes the newest stable; older branches get a warning. `list` marks the version that runs as `(in use)`. |
-| `ochre nginx use <slot> [--json]` | One nginx serves every project: this sets `[nginx] slot` in `etc\app.toml` (comments kept) and restarts nginx from that version. |
+| `ochre nginx use <slot> [--json]` | One nginx serves every project: this sets `[nginx] slot` in `etc\app.toml` (comments kept) and restarts nginx from that version. Removing that version clears the setting. |
 | `ochre rescan [--json]` | Registers builds copied into `bin\php\` or `bin\nginx\` by hand. |
+| `ochre gui reset` | Deletes the window's settings (`%APPDATA%\Ochre Stack\gui.toml`); the window opens with the defaults. Works without the agent. |
 
 The root can also come from the `OCHRE_ROOT` environment variable. Exit codes:
 0 success, 1 error reported by the agent, 2 agent not running (or its pipe belongs to
@@ -214,9 +215,14 @@ asks before installing a build with no published checksum. The nginx that serves
 site is marked *in use*; *Use this version* on another one does what `ochre nginx use`
 does.
 
+Settings › Advanced › *Show maintenance actions* adds *Rescan bin folder* to the Versions
+page (`ochre rescan`), and to Settings *Remove Ochre's domains* (`ochre hosts clear`) and
+*Stop trusting* (`ochre tls untrust`); each asks first.
+
 The window's own settings
-(language, appearance, navigation, list or cards, advanced) are kept per Windows user in
-`%APPDATA%\Ochre Stack\gui.toml`. Outside the root folder, Ochre writes only that file,
+(language, appearance, navigation, list or cards, advanced options) are kept per Windows user in
+`%APPDATA%\Ochre Stack\gui.toml`; Settings › *Reset window settings* or `ochre gui reset`
+puts them back to the defaults and deletes the file. Outside the root folder, Ochre writes only that file,
 the hosts file's block and its CA in the current user's certificate store.
 
 ## Development
