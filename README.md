@@ -18,6 +18,9 @@ What works today:
   GitHub releases (`ochre nginx install`), checked against the published SHA-256, updated
   with an automatic rollback when the new build does not start, and builds placed by hand
   under `bin\php\` or `bin\nginx\` picked up as they are.
+- Projects: `ochre project add <folder>` guesses the preset (Laravel, Symfony, WordPress,
+  plain PHP or static), the PHP version and a `.test` domain, and serves the folder on its
+  own `http://localhost:<port>`. A PHP version runs only while an enabled project uses it.
 - When port 80 is taken, nginx falls back to 15080 and `ochre status` names the program
   holding 80 (`httpd.exe`, or Windows' `http.sys`); 80 is tried again at every nginx start.
 - A per-user named pipe speaking newline-delimited JSON, and the `ochre` command-line
@@ -28,7 +31,8 @@ What works today:
   line tagged by its process, and a button to start the agent. Sidebar or top bar, English
   and French, light and dark.
 
-Not there yet: projects, MySQL and the other services, the tray icon.
+Not there yet: domains in the hosts file and HTTPS, projects in the GUI, MySQL and the
+other services, the tray icon.
 
 ## Requirements
 
@@ -39,11 +43,12 @@ Not there yet: projects, MySQL and the other services, the tray icon.
 ## Setting up a root folder
 
 Everything Ochre writes stays in one root folder. On first start the agent writes a
-commented `etc\app.toml`. Install nginx and PHP, then add a site:
+commented `etc\app.toml`. Install nginx and PHP, then add a project:
 
 ```powershell
 ochre nginx install        # the newest stable nginx
 ochre php install 8.4
+ochre project add D:\work\shop
 ```
 
 ```
@@ -51,6 +56,7 @@ D:\ochre-dev\
   bin\nginx\1.30.8\        installed by `ochre nginx install` (or an nginx.org zip unpacked by hand)
   bin\php\8.4.29\          installed by `ochre php install` (or a php.net zip, x64 NTS, unpacked by hand)
   etc\app.toml
+  etc\projects\shop.toml  written by `ochre project add`
 ```
 
 `etc\app.toml`:
@@ -64,19 +70,48 @@ http_port = 80            # falls back to 15080 when 80 is taken
 instances = 3             # php-cgi processes behind nginx
 max_requests = 0          # 0: never recycle
 hold = false              # true: `ochre php update` leaves 8.4 alone
-
-[[site]]
-name   = "myapp"
-root   = "D:/projects/myapp/public"
-domain = "localhost"
-php    = "8.4"
 ```
 
-A PHP version runs while a site uses it. With sites and no nginx installed, `ochre status`
+With an enabled project and no nginx installed, `ochre status`
 shows nginx stopped with `nginx is not installed`. The agent creates the rest
 (`etc\nginx`, `etc\php\8.4\php.ini`, `logs`, `run`, `temp`, `downloads`) on first start.
 Every service binds 127.0.0.1 only. A Phase 0 `app.toml` with `path` under `[nginx]` or
 `[php."8.4"]` is refused: remove that line, and the folder in `bin\` is found on its own.
+`[[site]]` sections are refused too: add each folder with `ochre project add` instead.
+
+## Projects
+
+Each project is one file, `etc\projects\<id>.toml`, that `ochre project add` writes and
+that can be edited by hand (then `ochre reload`):
+
+```toml
+name = "shop"
+path = "D:/work/shop"
+preset = "laravel"
+docroot = "public"         # inside path; "" is the folder itself
+php = "8.4"
+domains = ["shop.test"]
+tls = true
+enabled = true
+local_port = 15101         # http://localhost:15101, given by Ochre from 15100-15299
+```
+
+`group` (shown in the GUI; default: the parent folder's name) and `proxy_port` (for the
+`proxy` preset) are optional. Paths containing `$ ; { } " ' #` are refused, since nginx
+would read them as syntax: rename the folder. A file that does not validate makes only
+that project invalid; `ochre project list` says why.
+
+Presets: `laravel`, `symfony` (`public` as docroot, every unknown path to `index.php`),
+`wordpress`, `php`, `static` (no PHP), `proxy` (forwards to `127.0.0.1:<proxy_port>`) and
+`custom` (static, for your own snippets). A file `etc\templates\<name>.conf.j2` adds a
+preset, or replaces a built-in one of the same name.
+
+To add nginx directives without leaving the preset, put them in
+`etc\projects\<id>.d\`: `server.conf` (inside `server {}`), `locations.conf` (after the
+preset's `location /`) or `php.conf` (inside the PHP location). The result goes through
+`nginx -t` first: a broken snippet leaves the running config alone and the error names
+the file and line. `ochre project eject <id>` writes the whole generated config to
+`etc\projects\<id>.nginx.conf`, which is then used as it is; `uneject` goes back.
 
 ## Using it
 
@@ -93,14 +128,20 @@ cargo build --workspace
 | `ochre agent stop` | Stops every service, then the agent. |
 | `ochre status [--json]` | Service, state, PID, port, restarts, uptime; then what keeps a service from running or from its port. |
 | `ochre start \| stop \| restart <name>` | A service (`php84-2`), a group (`php84`) or `all`. |
-| `ochre reload` | Re-reads `etc\app.toml` and applies it without a full restart. |
+| `ochre reload` | Re-reads `etc\app.toml` and the project files and applies them without a full restart. |
+| `ochre project add <folder> [--id] [--preset] [--php] [--domain]...` | Adds a folder as a project and prints its addresses; whatever is not given is guessed. |
+| `ochre project list \| show <id> [--json]` | Projects with their state, preset, PHP version, address and folder. |
+| `ochre project enable \| disable <id>` | Serves a project or stops serving it; a PHP version with no enabled project left stops. |
+| `ochre project remove <id>` | Forgets a project; its folder, snippets and ejected config stay on disk. |
+| `ochre project eject \| uneject <id>` | Switches between the preset and a hand-edited `<id>.nginx.conf`. |
+| `ochre project open <id>` | Opens the project's first address in the default browser. |
 | `ochre logs <service> [-n 100] [-f] [--json]` | Last lines of a service's log; `-f` keeps following. nginx's log includes its `error.log` and `access.log` lines. |
 | `ochre php list [--json]` | Installed PHP versions: active patch, other patches, previous, used by. |
 | `ochre php available [--all] [--json]` | What php.net offers, with each version's support state. |
 | `ochre php install <8.4\|8.4.29> [--unverified]` | Downloads, verifies and registers PHP. Old patches have no published checksum and need `--unverified`. |
 | `ochre php update <8.4> [--unverified]` | Installs the newest patch and switches to it; rolls back when it does not start. The old patch stays 7 days. |
 | `ochre php rollback <8.4>` | Switches back to the patch active before the last update. |
-| `ochre php remove <8.4>` | Uninstalls a version no site uses; folders placed by hand are left on disk. |
+| `ochre php remove <8.4>` | Uninstalls a version no enabled project uses; folders placed by hand are left on disk. |
 | `ochre nginx list \| available \| install \| update \| rollback \| remove` | The same for nginx, from its GitHub releases. Slots are nginx's branches: 1.30 stable (even), 1.31 mainline (odd). `install` without a version takes the newest stable; older branches get a warning. |
 | `ochre rescan [--json]` | Registers builds copied into `bin\php\` or `bin\nginx\` by hand. |
 
@@ -132,8 +173,8 @@ built into the exe. After changing strings in `crates/gui/ui`, list them with
 `slint-tr-extractor --no-default-translation-context crates/gui/ui/*.slint -o ochre-gui.pot`
 (`cargo install slint-tr-extractor`) and update the `.po` files.
 
-Tests marked `#[ignore]` need a running agent with the fixture site
-(`tests/fixtures/www`) and are run by hand, for example:
+Tests marked `#[ignore]` need a running agent serving the fixture folder
+(`tests/fixtures/www`) as the project `spike` (PHP 8.4) and are run by hand, for example:
 
 ```powershell
 $env:OCHRE_ROOT = 'D:\ochre-dev'
