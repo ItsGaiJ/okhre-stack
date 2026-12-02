@@ -71,6 +71,7 @@ fn main() -> anyhow::Result<()> {
         .unwrap_or_default();
     apply_settings(&window, &saved);
     let settings_file = keep_settings(&window, settings_path, saved);
+    connect_reset(&window, settings_file.clone());
     let commands = backend::spawn(view::Ui::new(&window))?;
     connect_callbacks(&window, &commands);
     // Closing the window ends the GUI only; the agent keeps its services running.
@@ -180,6 +181,27 @@ fn keep_settings(
         }
     });
     Some(file)
+}
+
+/// Settings › Reset: the defaults on screen, and no file left behind until a
+/// setting is changed again.
+fn connect_reset(window: &AppWindow, file: Option<Rc<SettingsFile>>) {
+    let weak = window.as_weak();
+    window.on_reset_settings(move || {
+        let Some(window) = weak.upgrade() else {
+            return;
+        };
+        let defaults = Settings::default();
+        if let Some(file) = &file {
+            // Set first, so the change handlers the defaults fire write nothing.
+            *file.last.borrow_mut() = defaults.clone();
+            match ochre_platform::gui_settings::remove(&file.path) {
+                Ok(_) => tracing::info!("removed {}", file.path.display()),
+                Err(err) => tracing::warn!("cannot remove {}: {err}", file.path.display()),
+            }
+        }
+        apply_settings(&window, &defaults);
+    });
 }
 
 fn connect_callbacks(window: &AppWindow, commands: &UnboundedSender<UiCommand>) {

@@ -82,6 +82,7 @@ export component AppWindow inherits Window {
     callback remove-slot(string, string);
     callback update-hosts();
     callback clear-hosts();
+    callback reset-settings();
     callback untrust();
     // A saved preference changed; the Rust side writes the settings file.
     callback settings-changed();
@@ -755,6 +756,8 @@ export component AppWindow inherits Window {
                                 root.clear-hosts();
                             } else if root.ask.code == "untrust" {
                                 root.untrust();
+                            } else if root.ask.code == "reset_settings" {
+                                root.reset-settings();
                             }
                             root.ask = { code: "", first: "", tool: "", target: "" };
                         }

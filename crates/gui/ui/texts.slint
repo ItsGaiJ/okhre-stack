@@ -349,6 +349,9 @@ export global Texts {
         if ask.code == "clear_hosts" {
             return @tr("Remove Ochre's domains from the hosts file? Windows asks for administrator rights. Sites still answer on their localhost address.");
         }
+        if ask.code == "reset_settings" {
+            return @tr("Put the window's settings back to their defaults? Sites, versions and services are not changed.");
+        }
         if ask.code == "untrust" {
             return @tr("Stop trusting Ochre's certificate authority? Browsers then warn on the sites' HTTPS addresses until it is trusted again. Windows asks to confirm.");
         }
@@ -364,6 +367,9 @@ export global Texts {
         }
         if ask.code == "untrust" {
             return @tr("Stop trusting");
+        }
+        if ask.code == "reset_settings" {
+            return @tr("Reset");
         }
         return @tr("Remove");
     }

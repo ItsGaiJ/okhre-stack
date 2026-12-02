@@ -90,6 +90,15 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// The GUI's own preferences
+    #[command(subcommand)]
+    Gui(GuiCommand),
+}
+
+#[derive(Debug, Subcommand)]
+enum GuiCommand {
+    /// Delete the window's settings (%APPDATA%\Ochre Stack\gui.toml); it opens with the defaults
+    Reset,
 }
 
 #[derive(Debug, Subcommand)]
@@ -238,7 +247,23 @@ async fn run(command: Command) -> Result<ExitCode, Failure> {
         Command::Hosts(command) => hosts::run(command).await,
         Command::Tls(command) => tls::run(command).await,
         Command::Rescan { json } => slots::rescan(json).await,
+        Command::Gui(GuiCommand::Reset) => gui_reset(),
     }
+}
+
+/// Works without the agent, and with the window closed or open: an open
+/// window keeps what it shows and writes the file again only on a change.
+fn gui_reset() -> Result<ExitCode, Failure> {
+    let file = ochre_platform::gui_settings::file()
+        .ok_or_else(|| Failure::Local("APPDATA is not set".to_owned()))?;
+    let removed = ochre_platform::gui_settings::remove(&file)
+        .map_err(|err| Failure::Local(format!("cannot remove {}: {err}", file.display())))?;
+    if removed {
+        println!("Removed {}.", file.display());
+    } else {
+        println!("No window settings to remove.");
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn parse<T: DeserializeOwned>(value: Value) -> Result<T, Failure> {

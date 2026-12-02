@@ -728,3 +728,12 @@ msgstr "Ne plus faire confiance à l'autorité de certification d'Ochre ? Les na
 
 msgid "Looking for builds in the bin folder…"
 msgstr "Recherche de versions dans le dossier bin…"
+
+msgid "Reset"
+msgstr "Réinitialiser"
+
+msgid "Reset window settings"
+msgstr "Réinitialiser les réglages de la fenêtre"
+
+msgid "Put the window's settings back to their defaults? Sites, versions and services are not changed."
+msgstr "Remettre les réglages de la fenêtre à leurs valeurs par défaut ? Les sites, les versions et les services ne changent pas."

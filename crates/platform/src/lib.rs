@@ -10,6 +10,7 @@ pub mod certstore;
 pub mod console;
 #[cfg(windows)]
 pub mod dialog;
+pub mod gui_settings;
 #[cfg(windows)]
 pub mod launch;
 #[cfg(windows)]

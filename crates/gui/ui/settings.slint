@@ -142,6 +142,16 @@ export component Settings inherits VerticalLayout {
     }
 
     SettingRow {
+        label: @tr("Reset");
+        Button {
+            text: @tr("Reset window settings");
+            clicked => {
+                root.ask({ code: "reset_settings", first: "", tool: "", target: "" });
+            }
+        }
+    }
+
+    SettingRow {
         label: @tr("About");
         Text {
             text: (root.build == "" ? @tr("Ochre Stack {}", root.app-version) : @tr("Ochre Stack {} (build {})", root.app-version, root.build))

@@ -65,8 +65,7 @@ impl Default for Settings {
 
 /// None when APPDATA is not set; the settings then last for this run only.
 pub fn path() -> Option<PathBuf> {
-    let app_data = std::env::var_os("APPDATA")?;
-    Some(PathBuf::from(app_data).join("Ochre Stack").join("gui.toml"))
+    ochre_platform::gui_settings::file()
 }
 
 /// A missing file gives the defaults; an unreadable one too, with a warning.
