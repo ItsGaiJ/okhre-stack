@@ -686,3 +686,45 @@ msgstr "nginx {} sert désormais tous les sites."
 
 msgid "Switching every site to nginx {}…"
 msgstr "Passage de tous les sites à nginx {}…"
+
+msgid "Show maintenance actions"
+msgstr "Afficher les actions de maintenance"
+
+msgid "Hosts file"
+msgstr "Fichier hosts"
+
+msgid "Remove Ochre's domains"
+msgstr "Retirer les domaines d'Ochre"
+
+msgid "Local CA"
+msgstr "Autorité locale"
+
+msgid "Stop trusting"
+msgstr "Ne plus faire confiance"
+
+msgid "Rescan bin folder"
+msgstr "Réexaminer le dossier bin"
+
+msgid "Cancelled: Ochre's certificate authority is still trusted."
+msgstr "Annulé : l'autorité de certification d'Ochre reste approuvée."
+
+msgid "Windows did not remove Ochre's certificate authority: {}"
+msgstr "Windows n'a pas retiré l'autorité de certification d'Ochre : {}"
+
+msgid "Found and registered: {}."
+msgstr "Trouvé et enregistré : {}."
+
+msgid "Nothing new registered. Not recognised in the bin folder: {}."
+msgstr "Rien de nouveau enregistré. Non reconnu dans le dossier bin : {}."
+
+msgid "No new build in the bin folder."
+msgstr "Aucune nouvelle version dans le dossier bin."
+
+msgid "Remove Ochre's domains from the hosts file? Windows asks for administrator rights. Sites still answer on their localhost address."
+msgstr "Retirer les domaines d'Ochre du fichier hosts ? Windows demande les droits d'administrateur. Les sites répondent toujours sur leur adresse localhost."
+
+msgid "Stop trusting Ochre's certificate authority? Browsers then warn on the sites' HTTPS addresses until it is trusted again. Windows asks to confirm."
+msgstr "Ne plus faire confiance à l'autorité de certification d'Ochre ? Les navigateurs avertiront alors sur les adresses HTTPS des sites jusqu'à ce qu'elle soit de nouveau approuvée. Windows demande de confirmer."
+
+msgid "Looking for builds in the bin folder…"
+msgstr "Recherche de versions dans le dossier bin…"

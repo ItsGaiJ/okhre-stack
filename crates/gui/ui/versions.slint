@@ -259,8 +259,11 @@ export component Versions inherits VerticalLayout {
     in property <Task> task;
     // What the last task or check found; empty when there is nothing to say.
     in-out property <Notice> result;
+    // Settings > Advanced > Show maintenance actions.
+    in property <bool> maintenance;
     callback start-agent();
     callback check-updates();
+    callback rescan();
     callback show-offers(string);
     callback install(string, string, bool);
     callback update(string, string);
@@ -295,6 +298,16 @@ export component Versions inherits VerticalLayout {
             vertical-alignment: center;
         }
 
+        if root.maintenance && root.connection == Conn.connected && root.offers-tool == "": VerticalLayout {
+            alignment: center;
+            Button {
+                text: @tr("Rescan bin folder");
+                enabled: !root.busy;
+                clicked => {
+                    root.rescan();
+                }
+            }
+        }
         if root.connection == Conn.connected && root.offers-tool == "": VerticalLayout {
             alignment: center;
             Button {
@@ -352,7 +365,7 @@ export component Versions inherits VerticalLayout {
             VerticalLayout {
                 alignment: center;
                 Dot {
-                    tone: root.result.code == "updates_available" ? Tone.busy : Tone.ok;
+                    tone: root.result.code == "updates_available" || root.result.code == "rescan_unrecognised" ? Tone.busy : Tone.ok;
                 }
             }
 

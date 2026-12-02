@@ -43,6 +43,9 @@ pub struct Settings {
     pub services_view: ServicesView,
     /// Settings › Advanced › Show individual PHP processes.
     pub advanced: bool,
+    /// Settings › Advanced › Show maintenance actions: rescan, clear the
+    /// hosts block, untrust the CA.
+    pub maintenance: bool,
     pub sidebar_collapsed: bool,
 }
 
@@ -54,6 +57,7 @@ impl Default for Settings {
             navigation: Navigation::default(),
             services_view: ServicesView::default(),
             advanced: false,
+            maintenance: false,
             sidebar_collapsed: false,
         }
     }
@@ -109,6 +113,7 @@ mod tests {
             navigation: Navigation::TopBar,
             services_view: ServicesView::Cards,
             advanced: true,
+            maintenance: true,
             sidebar_collapsed: true,
         };
         let text = toml::to_string(&settings).unwrap();

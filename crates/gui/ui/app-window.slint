@@ -73,6 +73,7 @@ export component AppWindow inherits Window {
     callback notice-action(string, string);
     callback dismiss-status();
     callback check-updates();
+    callback rescan();
     callback show-offers(string);
     callback install(string, string, bool);
     callback update-slot(string, string);
@@ -80,6 +81,8 @@ export component AppWindow inherits Window {
     callback use-nginx(string);
     callback remove-slot(string, string);
     callback update-hosts();
+    callback clear-hosts();
+    callback untrust();
     // A saved preference changed; the Rust side writes the settings file.
     callback settings-changed();
 
@@ -88,6 +91,7 @@ export component AppWindow inherits Window {
     property <bool> log-open;
     in-out property <int> navigation; // 0 sidebar, 1 top bar
     in-out property <bool> advanced;
+    in-out property <bool> maintenance;
     in-out property <bool> rail-wanted;
     property <Appearance> appearance: Theme.appearance;
     property <Notice> shown-notice: root.notice.code != "" ? root.notice : root.connection == Conn.connected ? root.status-notice : { code: "", first: "", second: "", action: "", target: "" };
@@ -102,6 +106,9 @@ export component AppWindow inherits Window {
         root.settings-changed();
     }
     changed advanced => {
+        root.settings-changed();
+    }
+    changed maintenance => {
         root.settings-changed();
     }
     changed rail-wanted => {
@@ -619,11 +626,15 @@ export component AppWindow inherits Window {
                 offers-tool <=> root.offers-tool;
                 task: root.task;
                 result <=> root.versions-result;
+                maintenance: root.maintenance;
                 start-agent => {
                     root.start-agent();
                 }
                 check-updates => {
                     root.check-updates();
+                }
+                rescan => {
+                    root.rescan();
                 }
                 show-offers(tool) => {
                     root.show-offers(tool);
@@ -650,12 +661,16 @@ export component AppWindow inherits Window {
                 language <=> root.language;
                 navigation <=> root.navigation;
                 advanced <=> root.advanced;
+                maintenance <=> root.maintenance;
                 app-version: root.app-version;
                 build: root.build;
                 agent-version: root.agent-version;
                 connection: root.connection;
                 language-selected(index) => {
                     root.language-selected(index);
+                }
+                ask(question) => {
+                    root.ask = question;
                 }
             }
 
@@ -736,6 +751,10 @@ export component AppWindow inherits Window {
                                 root.install(root.ask.tool, root.ask.target, true);
                             } else if root.ask.code == "update_hosts" {
                                 root.update-hosts();
+                            } else if root.ask.code == "clear_hosts" {
+                                root.clear-hosts();
+                            } else if root.ask.code == "untrust" {
+                                root.untrust();
                             }
                             root.ask = { code: "", first: "", tool: "", target: "" };
                         }

@@ -295,6 +295,21 @@ export global Texts {
         if notice.code == "trust_failed" {
             return @tr("Windows did not add Ochre's certificate authority: {}", notice.first);
         }
+        if notice.code == "untrust_cancelled" {
+            return @tr("Cancelled: Ochre's certificate authority is still trusted.");
+        }
+        if notice.code == "untrust_failed" {
+            return @tr("Windows did not remove Ochre's certificate authority: {}", notice.first);
+        }
+        if notice.code == "rescan_found" {
+            return @tr("Found and registered: {}.", notice.first);
+        }
+        if notice.code == "rescan_unrecognised" {
+            return @tr("Nothing new registered. Not recognised in the bin folder: {}.", notice.first);
+        }
+        if notice.code == "rescan_nothing" {
+            return @tr("No new build in the bin folder.");
+        }
         if notice.code == "open_failed" {
             return @tr("Cannot open {}: {}", notice.first, notice.second);
         }
@@ -331,6 +346,12 @@ export global Texts {
         if ask.code == "update_hosts" {
             return @tr("Add {} to the hosts file? Windows asks for administrator rights.", ask.first);
         }
+        if ask.code == "clear_hosts" {
+            return @tr("Remove Ochre's domains from the hosts file? Windows asks for administrator rights. Sites still answer on their localhost address.");
+        }
+        if ask.code == "untrust" {
+            return @tr("Stop trusting Ochre's certificate authority? Browsers then warn on the sites' HTTPS addresses until it is trusted again. Windows asks to confirm.");
+        }
         return "";
     }
 
@@ -340,6 +361,9 @@ export global Texts {
         }
         if ask.code == "update_hosts" {
             return @tr("Update hosts");
+        }
+        if ask.code == "untrust" {
+            return @tr("Stop trusting");
         }
         return @tr("Remove");
     }
@@ -359,6 +383,9 @@ export global Texts {
         }
         if task.code == "switching_nginx" {
             return @tr("Switching every site to nginx {}…", task.first);
+        }
+        if task.code == "rescanning" {
+            return @tr("Looking for builds in the bin folder…");
         }
         if task.code == "checking" {
             return @tr("Checking for updates…");

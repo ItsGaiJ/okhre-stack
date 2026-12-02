@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { Theme, Appearance } from "theme.slint";
-import { Segmented, Switch } from "controls.slint";
-import { Conn } from "types.slint";
+import { Button, Segmented, Switch } from "controls.slint";
+import { Ask, Conn } from "types.slint";
 
 component SettingRow inherits HorizontalLayout {
     in property <string> label;
@@ -22,11 +22,13 @@ export component Settings inherits VerticalLayout {
     in-out property <int> language; // 0 English, 1 French
     in-out property <int> navigation; // 0 sidebar, 1 top bar
     in-out property <bool> advanced;
+    in-out property <bool> maintenance;
     in property <string> app-version;
     in property <string> build;
     in property <string> agent-version;
     in property <Conn> connection;
     callback language-selected(int);
+    callback ask(Ask);
 
     padding: 12px;
     spacing: 10px;
@@ -73,20 +75,69 @@ export component Settings inherits VerticalLayout {
     SettingRow {
         label: @tr("Advanced");
         VerticalLayout {
-            alignment: center;
-            Switch {
-                checked: root.advanced;
-                label: @tr("Show individual PHP processes");
-                toggled => {
-                    root.advanced = !root.advanced;
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: start;
+                VerticalLayout {
+                    alignment: center;
+                    Switch {
+                        checked: root.advanced;
+                        label: @tr("Show individual PHP processes");
+                        toggled => {
+                            root.advanced = !root.advanced;
+                        }
+                    }
+                }
+
+                Text {
+                    text: @tr("Show individual PHP processes");
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: start;
+                VerticalLayout {
+                    alignment: center;
+                    Switch {
+                        checked: root.maintenance;
+                        label: @tr("Show maintenance actions");
+                        toggled => {
+                            root.maintenance = !root.maintenance;
+                        }
+                    }
+                }
+
+                Text {
+                    text: @tr("Show maintenance actions");
+                    color: Theme.text;
+                    vertical-alignment: center;
                 }
             }
         }
+    }
 
-        Text {
-            text: @tr("Show individual PHP processes");
-            color: Theme.text;
-            vertical-alignment: center;
+    if root.maintenance: SettingRow {
+        label: @tr("Hosts file");
+        Button {
+            text: @tr("Remove Ochre's domains");
+            enabled: root.connection == Conn.connected;
+            clicked => {
+                root.ask({ code: "clear_hosts", first: "", tool: "", target: "" });
+            }
+        }
+    }
+
+    if root.maintenance: SettingRow {
+        label: @tr("Local CA");
+        Button {
+            text: @tr("Stop trusting");
+            clicked => {
+                root.ask({ code: "untrust", first: "", tool: "", target: "" });
+            }
         }
     }
 

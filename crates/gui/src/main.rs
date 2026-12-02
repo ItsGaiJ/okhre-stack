@@ -107,6 +107,7 @@ fn apply_settings(window: &AppWindow, settings: &Settings) {
         ServicesView::Cards => 1,
     });
     window.set_advanced(settings.advanced);
+    window.set_maintenance(settings.maintenance);
     window.set_rail_wanted(settings.sidebar_collapsed);
 }
 
@@ -135,6 +136,7 @@ fn read_settings(window: &AppWindow) -> Settings {
             ServicesView::List
         },
         advanced: window.get_advanced(),
+        maintenance: window.get_maintenance(),
         sidebar_collapsed: window.get_rail_wanted(),
     }
 }
@@ -377,6 +379,12 @@ fn connect_sites(window: &AppWindow, commands: &UnboundedSender<UiCommand>) {
     window.on_remove_site(move |id| to_backend(UiCommand::RemoveSite(id.into())));
     let to_backend = sender(commands);
     window.on_update_hosts(move || to_backend(UiCommand::UpdateHosts));
+    let to_backend = sender(commands);
+    window.on_clear_hosts(move || to_backend(UiCommand::ClearHosts));
+    let to_backend = sender(commands);
+    window.on_untrust(move || to_backend(UiCommand::Untrust));
+    let to_backend = sender(commands);
+    window.on_rescan(move || to_backend(UiCommand::Rescan));
 
     let to_backend = sender(commands);
     window.on_notice_action(move |action, target| {

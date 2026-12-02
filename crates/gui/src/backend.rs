@@ -12,7 +12,7 @@ use ochre_core::layout::{Layout, agent_root};
 use ochre_proto::client::{Caller, Client, ClientError};
 use ochre_proto::{
     Available, Call, ErrorBody, ErrorCode, Event, Hello, HostsStatus, LogLines, LogsTail,
-    NginxSelected, NginxUse, PROTOCOL_VERSION, ProjectId, ProjectInfo, ProjectRecord,
+    NginxSelected, NginxUse, PROTOCOL_VERSION, ProjectId, ProjectInfo, ProjectRecord, Rescanned,
     ServiceStatus, SlotInstall, SlotInstalled, SlotList, SlotParams, SlotRolledBack, SlotUpdated,
     Subscribe, Target, TlsStatus, Tool, ToolParams, Topic, Warning, WarningCode,
 };
@@ -60,7 +60,12 @@ pub enum UiCommand {
     RemoveSite(String),
     Eject(String, bool),
     UpdateHosts,
+    /// Removes the hosts block through ochre-helper.
+    ClearHosts,
     Trust,
+    /// Removes every CA Ochre made from the user's root store.
+    Untrust,
+    Rescan,
     DismissStatus,
     CheckUpdates,
     ShowOffers(Tool),
@@ -343,8 +348,14 @@ impl Backend {
                 };
                 self.spawn_call(caller, call, None);
             }
-            UiCommand::UpdateHosts => self.update_hosts(),
+            UiCommand::UpdateHosts => self.update_hosts(false),
+            UiCommand::ClearHosts => self.update_hosts(true),
             UiCommand::Trust => self.trust(),
+            UiCommand::Untrust => self.untrust(),
+            UiCommand::Rescan => {
+                self.start_task("rescanning", String::new());
+                self.spawn_task(caller, Call::SlotRescan, rescanned_result);
+            }
             UiCommand::DismissStatus => {
                 if let Some(shown) = self.status_notice(&[]) {
                     if shown.code == "slot_rolled_back" {
@@ -638,14 +649,16 @@ impl Backend {
     }
 
     /// Starts `ochre-helper.exe` through the UAC prompt, like `ochre hosts sync`.
-    fn update_hosts(&self) {
+    /// Starts ochre-helper elevated: it writes the block, or removes it
+    /// with `clear`.
+    fn update_hosts(&self, clear: bool) {
         let Some(root) = self.agent.hosts.as_ref().map(|hosts| hosts.root.clone()) else {
             return;
         };
         let ui = self.ui.clone();
         let back = self.back.clone();
         tokio::task::spawn_blocking(move || {
-            if let Some(problem) = run_helper(&root) {
+            if let Some(problem) = run_helper(&root, clear) {
                 ui.notice(problem);
             }
             let _ = back.send(UiCommand::Done(Done::SystemChanged));
@@ -677,6 +690,25 @@ impl Backend {
                 },
             };
             if let Some(problem) = problem {
+                ui.notice(problem);
+            }
+            let _ = back.send(UiCommand::Done(Done::SystemChanged));
+        });
+    }
+
+    /// Like `ochre tls untrust`: every root named as Ochre's CA, and the CA
+    /// in use when it is Ochre's own; an imported mkcert CA stays.
+    fn untrust(&self) {
+        let own = self
+            .agent
+            .tls
+            .as_ref()
+            .filter(|tls| tls.ca_exists && !tls.imported_from_mkcert)
+            .map(|tls| tls.ca_cert.clone());
+        let ui = self.ui.clone();
+        let back = self.back.clone();
+        tokio::task::spawn_blocking(move || {
+            if let Some(problem) = untrust_all(own.as_deref()) {
                 ui.notice(problem);
             }
             let _ = back.send(UiCommand::Done(Done::SystemChanged));
@@ -934,14 +966,42 @@ fn presets(current: &str) -> Vec<String> {
 }
 
 /// Runs the helper next to this exe; what to tell the user, if anything.
-fn run_helper(root: &str) -> Option<NoticeView> {
+fn untrust_all(own_cert: Option<&str>) -> Option<NoticeView> {
+    use ochre_platform::{PlatformError, certstore};
+    let own = own_cert
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| ochre_core::certs::pem_to_der(&text));
+    let roots = match certstore::user_roots() {
+        Ok(roots) => roots,
+        Err(err) => return Some(NoticeView::new("untrust_failed", &err.to_string(), "")),
+    };
+    let ours = roots.iter().filter(|root| {
+        root.name.starts_with(ochre_core::certs::CA_NAME_PREFIX) || own.as_ref() == Some(&root.der)
+    });
+    for root in ours {
+        match certstore::remove_user_root(&root.der) {
+            Ok(_) => {}
+            Err(PlatformError::Cancelled) => {
+                return Some(NoticeView::new("untrust_cancelled", "", ""));
+            }
+            Err(err) => return Some(NoticeView::new("untrust_failed", &err.to_string(), "")),
+        }
+    }
+    None
+}
+
+fn run_helper(root: &str, clear: bool) -> Option<NoticeView> {
     use ochre_core::hosts::exit;
     let helper = match std::env::current_exe() {
         Ok(exe) => exe.with_file_name(HELPER_EXE),
         Err(err) => return Some(NoticeView::new("helper_failed", &err.to_string(), "")),
     };
     let root = root.replace('/', "\\");
-    match ochre_platform::launch::run_elevated(&helper, &["hosts", "--root", &root]) {
+    let mut args = vec!["hosts", "--root", &root];
+    if clear {
+        args.push("--clear");
+    }
+    match ochre_platform::launch::run_elevated(&helper, &args) {
         Ok(code) if code == exit::OK as u32 => None,
         Ok(code) => Some(NoticeView::new(&format!("helper_failed_{code}"), "", "")),
         Err(ochre_platform::PlatformError::Cancelled) => {
@@ -967,6 +1027,27 @@ async fn connect() -> Result<Client, ClientError> {
         },
     )
     .await
+}
+
+fn rescanned_result(value: Value) -> Option<NoticeView> {
+    let rescanned: Rescanned = parse(value).ok()?;
+    let found: Vec<String> = rescanned
+        .added
+        .iter()
+        .map(|found| tool_title(found.tool, &found.version))
+        .collect();
+    let unrecognised: Vec<String> = rescanned
+        .unidentified
+        .iter()
+        .map(|folder| folder.folder.clone())
+        .collect();
+    Some(if !found.is_empty() {
+        NoticeView::new("rescan_found", &found.join(", "), "")
+    } else if !unrecognised.is_empty() {
+        NoticeView::new("rescan_unrecognised", &unrecognised.join(", "), "")
+    } else {
+        NoticeView::new("rescan_nothing", "", "")
+    })
 }
 
 fn installed_result(value: Value) -> Option<NoticeView> {
