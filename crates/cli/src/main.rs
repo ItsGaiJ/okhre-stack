@@ -46,11 +46,11 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Start a service, a group (php84) or all
+    /// Start a service
     Start { name: String },
-    /// Stop a service, a group (php84) or all
+    /// Stop a service
     Stop { name: String },
-    /// Restart a service, a group (php84) or all
+    /// Restart a service
     Restart { name: String },
     /// Re-read etc/app.toml and the project files and apply them
     Reload,
