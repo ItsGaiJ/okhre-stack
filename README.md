@@ -84,6 +84,9 @@ hold = false              # true: `ochre php update` leaves 8.4 alone
 With an enabled project and no nginx installed, `ochre status`
 shows nginx stopped with `nginx is not installed`. The agent creates the rest
 (`etc\nginx`, `etc\php\8.4\php.ini`, `logs`, `run`, `temp`, `downloads`) on first start.
+A PHP version's `php.ini` is made once from its `php.ini-development`, with curl, exif,
+fileinfo, gd, intl, mbstring, mysqli, openssl, pdo_mysql, pdo_sqlite, sodium, sqlite3 and
+zip enabled when the build has them; after that it is yours and Ochre never rewrites it.
 Every service binds 127.0.0.1 only. A Phase 0 `app.toml` with `path` under `[nginx]` or
 `[php."8.4"]` is refused: remove that line, and the folder in `bin\` is found on its own.
 `[[site]]` sections are refused too: add each folder with `ochre project add` instead.
@@ -137,8 +140,9 @@ after your Windows user and computer) and signs a certificate for the project: i
 domains, `*.<domain>` for each, `localhost` and `127.0.0.1`, valid 397 days, issued again
 when the domains change or 30 days before it expires. `ochre tls trust` adds the CA to the
 current user's trusted roots; Windows asks you to confirm. Edge and Chrome then trust the
-sites. Firefox keeps its own store: set `security.enterprise_roots.enabled` to `true` in
-`about:config`. Windows' `curl.exe` checks revocation, which a local CA cannot answer:
+sites, and so does Firefox 120 or later once restarted (older versions: set
+`security.enterprise_roots.enabled` to `true` in `about:config`). A project with HTTPS
+answers on its domains over HTTPS only: their plain `http://` address redirects there. Windows' `curl.exe` checks revocation, which a local CA cannot answer:
 use `curl --ssl-no-revoke`.
 
 `certs\ca\ca.key` can sign a certificate for any site, and your browsers would trust it:
