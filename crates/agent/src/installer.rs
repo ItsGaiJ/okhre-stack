@@ -696,7 +696,16 @@ impl Installer {
             .into());
         }
         let running = self.used(key).await;
+        let pinned =
+            key.tool == Tool::Nginx && self.supervisor.config().await.nginx.slot == Some(key.slot);
         let removed = self.store.change(|slots| slots.remove(key))?;
+        // Left in app.toml, the key would name a slot that no longer exists.
+        if pinned {
+            match self.write_nginx_slot(None).await {
+                Ok(()) => tracing::info!(slot = %key.slot, "cleared [nginx] slot"),
+                Err(err) => tracing::warn!(slot = %key, "cannot clear [nginx] slot: {err:#}"),
+            }
+        }
         // An nginx that runs without projects is stopped first: its folder
         // cannot be deleted while nginx.exe runs from it.
         if running && let Err(err) = self.supervisor.reapply().await {
@@ -738,21 +747,8 @@ impl Installer {
         if slots.active_folder(key).is_none() {
             return Err(SlotError::SlotNotFound { key }.into());
         }
-        let before = self.supervisor.config().await;
-        let previous = plan::nginx_slot(&before, &slots);
-        let invalid = |problem| setup::config_invalid(&self.layout, problem);
-        let text = setup::read_config(&self.layout)?;
-        let chosen = config::with_nginx_slot(&text, key.slot).map_err(invalid)?;
-        let after = AppConfig::parse(&chosen).map_err(invalid)?;
-        let path = self.layout.app_toml();
-        setup::write_atomically(&path, chosen.as_bytes())?;
-        if let Err(err) = self.supervisor.set_config(after).await {
-            setup::write_atomically(&path, text.as_bytes())?;
-            if let Err(again) = self.supervisor.set_config(before).await {
-                tracing::warn!("{again:#}");
-            }
-            return Err(err);
-        }
+        let previous = plan::nginx_slot(&self.supervisor.config().await, &slots);
+        self.write_nginx_slot(Some(key.slot)).await?;
         for slot in previous.into_iter().chain([key.slot]) {
             self.changed(SlotKey {
                 tool: key.tool,
@@ -770,6 +766,26 @@ impl Installer {
                 .filter(|previous| *previous != key.slot)
                 .map(|previous| previous.to_string()),
         })
+    }
+
+    /// Sets or removes `[nginx] slot` in app.toml and applies it. The file and
+    /// the running config are put back when that fails.
+    async fn write_nginx_slot(&self, slot: Option<Slot>) -> anyhow::Result<()> {
+        let before = self.supervisor.config().await;
+        let invalid = |problem| setup::config_invalid(&self.layout, problem);
+        let text = setup::read_config(&self.layout)?;
+        let changed = config::with_nginx_slot(&text, slot).map_err(invalid)?;
+        let after = AppConfig::parse(&changed).map_err(invalid)?;
+        let path = self.layout.app_toml();
+        setup::write_atomically(&path, changed.as_bytes())?;
+        if let Err(err) = self.supervisor.set_config(after).await {
+            setup::write_atomically(&path, text.as_bytes())?;
+            if let Err(again) = self.supervisor.set_config(before).await {
+                tracing::warn!("{again:#}");
+            }
+            return Err(err);
+        }
+        Ok(())
     }
 
     pub async fn rescan(&self) -> anyhow::Result<proto::Rescanned> {

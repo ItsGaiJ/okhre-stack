@@ -392,13 +392,19 @@ pub(crate) fn parse_document(text: &str) -> Result<Document<&str>, ConfigError> 
     })
 }
 
-/// The text of `app.toml` with `[nginx] slot` set; the rest of the file,
-/// comments included, stays as it is.
-pub fn with_nginx_slot(text: &str, slot: Slot) -> Result<String, ConfigError> {
+/// The text of `app.toml` with `[nginx] slot` set, or removed for None; the
+/// rest of the file, comments included, stays as it is.
+pub fn with_nginx_slot(text: &str, slot: Option<Slot>) -> Result<String, ConfigError> {
     parse_document(text)?;
     let mut doc: DocumentMut = text.parse().map_err(|err: toml_edit::TomlError| {
         ConfigError::new(ConfigReason::Syntax, err.to_string())
     })?;
+    let Some(slot) = slot else {
+        if let Some(nginx) = doc.get_mut("nginx").and_then(Item::as_table_like_mut) {
+            nginx.remove("slot");
+        }
+        return Ok(doc.to_string());
+    };
     let nginx = doc
         .entry("nginx")
         .or_insert_with(toml_edit::table)
@@ -656,25 +662,32 @@ mod tests {
 
     #[test]
     fn choosing_the_nginx_slot_keeps_the_rest_of_the_file() {
-        let text = with_nginx_slot(DEFAULT_APP_TOML, slot("1.31")).unwrap();
+        let text = with_nginx_slot(DEFAULT_APP_TOML, Some(slot("1.31"))).unwrap();
         assert_eq!(
             AppConfig::parse(&text).unwrap().nginx.slot,
             Some(slot("1.31"))
         );
         assert!(text.contains("# http_port = 80"), "{text}");
         assert!(text.contains("# [php.\"8.4\"]"), "{text}");
+        assert_eq!(with_nginx_slot(&text, None).unwrap(), DEFAULT_APP_TOML);
 
         let text = "[nginx]\nslot = \"1.30\" # pinned\nhttp_port = 8080\n";
         assert_eq!(
-            with_nginx_slot(text, slot("1.31")).unwrap(),
+            with_nginx_slot(text, Some(slot("1.31"))).unwrap(),
             "[nginx]\nslot = \"1.31\" # pinned\nhttp_port = 8080\n"
         );
+        assert_eq!(
+            with_nginx_slot(text, None).unwrap(),
+            "[nginx]\nhttp_port = 8080\n"
+        );
 
-        let text = with_nginx_slot("[php.\"8.4\"]\nhold = true\n", slot("1.30")).unwrap();
+        let php = "[php.\"8.4\"]\nhold = true\n";
+        assert_eq!(with_nginx_slot(php, None).unwrap(), php);
+        let text = with_nginx_slot(php, Some(slot("1.30"))).unwrap();
         let config = AppConfig::parse(&text).unwrap();
         assert_eq!(config.nginx.slot, Some(slot("1.30")));
         assert!(config.php_settings(slot("8.4")).hold);
 
-        assert!(with_nginx_slot("[nginx", slot("1.30")).is_err());
+        assert!(with_nginx_slot("[nginx", Some(slot("1.30"))).is_err());
     }
 }
