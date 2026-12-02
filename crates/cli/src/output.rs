@@ -41,6 +41,14 @@ fn tool_name(tool: Tool) -> &'static str {
     }
 }
 
+/// The tool's word in commands and folders: `ochre php`, `bin/php/`.
+fn tool_command(tool: Tool) -> &'static str {
+    match tool {
+        Tool::Php => "php",
+        Tool::Nginx => "nginx",
+    }
+}
+
 /// The one place an agent error code becomes a sentence.
 pub fn describe(error: &ErrorBody) -> String {
     let param = |key: &str| param_text(&error.params, key);
@@ -55,7 +63,6 @@ pub fn describe(error: &ErrorBody) -> String {
             format!("the agent does not know the method '{}'", param("method"))
         }
         ErrorCode::InvalidParams => match param("reason").as_str() {
-            "tool_not_supported" => format!("{} versions cannot be managed yet", tool()),
             "invalid_version" => format!(
                 "'{}' is not a version: give one like 8.4 or 8.4.29",
                 param("version")
@@ -76,6 +83,11 @@ pub fn describe(error: &ErrorBody) -> String {
         ErrorCode::VcRuntimeMissing => format!(
             "{} cannot start: the Visual C++ runtime is missing",
             param("path")
+        ),
+        ErrorCode::BinaryNotFound if has("tool") => format!(
+            "{} is not installed: ochre {} install",
+            tool(),
+            param("tool")
         ),
         ErrorCode::BinaryNotFound => format!("{} does not exist", param("path")),
         ErrorCode::ConfigInvalid => config_problem(error, &param),
@@ -182,7 +194,7 @@ fn config_problem(error: &ErrorBody, param: &dyn Fn(&str) -> String) -> String {
         "missing_key" => format!("missing key '{key}'"),
         "invalid_value" if has("key") => format!("invalid value for '{key}'"),
         "key_removed" => format!(
-            "'{key}' is no longer used, since Ochre installs PHP itself (ochre php install); remove it"
+            "'{key}' is no longer used, since Ochre installs PHP and nginx itself (ochre php install, ochre nginx install); remove it"
         ),
         _ => "invalid content".to_owned(),
     };
@@ -275,7 +287,20 @@ pub fn status_table(services: &[ServiceStatus], now: SystemTime) -> String {
             uptime(status, now),
         ]);
     }
-    table(&rows)
+    let mut out = table(&rows);
+    for status in services {
+        if let Some(error) = &status.error {
+            out.push_str(&format!("{}: {}\n", status.service, describe(error)));
+        }
+        for warning in &status.warnings {
+            out.push_str(&format!(
+                "warning: {}: {}\n",
+                status.service,
+                describe_warning(warning)
+            ));
+        }
+    }
+    out
 }
 
 pub fn describe_warning(warning: &Warning) -> String {
@@ -331,10 +356,13 @@ fn date(rfc3339: &str) -> &str {
     rfc3339.get(..10).unwrap_or(rfc3339)
 }
 
-pub fn slot_list(list: &SlotList) -> String {
+pub fn slot_list(tool: Tool, list: &SlotList) -> String {
     let mut out = String::new();
     if list.slots.is_empty() {
-        out.push_str("No PHP version is installed. Install one with: ochre php install 8.4\n");
+        out.push_str(match tool {
+            Tool::Php => "No PHP version is installed. Install one with: ochre php install 8.4\n",
+            Tool::Nginx => "No nginx version is installed. Install one with: ochre nginx install\n",
+        });
     } else {
         let mut rows = vec![header(&[
             "VERSION", "ACTIVE", "PATCHES", "PREVIOUS", "USED BY",
@@ -388,7 +416,7 @@ pub fn slot_list(list: &SlotList) -> String {
     for found in &list.unidentified {
         out.push_str(&format!(
             "not recognised: bin/{}/{}: {}\n",
-            tool_folder(found.tool),
+            tool_command(found.tool),
             found.folder,
             describe(&found.error)
         ));
@@ -396,11 +424,14 @@ pub fn slot_list(list: &SlotList) -> String {
     out
 }
 
-fn tool_folder(tool: Tool) -> &'static str {
-    match tool {
-        Tool::Php => "php",
-        Tool::Nginx => "nginx",
-    }
+/// nginx's branches: an even minor (1.30) is stable, an odd one mainline.
+fn nginx_branch(slot: &str) -> &'static str {
+    let even = slot
+        .rsplit('.')
+        .next()
+        .and_then(|minor| minor.parse::<u32>().ok())
+        .is_some_and(|minor| minor % 2 == 0);
+    if even { "stable" } else { "mainline" }
 }
 
 fn support_text(available: &Available, slot: &str) -> String {
@@ -409,6 +440,8 @@ fn support_text(available: &Available, slot: &str) -> String {
         Some(branch) => {
             let date = branch.date.as_deref().unwrap_or("?");
             match branch.support.as_str() {
+                "active" if available.tool == Tool::Nginx => nginx_branch(slot).to_owned(),
+                "unsupported" => format!("{}, no fixes", nginx_branch(slot)),
                 "active" => "active".to_owned(),
                 "security_only" => format!("security fixes until {date}"),
                 "end_of_life" => format!("end of life since {date}"),
@@ -478,8 +511,11 @@ pub fn updated(result: &SlotUpdated) -> String {
     let mut text = match (&result.from, result.updated) {
         (_, false) => format!("{tool} {} is up to date ({}).\n", result.slot, result.to),
         (Some(from), true) => format!(
-            "Updated {tool} {} from {from} to {}. {from} stays installed for 7 days: ochre php rollback {}\n",
-            result.slot, result.to, result.slot
+            "Updated {tool} {} from {from} to {}. {from} stays installed for 7 days: ochre {} rollback {}\n",
+            result.slot,
+            result.to,
+            tool_command(result.tool),
+            result.slot
         ),
         (None, true) => format!("Updated {tool} {} to {}.\n", result.slot, result.to),
     };
@@ -514,14 +550,14 @@ pub fn rescanned(result: &Rescanned) -> String {
             "Registered {} {} from bin/{}/{}.\n",
             tool_name(found.tool),
             found.version,
-            tool_folder(found.tool),
+            tool_command(found.tool),
             found.folder
         ));
     }
     for found in &result.unidentified {
         out.push_str(&format!(
             "not recognised: bin/{}/{}: {}\n",
-            tool_folder(found.tool),
+            tool_command(found.tool),
             found.folder,
             describe(&found.error)
         ));
@@ -639,6 +675,40 @@ mod tests {
             describe(&error),
             "'latest' is not a version: give one like 8.4 or 8.4.29"
         );
+    }
+
+    #[test]
+    fn status_names_what_keeps_nginx_from_its_port_or_from_running() {
+        let now = ochre_core::time::parse_rfc3339("2026-11-30T01:02:03Z").unwrap();
+        let mut nginx = status("nginx", ServiceState::Running, Some(77));
+        nginx.port = 15080;
+        nginx.warnings = vec![
+            Warning::new(WarningCode::PortInUse)
+                .with("port", 80)
+                .with("pid", 4120)
+                .with("process", "httpd.exe"),
+        ];
+        let table = status_table(&[nginx], now);
+        assert!(
+            table.ends_with(
+                "warning: nginx: port 80 is held by httpd.exe (PID 4120), so a fallback port is used\n"
+            ),
+            "{table}"
+        );
+
+        let mut missing = status("nginx", ServiceState::Stopped, None);
+        missing.error = Some(ErrorBody::new(ErrorCode::BinaryNotFound).with("tool", "nginx"));
+        let table = status_table(&[missing], now);
+        assert!(
+            table.ends_with("nginx: nginx is not installed: ochre nginx install\n"),
+            "{table}"
+        );
+    }
+
+    #[test]
+    fn nginx_branches_are_stable_or_mainline() {
+        assert_eq!(nginx_branch("1.30"), "stable");
+        assert_eq!(nginx_branch("1.31"), "mainline");
     }
 
     #[test]

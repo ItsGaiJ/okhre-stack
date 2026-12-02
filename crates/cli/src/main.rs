@@ -5,7 +5,7 @@
 
 mod client;
 mod output;
-mod php;
+mod slots;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -16,7 +16,7 @@ use ochre_core::layout::{Layout, agent_root};
 use ochre_platform::launch::ProcessWatch;
 use ochre_proto::{
     Call, DEFAULT_TAIL_LINES, Event, LogLines, LogsTail, Restarted, ServiceStatus, Started,
-    Stopped, Subscribe, Target, Topic,
+    Stopped, Subscribe, Target, Tool, Topic,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -68,7 +68,10 @@ enum Command {
     },
     /// Install, update and remove PHP versions
     #[command(subcommand)]
-    Php(php::PhpCommand),
+    Php(slots::SlotCommand),
+    /// Install, update and remove nginx versions
+    #[command(subcommand)]
+    Nginx(slots::SlotCommand),
     /// Register the builds placed under bin/ by hand
     Rescan {
         /// Print the agent's raw result as JSON
@@ -217,8 +220,9 @@ async fn run(command: Command) -> Result<ExitCode, Failure> {
             follow,
             json,
         } => logs(service, lines, follow, json).await,
-        Command::Php(command) => php::run(command).await,
-        Command::Rescan { json } => php::rescan(json).await,
+        Command::Php(command) => slots::run(Tool::Php, command).await,
+        Command::Nginx(command) => slots::run(Tool::Nginx, command).await,
+        Command::Rescan { json } => slots::rescan(json).await,
     }
 }
 

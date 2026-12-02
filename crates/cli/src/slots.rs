@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `ochre php …` and `ochre rescan`.
+//! `ochre php …`, `ochre nginx …` and `ochre rescan`.
 
 use std::io::IsTerminal;
 use std::process::ExitCode;
@@ -13,14 +13,14 @@ use serde_json::Value;
 use crate::{Failure, client, output, parse, print_json};
 
 #[derive(Debug, Subcommand)]
-pub enum PhpCommand {
-    /// Show the installed PHP versions
+pub enum SlotCommand {
+    /// Show the installed versions
     List {
         /// Print the agent's raw result as JSON
         #[arg(long)]
         json: bool,
     },
-    /// Show the PHP versions php.net offers
+    /// Show the versions the publisher offers (php.net, nginx on GitHub)
     Available {
         /// List every patch, not only the newest of each version
         #[arg(long)]
@@ -29,10 +29,11 @@ pub enum PhpCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Download and install PHP: 8.4 (its newest patch) or 8.4.29
+    /// Download and install a version: 8.4 or 1.30 (its newest patch), an
+    /// exact 8.4.29, or none for the newest stable
     Install {
-        version: String,
-        /// Accept a build php.net publishes no checksum for
+        version: Option<String>,
+        /// Accept a build published without a checksum
         #[arg(long)]
         unverified: bool,
         /// Print the agent's raw result as JSON, without a progress line
@@ -42,7 +43,7 @@ pub enum PhpCommand {
     /// Install the newest patch of a version and switch to it
     Update {
         slot: String,
-        /// Accept a build php.net publishes no checksum for
+        /// Accept a build published without a checksum
         #[arg(long)]
         unverified: bool,
         /// Print the agent's raw result as JSON, without a progress line
@@ -65,42 +66,41 @@ pub enum PhpCommand {
     },
 }
 
-fn slot_params(slot: String, unverified: bool) -> SlotParams {
-    SlotParams {
-        tool: Tool::Php,
+pub async fn run(tool: Tool, command: SlotCommand) -> Result<ExitCode, Failure> {
+    let slot_params = |slot, unverified| SlotParams {
+        tool,
         slot,
         unverified,
-    }
-}
-
-pub async fn run(command: PhpCommand) -> Result<ExitCode, Failure> {
+    };
     match command {
-        PhpCommand::List { json } => {
-            let call = Call::SlotList(ToolParams { tool: Tool::Php });
+        SlotCommand::List { json } => {
+            let call = Call::SlotList(ToolParams { tool });
             let value = client::connect().await?.call(call).await?;
-            show(json, value, |value| Ok(output::slot_list(&parse(value)?)))?;
+            show(json, value, |value| {
+                Ok(output::slot_list(tool, &parse(value)?))
+            })?;
         }
-        PhpCommand::Available { all, json } => {
-            let call = Call::SlotAvailable(ToolParams { tool: Tool::Php });
+        SlotCommand::Available { all, json } => {
+            let call = Call::SlotAvailable(ToolParams { tool });
             let value = client::connect().await?.call(call).await?;
             show(json, value, |value| {
                 Ok(output::available(&parse(value)?, all))
             })?;
         }
-        PhpCommand::Install {
+        SlotCommand::Install {
             version,
             unverified,
             json,
         } => {
             let call = Call::SlotInstall(SlotInstall {
-                tool: Tool::Php,
-                version: Some(version),
+                tool,
+                version,
                 unverified,
             });
             let value = with_progress(call, json).await?;
             show(json, value, |value| Ok(output::installed(&parse(value)?)))?;
         }
-        PhpCommand::Update {
+        SlotCommand::Update {
             slot,
             unverified,
             json,
@@ -109,12 +109,12 @@ pub async fn run(command: PhpCommand) -> Result<ExitCode, Failure> {
             let value = with_progress(call, json).await?;
             show(json, value, |value| Ok(output::updated(&parse(value)?)))?;
         }
-        PhpCommand::Rollback { slot, json } => {
+        SlotCommand::Rollback { slot, json } => {
             let call = Call::SlotRollback(slot_params(slot, false));
             let value = client::connect().await?.call(call).await?;
             show(json, value, |value| Ok(output::rolled_back(&parse(value)?)))?;
         }
-        PhpCommand::Remove { slot, json } => {
+        SlotCommand::Remove { slot, json } => {
             let call = Call::SlotRemove(slot_params(slot, false));
             let value = client::connect().await?.call(call).await?;
             show(json, value, |value| Ok(output::removed(&parse(value)?)))?;
