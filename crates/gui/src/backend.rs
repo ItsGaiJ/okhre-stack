@@ -272,16 +272,9 @@ impl Backend {
                 self.refresh_slots(caller).await;
                 self.refresh_projects(caller).await;
             }
-            Event::SlotUpdateRolledBack {
-                tool,
-                slot,
-                from,
-                to,
-                ..
-            } => {
+            Event::SlotUpdateRolledBack { tool, from, to, .. } => {
                 self.agent.rolled_back = Some(RolledBack {
-                    title: tool_title(tool, &slot),
-                    to,
+                    title: tool_title(tool, &to),
                     from,
                 });
                 self.refresh_slots(caller).await;

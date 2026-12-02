@@ -12,9 +12,8 @@ use crate::view::NoticeView;
 /// An update that failed its health check, as the agent reported it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RolledBack {
+    /// The tool and the patch that did not start: `PHP 8.4.30`.
     pub title: String,
-    /// The patch that did not start.
-    pub to: String,
     /// The patch active again.
     pub from: String,
 }
@@ -80,7 +79,7 @@ fn candidates(facts: &Facts) -> Vec<NoticeView> {
     if let Some(rolled) = facts.rolled_back {
         out.push(NoticeView::new(
             "slot_rolled_back",
-            &format!("{} {}", rolled.title, rolled.to),
+            &rolled.title,
             &rolled.from,
         ));
     }
@@ -187,8 +186,7 @@ mod tests {
     fn leftovers_and_rollbacks_have_their_own_notice() {
         let extra = hosts(&[], &["old.test"]);
         let rolled = RolledBack {
-            title: "PHP 8.4".to_owned(),
-            to: "8.4.30".to_owned(),
+            title: "PHP 8.4.30".to_owned(),
             from: "8.4.29".to_owned(),
         };
         let trusted = tls(true);
@@ -210,7 +208,7 @@ mod tests {
                 notice.first.as_str(),
                 notice.second.as_str()
             ),
-            ("slot_rolled_back", "PHP 8.4 8.4.30", "8.4.29")
+            ("slot_rolled_back", "PHP 8.4.30", "8.4.29")
         );
     }
 }
