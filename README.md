@@ -28,14 +28,17 @@ What works today:
   holding 80 (`httpd.exe`, or Windows' `http.sys`); 80 is tried again at every nginx start.
 - A per-user named pipe speaking newline-delimited JSON, and the `ochre` command-line
   client on top of it.
-- A small Slint window (`ochre-gui`) with its own title bar: an overview of what runs, a
-  Services page to switch services on and off and restart them (as a list or as cards, with
-  a log panel under the list), a Logs page that follows nginx or a whole PHP pool with each
-  line tagged by its process, and a button to start the agent. Sidebar or top bar, English
+- A small Slint window (`ochre-gui`) with its own title bar: an overview of what runs and
+  which sites answer; a Sites page to add, edit, switch on and off, open and remove
+  projects; a Services page to switch services on and off and restart them (as a list or
+  as cards, with a log panel under the list), where installed versions that no enabled
+  site needs show as idle; a Logs page that follows nginx or a whole PHP
+  pool with each line tagged by its process; a Versions page to install, update, roll back
+  and remove PHP and nginx, and to choose the nginx that serves every site; and a button
+  to start the agent. Sidebar or top bar, English
   and French, light and dark.
 
-Not there yet: projects in the GUI, MySQL and the
-other services, the tray icon.
+Not there yet: MySQL and the other services, the tray icon.
 
 ## Requirements
 
@@ -68,13 +71,13 @@ D:\ochre-dev\
 
 ```toml
 [nginx]
-slot = "1.30"             # optional; default: the highest installed nginx
+slot = "1.30"             # optional; default: the highest installed nginx. `ochre nginx use` sets it
 http_port = 80            # falls back to 15080 when 80 is taken
 https_port = 443          # falls back to 15443 when 443 is taken; used by projects with tls
 
 [php."8.4"]               # optional, only to change the defaults
 instances = 3             # php-cgi processes behind nginx
-max_requests = 0          # 0: never recycle
+max_requests = 0          # 0: never recycle; a change applies when the pool restarts
 hold = false              # true: `ochre php update` leaves 8.4 alone
 ```
 
@@ -181,7 +184,8 @@ cargo build --workspace
 | `ochre php update <8.4> [--unverified]` | Installs the newest patch and switches to it; rolls back when it does not start. The old patch stays 7 days. |
 | `ochre php rollback <8.4>` | Switches back to the patch active before the last update. |
 | `ochre php remove <8.4>` | Uninstalls a version no enabled project uses; folders placed by hand are left on disk. |
-| `ochre nginx list \| available \| install \| update \| rollback \| remove` | The same for nginx, from its GitHub releases. Slots are nginx's branches: 1.30 stable (even), 1.31 mainline (odd). `install` without a version takes the newest stable; older branches get a warning. |
+| `ochre nginx list \| available \| install \| update \| rollback \| remove` | The same for nginx, from its GitHub releases. Slots are nginx's branches: 1.30 stable (even), 1.31 mainline (odd). `install` without a version takes the newest stable; older branches get a warning. `list` marks the version that runs as `(in use)`. |
+| `ochre nginx use <slot> [--json]` | One nginx serves every project: this sets `[nginx] slot` in `etc\app.toml` (comments kept) and restarts nginx from that version. |
 | `ochre rescan [--json]` | Registers builds copied into `bin\php\` or `bin\nginx\` by hand. |
 
 The root can also come from the `OCHRE_ROOT` environment variable. Exit codes:
@@ -193,7 +197,24 @@ why; for a broken `app.toml`, with the file, the line and the key.
 
 `.\target\debug\ochre-gui.exe` opens the window. It connects to the running agent, or
 offers to start it (the agent then reads its root from `OCHRE_ROOT` or its own folder).
-Closing the window leaves the agent and its services running. The window's own settings
+Closing the window leaves the agent and its services running.
+
+*Add site* on the Sites page opens a form: choose the site's folder with *Browse…* (or
+type its path and press Enter), and the rest is filled in from the folder (name, preset,
+web root, PHP version, domains, HTTPS), every field editable. Problems show under the
+field they are about. When a saved site has domains missing from the hosts file, the
+window offers *Update hosts*, which starts `ochre-helper.exe` through the UAC prompt like
+`ochre hosts sync`. A bar at the top shows one thing at a time, the most important first:
+the hosts file out of date (*Update hosts*), Ochre's CA not trusted (*Trust*, like `ochre
+tls trust`), a setting that needs a restart (*Restart*), or an update rolled back. *Open*
+goes to the site's first domain once the hosts file has it, else to
+`http://localhost:<port>`. The Versions page checks for new versions only when asked
+(*Check for new versions*), says what each install, update, rollback or removal did, and
+asks before installing a build with no published checksum. The nginx that serves every
+site is marked *in use*; *Use this version* on another one does what `ochre nginx use`
+does.
+
+The window's own settings
 (language, appearance, navigation, list or cards, advanced) are kept per Windows user in
 `%APPDATA%\Ochre Stack\gui.toml`. Outside the root folder, Ochre writes only that file,
 the hosts file's block and its CA in the current user's certificate store.
