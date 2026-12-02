@@ -236,6 +236,26 @@ component GroupRow inherits VerticalLayout {
         }
     }
 
+    // In line with the title.
+    if root.group.error.code != "" || root.group.warnings.length > 0: VerticalLayout {
+        padding-left: root.advanced ? 46px : 22px;
+        padding-right: 6px;
+        padding-bottom: 6px;
+        spacing: 2px;
+        if root.group.error.code != "": Text {
+            text: Texts.notice-text(root.group.error);
+            color: Theme.bad;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+        for warning in root.group.warnings: Text {
+            text: Texts.notice-text(warning);
+            color: Theme.warn;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+    }
+
     if root.expandable && root.group.expanded: Rectangle {
         Rectangle {
             x: 14px;
@@ -316,9 +336,10 @@ component Card inherits Rectangle {
 
         HorizontalLayout {
             spacing: 8px;
+            // A card has room for one line: what stops the service comes first.
             Text {
-                text: Texts.group-state(root.group) + (root.group.restarts > 0 ? "  ·  " + Texts.restarts(root.group.restarts) : "");
-                color: Theme.text-2;
+                text: root.group.error.code != "" ? Texts.notice-text(root.group.error) : root.group.warnings.length > 0 ? Texts.notice-text(root.group.warnings[0]) : Texts.group-state(root.group) + (root.group.restarts > 0 ? "  ·  " + Texts.restarts(root.group.restarts) : "");
+                color: root.group.error.code != "" ? Theme.bad : root.group.warnings.length > 0 ? Theme.warn : Theme.text-2;
                 font-size: Theme.font-small;
                 horizontal-stretch: 1;
                 overflow: elide;

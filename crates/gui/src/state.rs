@@ -7,7 +7,7 @@
 use std::collections::{HashSet, VecDeque};
 
 use ochre_core::time::parse_rfc3339;
-use ochre_proto::{ServiceState, ServiceStatus};
+use ochre_proto::{ErrorBody, ServiceState, ServiceStatus, Warning};
 
 /// Log entries kept for the followed service or pool, all members together.
 pub const LOG_ENTRIES: usize = 500;
@@ -48,6 +48,9 @@ pub struct GroupView {
     pub ports: (u16, u16),
     pub expanded: bool,
     pub members: Vec<MemberView>,
+    /// Why it cannot run, such as an nginx that is not installed.
+    pub error: Option<ErrorBody>,
+    pub warnings: Vec<Warning>,
 }
 
 /// What the Overview page shows.
@@ -315,20 +318,31 @@ impl State {
                 restarts: status.restarts,
             };
             let key = status.group.as_deref().unwrap_or(&status.service);
-            match groups.iter_mut().find(|group| group.name == key) {
-                Some(group) => group.members.push(member),
-                None => groups.push(GroupView {
-                    name: key.to_owned(),
-                    title: title(key),
-                    pool: status.group.is_some(),
-                    running: 0,
-                    tone: Tone::Off,
-                    restarts: 0,
-                    ports: (0, 0),
-                    expanded: self.expanded.contains(key),
-                    members: vec![member],
-                }),
+            let at = match groups.iter().position(|group| group.name == key) {
+                Some(at) => at,
+                None => {
+                    groups.push(GroupView {
+                        name: key.to_owned(),
+                        title: title(key),
+                        pool: status.group.is_some(),
+                        running: 0,
+                        tone: Tone::Off,
+                        restarts: 0,
+                        ports: (0, 0),
+                        expanded: self.expanded.contains(key),
+                        members: Vec::new(),
+                        error: None,
+                        warnings: Vec::new(),
+                    });
+                    groups.len() - 1
+                }
+            };
+            let group = &mut groups[at];
+            group.members.push(member);
+            if group.error.is_none() {
+                group.error.clone_from(&status.error);
             }
+            group.warnings.extend(status.warnings.iter().cloned());
         }
         for group in &mut groups {
             group.running = group
@@ -336,7 +350,11 @@ impl State {
                 .iter()
                 .filter(|member| member.state == ServiceState::Running)
                 .count();
-            group.tone = group_tone(&group.members);
+            group.tone = if group.error.is_some() {
+                Tone::Bad
+            } else {
+                group_tone(&group.members)
+            };
             group.restarts = group.members.iter().map(|member| member.restarts).sum();
             let ports = group.members.iter().map(|member| member.port);
             group.ports = (ports.clone().min().unwrap_or(0), ports.max().unwrap_or(0));

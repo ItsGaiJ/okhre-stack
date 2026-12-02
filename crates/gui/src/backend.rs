@@ -10,9 +10,9 @@ use ochre_core::layout::{Layout, agent_root};
 use ochre_proto::client::{Caller, Client, ClientError};
 use ochre_proto::{
     Call, ErrorBody, ErrorCode, Event, Hello, LogLines, LogsTail, PROTOCOL_VERSION, ServiceStatus,
-    Subscribe, Target, Topic,
+    Subscribe, Target, Topic, Warning, WarningCode,
 };
-use serde_json::Value;
+use serde_json::{Map, Value};
 use tokio::sync::mpsc;
 
 use crate::state::{State, without_stamp};
@@ -363,13 +363,40 @@ fn notice(err: &ClientError) -> NoticeView {
     }
 }
 
-/// Picks the parameters each code's sentence uses (see `ui/texts.slint`).
-fn agent_notice(body: &ErrorBody) -> NoticeView {
-    let param = |key: &str| match body.params.get(key) {
+fn param_text(params: &Map<String, Value>, key: &str) -> String {
+    match params.get(key) {
         Some(Value::String(text)) => text.clone(),
         Some(other) => other.to_string(),
         None => String::new(),
+    }
+}
+
+/// `port_in_use` as a sentence of `ui/texts.slint`; the other warnings do
+/// not come with a service's status.
+pub fn warning_notice(warning: &Warning) -> NoticeView {
+    let param = |key: &str| param_text(&warning.params, key);
+    let code = match warning.code {
+        WarningCode::PortInUse => match param("process").as_str() {
+            "System" => "port_in_use_http_sys",
+            "" => "port_in_use_unknown",
+            _ => "port_in_use",
+        }
+        .to_owned(),
+        _ => serde_json::to_value(warning.code)
+            .ok()
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .unwrap_or_default(),
     };
+    NoticeView {
+        code,
+        first: param("port"),
+        second: param("process"),
+    }
+}
+
+/// Picks the parameters each code's sentence uses (see `ui/texts.slint`).
+pub fn agent_notice(body: &ErrorBody) -> NoticeView {
+    let param = |key: &str| param_text(&body.params, key);
     let (first, second) = match body.code {
         ErrorCode::UnknownMethod => (param("method"), String::new()),
         ErrorCode::InvalidParams | ErrorCode::InternalError => (param("detail"), String::new()),
@@ -378,6 +405,9 @@ fn agent_notice(body: &ErrorBody) -> NoticeView {
         }
         ErrorCode::PortUnavailable => (param("service"), param("tried")),
         ErrorCode::NginxConfigInvalid => (param("output"), String::new()),
+        ErrorCode::BinaryNotFound if body.params.contains_key("tool") => {
+            (param("tool"), String::new())
+        }
         ErrorCode::VcRuntimeMissing | ErrorCode::BinaryNotFound => (param("path"), String::new()),
         ErrorCode::ProtocolMismatch | ErrorCode::AgentAlreadyRunning => {
             (String::new(), String::new())
@@ -429,6 +459,9 @@ fn agent_notice(body: &ErrorBody) -> NoticeView {
     if body.code == ErrorCode::ConfigInvalid {
         code = format!("{code}_{}", param("reason"));
     }
+    if body.code == ErrorCode::BinaryNotFound && body.params.contains_key("tool") {
+        code.push_str("_tool");
+    }
     NoticeView {
         code,
         first,
@@ -467,6 +500,35 @@ mod tests {
         assert_eq!(view.code, "port_unavailable");
         assert_eq!(view.first, "php84-2");
         assert_eq!(view.second, "[15841,25841]");
+    }
+
+    #[test]
+    fn a_missing_tool_and_a_taken_port_have_their_own_sentences() {
+        let body = ErrorBody::new(ErrorCode::BinaryNotFound).with("tool", "nginx");
+        let view = agent_notice(&body);
+        assert_eq!(
+            (view.code.as_str(), view.first.as_str()),
+            ("binary_not_found_tool", "nginx")
+        );
+
+        let taken = |process: Option<&str>| {
+            let mut warning = Warning::new(WarningCode::PortInUse).with("port", 80);
+            if let Some(process) = process {
+                warning = warning.with("pid", 4).with("process", process);
+            }
+            warning_notice(&warning)
+        };
+        let view = taken(Some("httpd.exe"));
+        assert_eq!(
+            (
+                view.code.as_str(),
+                view.first.as_str(),
+                view.second.as_str()
+            ),
+            ("port_in_use", "80", "httpd.exe")
+        );
+        assert_eq!(taken(Some("System")).code, "port_in_use_http_sys");
+        assert_eq!(taken(None).code, "port_in_use_unknown");
     }
 
     #[test]

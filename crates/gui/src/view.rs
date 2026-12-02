@@ -8,6 +8,7 @@ use std::rc::Rc;
 use ochre_proto::ServiceState;
 use slint::{Model, ModelRc, SharedString, VecModel};
 
+use crate::backend::{agent_notice, warning_notice};
 use crate::state::{
     GroupView, LOG_ENTRIES, LogChange, LogKind, LogRow, MemberView, Summary, Tone, is_on,
     member_number,
@@ -92,13 +93,15 @@ impl Ui {
     }
 
     pub fn notice(&self, notice: NoticeView) {
-        self.apply(move |window| {
-            window.set_notice(ui::Notice {
-                code: notice.code.into(),
-                first: notice.first.into(),
-                second: notice.second.into(),
-            });
-        });
+        self.apply(move |window| window.set_notice(ui_notice(notice)));
+    }
+}
+
+fn ui_notice(notice: NoticeView) -> ui::Notice {
+    ui::Notice {
+        code: notice.code.into(),
+        first: notice.first.into(),
+        second: notice.second.into(),
     }
 }
 
@@ -168,6 +171,17 @@ fn group(view: &GroupView) -> ui::Group {
         port_high: i32::from(view.ports.1),
         expanded: view.expanded,
         members: ModelRc::from(Rc::new(VecModel::from(members))),
+        error: view
+            .error
+            .as_ref()
+            .map(|error| ui_notice(agent_notice(error)))
+            .unwrap_or_default(),
+        warnings: ModelRc::from(Rc::new(VecModel::from(
+            view.warnings
+                .iter()
+                .map(|warning| ui_notice(warning_notice(warning)))
+                .collect::<Vec<_>>(),
+        ))),
     }
 }
 

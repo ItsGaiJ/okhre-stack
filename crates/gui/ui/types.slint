@@ -19,6 +19,14 @@ export struct Member {
     restarts: int,
 }
 
+// An error to show: an agent error code or one of the GUI's own codes
+// (agent_start_failed, connection_failed), with up to two parameters.
+export struct Notice {
+    code: string,
+    first: string,
+    second: string,
+}
+
 export struct Group {
     name: string,
     title: string,
@@ -33,6 +41,9 @@ export struct Group {
     port-high: int,
     expanded: bool,
     members: [Member],
+    // Why it cannot run; an empty code when nothing stops it.
+    error: Notice,
+    warnings: [Notice],
 }
 
 export struct Summary {
@@ -52,10 +63,3 @@ export struct LogRow {
     text: string,
 }
 
-// An error to show: an agent error code or one of the GUI's own codes
-// (agent_start_failed, connection_failed), with up to two parameters.
-export struct Notice {
-    code: string,
-    first: string,
-    second: string,
-}

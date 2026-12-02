@@ -77,6 +77,18 @@ export global Texts {
         if notice.code == "binary_not_found" {
             return @tr("{} does not exist.", notice.first);
         }
+        if notice.code == "binary_not_found_tool" {
+            return @tr("{0} is not installed. Install it with: ochre {0} install", notice.first);
+        }
+        if notice.code == "port_in_use" {
+            return @tr("Port {} is held by {}, so nginx uses a fallback port.", notice.first, notice.second);
+        }
+        if notice.code == "port_in_use_http_sys" {
+            return @tr("Port {} is held by Windows' http.sys (IIS or a Windows service), so nginx uses a fallback port.", notice.first);
+        }
+        if notice.code == "port_in_use_unknown" {
+            return @tr("Port {} is held by another program, so nginx uses a fallback port.", notice.first);
+        }
         if notice.code == "config_invalid_missing" {
             return @tr("The configuration file {} does not exist.", notice.first);
         }
@@ -96,7 +108,7 @@ export global Texts {
             return @tr("{}: invalid value for {}.", notice.first, notice.second);
         }
         if notice.code == "config_invalid_key_removed" {
-            return @tr("{}: the key {} is no longer used, since Ochre installs PHP itself (ochre php install). Remove it.", notice.first, notice.second);
+            return @tr("{}: the key {} is no longer used, since Ochre installs PHP and nginx itself (ochre php install, ochre nginx install). Remove it.", notice.first, notice.second);
         }
         if notice.code == "pipe_owner_mismatch" {
             return @tr("The agent's pipe belongs to another Windows user; Ochre will not use it.");

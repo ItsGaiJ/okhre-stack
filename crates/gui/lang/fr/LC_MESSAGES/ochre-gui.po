@@ -126,6 +126,18 @@ msgstr "{} ne peut pas démarrer : le runtime Visual C++ est absent."
 msgid "{} does not exist."
 msgstr "{} n'existe pas."
 
+msgid "{0} is not installed. Install it with: ochre {0} install"
+msgstr "{0} n'est pas installé. Installez-le avec : ochre {0} install"
+
+msgid "Port {} is held by {}, so nginx uses a fallback port."
+msgstr "Le port {} est occupé par {}, nginx utilise donc un port de repli."
+
+msgid "Port {} is held by Windows' http.sys (IIS or a Windows service), so nginx uses a fallback port."
+msgstr "Le port {} est occupé par http.sys de Windows (IIS ou un service Windows), nginx utilise donc un port de repli."
+
+msgid "Port {} is held by another program, so nginx uses a fallback port."
+msgstr "Le port {} est occupé par un autre programme, nginx utilise donc un port de repli."
+
 msgid "The agent is already running."
 msgstr "L'agent est déjà lancé."
 
@@ -147,8 +159,8 @@ msgstr "{} : clé manquante {}."
 msgid "{}: invalid value for {}."
 msgstr "{} : valeur invalide pour {}."
 
-msgid "{}: the key {} is no longer used, since Ochre installs PHP itself (ochre php install). Remove it."
-msgstr "{} : la clé {} ne sert plus, car Ochre installe PHP lui-même (ochre php install). Supprimez-la."
+msgid "{}: the key {} is no longer used, since Ochre installs PHP and nginx itself (ochre php install, ochre nginx install). Remove it."
+msgstr "{} : la clé {} ne sert plus, car Ochre installe PHP et nginx lui-même (ochre php install, ochre nginx install). Supprimez-la."
 
 msgid "The agent's pipe belongs to another Windows user; Ochre will not use it."
 msgstr "Le canal de l'agent appartient à un autre utilisateur Windows ; Ochre ne l'utilise pas."
