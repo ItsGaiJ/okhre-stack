@@ -15,7 +15,7 @@ const NGINX_CONF: &str = include_str!("../../../templates/nginx/nginx.conf.j2");
 const UPSTREAM_CONF: &str = include_str!("../../../templates/nginx/upstream.conf.j2");
 
 /// Pieces the presets include; user presets may include them too.
-const PARTIALS: [(&str, &str); 4] = [
+const PARTIALS: [(&str, &str); 5] = [
     (
         "ochre/listen.j2",
         include_str!("../../../templates/nginx/ochre/listen.j2"),
@@ -31,6 +31,10 @@ const PARTIALS: [(&str, &str); 4] = [
     (
         "ochre/server.j2",
         include_str!("../../../templates/nginx/ochre/server.j2"),
+    ),
+    (
+        "ochre/redirect.j2",
+        include_str!("../../../templates/nginx/ochre/redirect.j2"),
     ),
 ];
 
@@ -248,12 +252,15 @@ impl<'a> Renderer<'a> {
         if let Some(port) = project.local_port {
             listeners.push(plain(port, String::new()));
         }
-        if !project.domains.is_empty() {
+        let https = self
+            .ports
+            .https
+            .filter(|_| certs::wants_certificate(project));
+        // With HTTPS, the domains' plain address only redirects to it.
+        if !project.domains.is_empty() && https.is_none() {
             listeners.push(plain(self.ports.http, project.domains.join(" ")));
         }
-        if let Some(port) = self.ports.https
-            && certs::wants_certificate(project)
-        {
+        if let Some(port) = https {
             listeners.push(context! {
                 address => address(port),
                 server_name => project.domains.join(" "),
@@ -278,7 +285,7 @@ impl<'a> Renderer<'a> {
             local_port => project.local_port,
             proxy_port => project.proxy_port,
         };
-        self.render_one(
+        let mut conf = self.render_one(
             &project.preset,
             context! {
                 root => &self.root,
@@ -295,7 +302,19 @@ impl<'a> Renderer<'a> {
                     php => snippet(snippets.php, "php.conf"),
                 },
             },
-        )
+        )?;
+        if let Some(port) = https {
+            conf.push('\n');
+            conf.push_str(&self.render_one(
+                "ochre/redirect.j2",
+                context! {
+                    address => address(self.ports.http),
+                    server_name => project.domains.join(" "),
+                    https_port => (port != 443).then_some(port),
+                },
+            )?);
+        }
+        Ok(conf)
     }
 
     fn render_one(&self, template: &str, ctx: Value) -> Result<String, RenderError> {
@@ -428,6 +447,25 @@ mod tests {
         let shop = shop();
         let conf = renderer.render_project(&shop, Snippets::default()).unwrap();
         assert_eq!(conf.matches("server {").count(), 3);
+        assert!(conf.ends_with(
+            "\nserver {
+    listen  127.0.0.1:80;
+    server_name  shop.test admin.shop.test;
+    return  302  https://$host:15443$request_uri;
+}
+"
+        ));
+        let on_443 = renderer_with(
+            &layout,
+            &[],
+            Ports {
+                http: 80,
+                https: Some(443),
+            },
+        )
+        .render_project(&shop, Snippets::default())
+        .unwrap();
+        assert!(on_443.contains("    return  302  https://$host$request_uri;\n"));
         assert!(conf.contains(
             "server {
     listen  127.0.0.1:15443 ssl;

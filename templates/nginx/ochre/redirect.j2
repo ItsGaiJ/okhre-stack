@@ -1,0 +1,6 @@
+{# SPDX-License-Identifier: GPL-3.0-or-later #}
+server {
+    listen  {{ address }};
+    server_name  {{ server_name }};
+    return  302  https://$host{% if https_port %}:{{ https_port }}{% endif %}$request_uri;
+}
