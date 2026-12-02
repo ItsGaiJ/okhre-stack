@@ -23,15 +23,14 @@ pub enum AgentError {
     PortUnavailable { service: String, tried: Vec<u16> },
     #[error("binary_not_found: {path}")]
     BinaryNotFound { path: String },
+    #[error("binary_not_found: no {tool} is installed")]
+    ToolNotInstalled { tool: Tool },
     #[error("vc_runtime_missing: {path}")]
     VcRuntimeMissing { path: String },
     #[error("agent_already_running")]
     AgentAlreadyRunning,
     #[error("config_invalid: {file}: {problem}")]
     ConfigInvalid { file: String, problem: ConfigError },
-    /// nginx gets its provider in Task 3.
-    #[error("invalid_params: {tool} slots are not supported yet")]
-    ToolNotSupported { tool: Tool },
     #[error("invalid_params: {input} is not a version")]
     InvalidVersion { input: String },
     #[error("slot_in_use: {tool} {slot} by {sites:?}")]
@@ -59,7 +58,7 @@ pub enum AgentError {
 }
 
 impl AgentError {
-    fn body(&self) -> ErrorBody {
+    pub fn body(&self) -> ErrorBody {
         match self {
             AgentError::ServiceNotFound { name } => {
                 ErrorBody::new(ErrorCode::ServiceNotFound).with("name", name.as_str())
@@ -74,6 +73,9 @@ impl AgentError {
             }
             AgentError::BinaryNotFound { path } => {
                 ErrorBody::new(ErrorCode::BinaryNotFound).with("path", path.as_str())
+            }
+            AgentError::ToolNotInstalled { tool } => {
+                ErrorBody::new(ErrorCode::BinaryNotFound).with("tool", tool.name())
             }
             AgentError::VcRuntimeMissing { path } => {
                 ErrorBody::new(ErrorCode::VcRuntimeMissing).with("path", path.as_str())
@@ -94,9 +96,6 @@ impl AgentError {
                 }
                 body
             }
-            AgentError::ToolNotSupported { tool } => ErrorBody::new(ErrorCode::InvalidParams)
-                .with("reason", "tool_not_supported")
-                .with("tool", tool.name()),
             AgentError::InvalidVersion { input } => ErrorBody::new(ErrorCode::InvalidParams)
                 .with("reason", "invalid_version")
                 .with("version", input.as_str()),
@@ -252,7 +251,7 @@ mod tests {
     fn config_problems_carry_where_they_are() {
         let problem = ochre_core::config::AppConfig::parse(
             "[nginx]
-path = \"n\"
+slot = \"1.30\"
 port = 1
 ",
         )

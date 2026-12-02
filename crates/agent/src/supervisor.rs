@@ -13,8 +13,10 @@ use ochre_core::nginx::{self, ConfFile, Upstream};
 use ochre_core::plan;
 use ochre_core::ports::{band_candidates, http_candidates, php_pool_port};
 use ochre_core::service::ServiceKind;
-use ochre_core::slots::Slots;
+use ochre_core::slots::{Slots, Tool};
+use ochre_core::time::rfc3339;
 use ochre_core::version::Slot;
+use ochre_proto::{Warning, WarningCode};
 use tokio::sync::broadcast;
 
 use crate::error::AgentError;
@@ -40,22 +42,36 @@ pub struct Supervisor {
     current: tokio::sync::Mutex<Current>,
     preflight: Preflight,
     slots: SlotStore,
+    /// The `binary_not_found` row shown in place of nginx when no nginx slot
+    /// is installed and sites exist.
+    missing_nginx: Mutex<Option<Snapshot>>,
 }
 
 /// What the running services were built from.
 struct Current {
     config: AppConfig,
     pools: BTreeMap<Slot, PhpPool>,
-    /// None when nginx is not configured; it then needs an agent restart.
+    sites: Vec<Site>,
+    /// None when no nginx slot is installed.
     nginx: Option<NginxRun>,
     member_ports: BTreeMap<String, u16>,
-    /// What is in `etc/nginx`, which nginx runs with.
-    nginx_files: Vec<ConfFile>,
 }
 
 struct NginxRun {
     dir: PathBuf,
+    /// `[nginx] http_port`; `http_port` is a fallback when it was taken.
+    preferred: u16,
     http_port: u16,
+    /// What is in `etc/nginx`, which nginx runs with.
+    files: Vec<ConfFile>,
+}
+
+/// What nginx's config is rendered from.
+struct NginxInputs<'a> {
+    config: &'a AppConfig,
+    pools: &'a [PhpPool],
+    member_ports: &'a BTreeMap<String, u16>,
+    sites: &'a [Site],
 }
 
 /// What a config and the installed slots ask to run.
@@ -81,7 +97,7 @@ impl Desired {
         Desired {
             pools,
             sites,
-            nginx_dir: config.nginx.path.as_ref().map(|path| layout.resolve(path)),
+            nginx_dir: plan::nginx_dir(layout, config, slots),
         }
     }
 }
@@ -119,55 +135,39 @@ impl Supervisor {
             }
         }
 
-        let mut nginx_run = None;
-        let mut files = Vec::new();
-        if let Some(dir) = desired.nginx_dir {
-            let http_port = assign_port(
-                plan::NGINX,
-                config.nginx.http_port,
-                &http_candidates(config.nginx.http_port),
-                &mut taken,
-                &ctx.events,
-            )
-            .await?;
-            files = nginx_files(
-                &layout,
-                &dir,
-                http_port,
-                &desired.pools,
-                &member_ports,
-                &desired.sites,
-            )?;
-            write_nginx_config(&layout, spawner, &dir, &files, false).await?;
-            let spec = plan::nginx_spec(&layout, &dir, http_port);
-            let graceful = GracefulStop::Command {
-                exe: spec.exe.clone(),
-                args: plan::nginx_signal_args(&layout, "quit"),
-            };
-            services.push((ServiceKind::Nginx, spawn_service(spec, graceful, &ctx)));
-            nginx_run = Some(NginxRun { dir, http_port });
-        } else {
-            tracing::info!("no [nginx] path in app.toml: nginx does not run");
-        }
-
-        Ok(Supervisor {
+        let supervisor = Supervisor {
             layout,
             ctx,
             services: Mutex::new(services),
             current: tokio::sync::Mutex::new(Current {
                 config,
-                pools: desired
-                    .pools
-                    .into_iter()
-                    .map(|pool| (pool.slot, pool))
-                    .collect(),
-                nginx: nginx_run,
+                pools: BTreeMap::new(),
+                sites: Vec::new(),
+                nginx: None,
                 member_ports,
-                nginx_files: files,
             }),
             preflight,
             slots,
-        })
+            missing_nginx: Mutex::new(None),
+        };
+        {
+            let mut current = supervisor.current.lock().await;
+            let inputs = NginxInputs {
+                config: &current.config,
+                pools: &desired.pools,
+                member_ports: &current.member_ports,
+                sites: &desired.sites,
+            };
+            let placed = supervisor.place_nginx(desired.nginx_dir, &inputs).await?;
+            current.nginx = placed;
+            current.pools = desired
+                .pools
+                .into_iter()
+                .map(|pool| (pool.slot, pool))
+                .collect();
+            current.sites = desired.sites;
+        }
+        Ok(supervisor)
     }
 
     fn services(&self) -> MutexGuard<'_, Vec<Entry>> {
@@ -182,8 +182,23 @@ impl Supervisor {
         self.ctx.events.subscribe()
     }
 
+    fn missing_nginx(&self) -> MutexGuard<'_, Option<Snapshot>> {
+        self.missing_nginx
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn nginx_handle(&self) -> Option<ServiceHandle> {
+        self.services()
+            .iter()
+            .find(|(kind, _)| *kind == ServiceKind::Nginx)
+            .map(|(_, s)| s.clone())
+    }
+
     pub fn status(&self) -> Vec<Snapshot> {
-        self.services().iter().map(|(_, s)| s.snapshot()).collect()
+        let mut status: Vec<Snapshot> = self.services().iter().map(|(_, s)| s.snapshot()).collect();
+        status.extend(self.missing_nginx().clone());
+        status
     }
 
     /// The config the running services were built from.
@@ -198,12 +213,16 @@ impl Supervisor {
             .await
     }
 
-    /// The first member of `group` that is not running, if any.
+    /// The first member of `group` (or the service of that name) that is not
+    /// running, if any.
     pub fn group_failure(&self, group: &str) -> Option<String> {
         self.services()
             .iter()
             .map(|(_, service)| service.snapshot())
-            .find(|s| s.group.as_deref() == Some(group) && s.state != ServiceState::Running)
+            .find(|s| {
+                (s.service == group || s.group.as_deref() == Some(group))
+                    && s.state != ServiceState::Running
+            })
             .map(|s| s.service)
     }
 
@@ -216,6 +235,9 @@ impl Supervisor {
             .cloned()
             .collect();
         if found.is_empty() {
+            if name == plan::NGINX && self.missing_nginx().is_some() {
+                return Err(AgentError::ToolNotInstalled { tool: Tool::Nginx });
+            }
             return Err(AgentError::ServiceNotFound {
                 name: name.to_owned(),
             });
@@ -238,6 +260,9 @@ impl Supervisor {
     /// services that were started; for a group or `all`, members already
     /// running are skipped rather than reported as errors.
     pub async fn start(&self, name: &str) -> anyhow::Result<Vec<String>> {
+        if name == ALL || name == plan::NGINX {
+            self.repick_nginx_port().await?;
+        }
         let targets = match self.resolve(name) {
             Ok(targets) => targets,
             Err(AgentError::ServiceNotFound { .. }) if name == ALL => return Ok(Vec::new()),
@@ -299,6 +324,159 @@ impl Supervisor {
         self.start(name).await
     }
 
+    /// A stopped nginx's port is picked again before it starts: its preferred
+    /// port when that is free again, a fallback when another program took the
+    /// port since. nginx is created again when the pick changed.
+    async fn repick_nginx_port(&self) -> anyhow::Result<()> {
+        let mut current = self.current.lock().await;
+        let Some(run) = &current.nginx else {
+            return Ok(());
+        };
+        if self.nginx_handle().is_some_and(|nginx| {
+            !matches!(
+                nginx.snapshot().state,
+                ServiceState::Stopped | ServiceState::Failed
+            )
+        }) {
+            return Ok(());
+        }
+        let taken: HashSet<u16> = current.member_ports.values().copied().collect();
+        let pick = ports::first_free(&http_candidates(run.preferred), &taken).await;
+        if pick.is_none_or(|port| port == run.http_port) {
+            return Ok(());
+        }
+        let dir = run.dir.clone();
+        self.remove_nginx().await;
+        let pools: Vec<PhpPool> = current.pools.values().cloned().collect();
+        let inputs = NginxInputs {
+            config: &current.config,
+            pools: &pools,
+            member_ports: &current.member_ports,
+            sites: &current.sites,
+        };
+        let placed = self.place_nginx(Some(dir), &inputs).await?;
+        current.nginx = placed;
+        Ok(())
+    }
+
+    /// Creates the nginx service from `dir`; nothing is started. Without a
+    /// `dir`, shows the `binary_not_found` row instead when sites exist.
+    async fn place_nginx(
+        &self,
+        dir: Option<PathBuf>,
+        inputs: &NginxInputs<'_>,
+    ) -> anyhow::Result<Option<NginxRun>> {
+        let preferred = inputs.config.nginx.http_port;
+        let Some(dir) = dir else {
+            let missing = !inputs.config.sites.is_empty();
+            if missing {
+                tracing::warn!("binary_not_found: no nginx is installed, sites are not served");
+            }
+            *self.missing_nginx() = missing.then(|| missing_nginx_row(preferred));
+            return Ok(None);
+        };
+        *self.missing_nginx() = None;
+        let mut taken: HashSet<u16> = inputs.member_ports.values().copied().collect();
+        let http_port = assign_port(
+            plan::NGINX,
+            preferred,
+            &http_candidates(preferred),
+            &mut taken,
+            &self.ctx.events,
+        )
+        .await?;
+        let files = nginx_files(
+            &self.layout,
+            &dir,
+            http_port,
+            inputs.pools,
+            inputs.member_ports,
+            inputs.sites,
+        )?;
+        write_nginx_config(&self.layout, self.ctx.spawner, &dir, &files, false).await?;
+        let spec = plan::nginx_spec(&self.layout, &dir, http_port);
+        let graceful = GracefulStop::Command {
+            exe: spec.exe.clone(),
+            args: plan::nginx_signal_args(&self.layout, "quit"),
+        };
+        let warnings = port_warning(preferred, http_port).into_iter().collect();
+        self.services().push((
+            ServiceKind::Nginx,
+            spawn_service(spec, graceful, warnings, &self.ctx),
+        ));
+        Ok(Some(NginxRun {
+            dir,
+            preferred,
+            http_port,
+            files,
+        }))
+    }
+
+    /// Stops nginx and forgets its service.
+    async fn remove_nginx(&self) {
+        if let Some(nginx) = self.nginx_handle() {
+            nginx.stop().await;
+            self.services()
+                .retain(|(kind, _)| *kind != ServiceKind::Nginx);
+            let _ = self
+                .ctx
+                .state
+                .send(StateUpdate::Removed(plan::NGINX.to_owned()));
+        }
+    }
+
+    /// Re-renders and reloads the running nginx; creates it again when its
+    /// slot, its active patch or `[nginx] http_port` changed.
+    async fn apply_nginx(
+        &self,
+        current: &mut Current,
+        dir: Option<PathBuf>,
+        inputs: &NginxInputs<'_>,
+    ) -> anyhow::Result<()> {
+        if let (Some(run), Some(dir)) = (&mut current.nginx, &dir)
+            && run.dir == *dir
+            && run.preferred == inputs.config.nginx.http_port
+        {
+            let nginx_running = self
+                .nginx_handle()
+                .is_some_and(|nginx| nginx.snapshot().state == ServiceState::Running);
+            let files = nginx_files(
+                &self.layout,
+                &run.dir,
+                run.http_port,
+                inputs.pools,
+                inputs.member_ports,
+                inputs.sites,
+            )?;
+            // Skips `nginx -t` and the reload, which are most of a reload's time.
+            if !(nginx_running && files == run.files) {
+                write_nginx_config(
+                    &self.layout,
+                    self.ctx.spawner,
+                    &run.dir,
+                    &files,
+                    nginx_running,
+                )
+                .await?;
+                run.files = files;
+            }
+            return Ok(());
+        }
+
+        self.remove_nginx().await;
+        current.nginx = None;
+        let placed = self.place_nginx(dir, inputs).await?;
+        current.nginx = placed;
+        if let Some(nginx) = self.nginx_handle() {
+            nginx
+                .start()
+                .await
+                .map_err(|err| service_error(&nginx, err))?;
+            nginx.settle(SETTLE_TIMEOUT).await;
+        }
+        Ok(())
+    }
+
     /// Applies a changed app.toml without stopping what keeps running.
     pub async fn reload(&self, config: AppConfig) -> anyhow::Result<()> {
         let mut current = self.current.lock().await;
@@ -313,9 +491,9 @@ impl Supervisor {
     }
 
     /// Starts new pool members, replaces the members of a pool whose active
-    /// patch changed (same ports), re-renders and reloads nginx, then stops
-    /// members that are gone. Changes to `[nginx]` or to a pool's
-    /// `max_requests` only take effect after an agent restart.
+    /// patch changed (same ports), re-renders and reloads nginx (or replaces
+    /// it), then stops members that are gone. A change of a pool's
+    /// `max_requests` only takes effect after an agent restart.
     async fn apply(&self, current: &mut Current, config: AppConfig) -> anyhow::Result<()> {
         let desired = Desired::new(&self.layout, &config, &self.slots.snapshot());
         warn_about_restart_only_changes(current, &config);
@@ -323,7 +501,7 @@ impl Supervisor {
         self.preflight
             .check(
                 &desired.pools,
-                current.nginx.as_ref().map(|run| run.dir.as_path()),
+                desired.nginx_dir.as_deref(),
                 self.ctx.spawner,
             )
             .await?;
@@ -407,31 +585,14 @@ impl Supervisor {
             .collect();
         let mut next_ports = current.member_ports.clone();
         next_ports.retain(|name, _| wanted_names.contains(name));
-        if let Some(run) = &current.nginx {
-            let nginx_running = self.services().iter().any(|(kind, s)| {
-                *kind == ServiceKind::Nginx && s.snapshot().state == ServiceState::Running
-            });
-            let files = nginx_files(
-                &self.layout,
-                &run.dir,
-                run.http_port,
-                &desired.pools,
-                &next_ports,
-                &desired.sites,
-            )?;
-            // Skips `nginx -t` and the reload, which are most of a reload's time.
-            if !(nginx_running && files == current.nginx_files) {
-                write_nginx_config(
-                    &self.layout,
-                    self.ctx.spawner,
-                    &run.dir,
-                    &files,
-                    nginx_running,
-                )
-                .await?;
-                current.nginx_files = files;
-            }
-        }
+        let inputs = NginxInputs {
+            config: &config,
+            pools: &desired.pools,
+            member_ports: &next_ports,
+            sites: &desired.sites,
+        };
+        self.apply_nginx(current, desired.nginx_dir, &inputs)
+            .await?;
 
         let removed: Vec<String> = current
             .member_ports
@@ -445,6 +606,7 @@ impl Supervisor {
             .into_iter()
             .map(|pool| (pool.slot, pool))
             .collect();
+        current.sites = desired.sites;
         current.config = config;
         // nginx's old workers may still be finishing requests on these members;
         // stopping them now fails those requests. Acceptable for Phase 0.
@@ -474,7 +636,7 @@ fn spawn_member(
     let spec = plan::php_member_spec(layout, pool, instance, port);
     (
         ServiceKind::PhpCgi,
-        spawn_service(spec, GracefulStop::Kill, ctx),
+        spawn_service(spec, GracefulStop::Kill, Vec::new(), ctx),
     )
 }
 
@@ -558,10 +720,37 @@ async fn write_nginx_config(
     Ok(())
 }
 
-fn warn_about_restart_only_changes(current: &Current, new: &AppConfig) {
-    if current.config.nginx != new.nginx {
-        tracing::warn!(section = "nginx", "restart_required");
+/// `port_in_use` naming the process that holds `preferred`, when nginx
+/// did not get it.
+fn port_warning(preferred: u16, port: u16) -> Option<Warning> {
+    if port == preferred {
+        return None;
     }
+    let mut warning = Warning::new(WarningCode::PortInUse).with("port", preferred);
+    if let Some(owner) = ochre_platform::ports::port_owner(preferred) {
+        warning = warning.with("pid", owner.pid);
+        if let Some(process) = owner.process {
+            warning = warning.with("process", process);
+        }
+    }
+    Some(warning)
+}
+
+fn missing_nginx_row(http_port: u16) -> Snapshot {
+    Snapshot {
+        service: plan::NGINX.to_owned(),
+        group: None,
+        state: ServiceState::Stopped,
+        pid: None,
+        port: http_port,
+        restarts: 0,
+        since: rfc3339(SystemTime::now()),
+        error: Some(AgentError::ToolNotInstalled { tool: Tool::Nginx }.body()),
+        warnings: Vec::new(),
+    }
+}
+
+fn warn_about_restart_only_changes(current: &Current, new: &AppConfig) {
     for (slot, pool) in &current.pools {
         if pool.max_requests != new.php_settings(*slot).max_requests {
             tracing::warn!(section = %slot.php_group(), "restart_required");

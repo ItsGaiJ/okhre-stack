@@ -13,6 +13,7 @@ use anyhow::Context;
 use ochre_core::config::AppConfig;
 use ochre_core::layout::Layout;
 use ochre_core::plan;
+use ochre_core::provider::nginx::NginxProvider;
 use ochre_core::provider::php::PhpProvider;
 use ochre_core::provider::{
     Artifact, Catalog, Fetched, Identified, Provider, ProviderError, Support, sha256_hex,
@@ -80,10 +81,20 @@ fn wire_tool(tool: Tool) -> proto::Tool {
     }
 }
 
-fn provider(tool: Tool) -> Result<&'static dyn Provider, AgentError> {
+const TOOLS: [Tool; 2] = [Tool::Php, Tool::Nginx];
+
+fn provider(tool: Tool) -> &'static dyn Provider {
     match tool {
-        Tool::Php => Ok(&PhpProvider),
-        Tool::Nginx => Err(AgentError::ToolNotSupported { tool }),
+        Tool::Php => &PhpProvider,
+        Tool::Nginx => &NginxProvider,
+    }
+}
+
+/// The services a slot runs as, for `slot_update_rolled_back`'s `service`.
+fn service_group(key: SlotKey) -> String {
+    match key.tool {
+        Tool::Php => key.slot.php_group(),
+        Tool::Nginx => plan::NGINX.to_owned(),
     }
 }
 
@@ -109,21 +120,34 @@ fn parse_key(tool: proto::Tool, slot: &str) -> Result<SlotKey, AgentError> {
     })
 }
 
-fn sites_using(config: &AppConfig, key: SlotKey) -> Vec<String> {
-    if key.tool != Tool::Php {
-        return Vec::new();
-    }
+/// A PHP slot serves the sites that name it; the nginx slot that runs
+/// serves them all.
+fn sites_using(config: &AppConfig, slots: &Slots, key: SlotKey) -> Vec<String> {
     config
         .sites
         .iter()
-        .filter(|site| site.php == key.slot)
+        .filter(|site| match key.tool {
+            Tool::Php => site.php == key.slot,
+            Tool::Nginx => plan::nginx_slot(config, slots) == Some(key.slot),
+        })
         .map(|site| site.name.clone())
         .collect()
+}
+
+/// Whether the slot runs: its pool, or the nginx that runs.
+fn runs(config: &AppConfig, slots: &Slots, key: SlotKey) -> bool {
+    match key.tool {
+        Tool::Php => !sites_using(config, slots, key).is_empty(),
+        Tool::Nginx => plan::nginx_slot(config, slots) == Some(key.slot),
+    }
 }
 
 fn support_warning(slot: Slot, support: Option<&Support>) -> Option<Warning> {
     match support? {
         Support::Active => None,
+        Support::Unsupported => {
+            Some(Warning::new(WarningCode::NginxUnsupported).with("slot", slot.to_string()))
+        }
         Support::SecurityOnly { until } => Some(
             Warning::new(WarningCode::PhpSecurityOnly)
                 .with("slot", slot.to_string())
@@ -238,10 +262,26 @@ async fn identify(
 }
 
 /// Forgets patches whose folder is gone, then registers every folder under
-/// `bin/php/` not known yet as a manual patch. Folders that do not identify
-/// are returned with their error.
+/// `bin/<tool>/` not known yet as a manual patch. Folders that do not
+/// identify are returned with their error.
 pub async fn rescan(layout: &Layout, spawner: Spawner, store: &SlotStore) -> proto::Rescanned {
-    let tool = Tool::Php;
+    let mut result = proto::Rescanned {
+        added: Vec::new(),
+        unidentified: Vec::new(),
+    };
+    for tool in TOOLS {
+        rescan_tool(layout, spawner, store, tool, &mut result).await;
+    }
+    result
+}
+
+async fn rescan_tool(
+    layout: &Layout,
+    spawner: Spawner,
+    store: &SlotStore,
+    tool: Tool,
+    result: &mut proto::Rescanned,
+) {
     let bin = layout.bin_dir(tool);
     let gone = store.change(|slots| slots.forget_missing(tool, |folder| bin.join(folder).is_dir()));
     for (key, version) in gone {
@@ -260,13 +300,11 @@ pub async fn rescan(layout: &Layout, spawner: Spawner, store: &SlotStore) -> pro
         .unwrap_or_default();
     folders.sort();
 
-    let mut added = Vec::new();
-    let mut unidentified = Vec::new();
     for folder in folders {
         if store.snapshot().knows_folder(tool, &folder) {
             continue;
         }
-        let registered = match identify(&PhpProvider, &bin.join(&folder), spawner).await {
+        let registered = match identify(provider(tool), &bin.join(&folder), spawner).await {
             Ok(found) => {
                 let mut patch = Patch::manual(&folder, found.version);
                 patch.compiler = found.compiler;
@@ -280,7 +318,7 @@ pub async fn rescan(layout: &Layout, spawner: Spawner, store: &SlotStore) -> pro
         match registered {
             Ok((key, version)) => {
                 tracing::info!(slot = %key, %version, %folder, "registered a manual patch");
-                added.push(proto::PatchFound {
+                result.added.push(proto::PatchFound {
                     tool: wire_tool(tool),
                     slot: key.slot.to_string(),
                     version: version.to_string(),
@@ -289,17 +327,13 @@ pub async fn rescan(layout: &Layout, spawner: Spawner, store: &SlotStore) -> pro
             }
             Err(err) => {
                 tracing::warn!(%folder, "{err:#}");
-                unidentified.push(proto::Unidentified {
+                result.unidentified.push(proto::Unidentified {
                     tool: wire_tool(tool),
                     folder,
                     error: error_body(&err),
                 });
             }
         }
-    }
-    proto::Rescanned {
-        added,
-        unidentified,
     }
 }
 
@@ -311,8 +345,8 @@ pub struct Installer {
     /// One install, update, rollback, remove or rescan at a time.
     busy: tokio::sync::Mutex<()>,
     unidentified: Mutex<Vec<proto::Unidentified>>,
-    /// From the last index fetch, for the warnings of `slot.list`.
-    support: Mutex<BTreeMap<Slot, Support>>,
+    /// From the last index fetch of each tool, for the warnings of `slot.list`.
+    support: Mutex<BTreeMap<Tool, BTreeMap<Slot, Support>>>,
 }
 
 impl Installer {
@@ -340,7 +374,7 @@ impl Installer {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn support(&self) -> MutexGuard<'_, BTreeMap<Slot, Support>> {
+    fn support(&self) -> MutexGuard<'_, BTreeMap<Tool, BTreeMap<Slot, Support>>> {
         self.support.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -356,25 +390,25 @@ impl Installer {
     }
 
     async fn used(&self, key: SlotKey) -> bool {
-        !sites_using(&self.supervisor.config().await, key).is_empty()
+        runs(&self.supervisor.config().await, &self.store.snapshot(), key)
     }
 
     pub async fn list(&self, tool: proto::Tool) -> anyhow::Result<proto::SlotList> {
         let tool = core_tool(tool);
         let config = self.supervisor.config().await;
         let slots = self.store.snapshot();
-        let support = self.support().clone();
+        let support = self.support().get(&tool).cloned().unwrap_or_default();
         let mut infos: Vec<proto::SlotInfo> = slots
             .0
             .iter()
             .filter(|(key, _)| key.tool == tool)
-            .map(|(key, record)| slot_info(*key, record, &config, support.get(&key.slot)))
+            .map(|(key, record)| slot_info(*key, record, &config, &slots, support.get(&key.slot)))
             .collect();
         if tool == Tool::Php {
             for slot in config.php_slots() {
                 let key = SlotKey { tool, slot };
                 if slots.active_folder(key).is_none() {
-                    let mut info = slot_info(key, &SlotRecord::default(), &config, None);
+                    let mut info = slot_info(key, &SlotRecord::default(), &config, &slots, None);
                     info.warnings.push(
                         Warning::new(WarningCode::SlotNotInstalled).with("slot", slot.to_string()),
                     );
@@ -397,7 +431,7 @@ impl Installer {
     }
 
     pub async fn available(&self, tool: proto::Tool) -> anyhow::Result<proto::Available> {
-        let provider = provider(core_tool(tool))?;
+        let provider = provider(core_tool(tool));
         let catalog = self.catalog(provider).await?;
         let slots = self.store.snapshot();
         let versions = catalog
@@ -427,6 +461,7 @@ impl Installer {
                     Support::Active => ("active", None),
                     Support::SecurityOnly { until } => ("security_only", Some(until.clone())),
                     Support::EndOfLife { since } => ("end_of_life", Some(since.clone())),
+                    Support::Unsupported => ("unsupported", None),
                 };
                 proto::BranchInfo {
                     slot: slot.to_string(),
@@ -447,17 +482,19 @@ impl Installer {
         params: proto::SlotInstall,
     ) -> anyhow::Result<proto::SlotInstalled> {
         let tool = core_tool(params.tool);
-        let provider = provider(tool)?;
-        let (slot, exact) = parse_target(&params.version)?;
+        let provider = provider(tool);
+        let target = params.version.as_deref().map(parse_target).transpose()?;
         let _busy = self.busy.lock().await;
         let catalog = self.catalog(provider).await?;
-        let artifact = catalog
-            .pick(slot, exact)
-            .ok_or_else(|| AgentError::VersionNotFound {
-                tool,
-                version: params.version.clone(),
-            })?
-            .clone();
+        let not_found = || AgentError::VersionNotFound {
+            tool,
+            version: params.version.clone().unwrap_or_default(),
+        };
+        let (slot, exact) = match target {
+            Some(target) => target,
+            None => (provider.default_slot(&catalog).ok_or_else(not_found)?, None),
+        };
+        let artifact = catalog.pick(slot, exact).ok_or_else(not_found)?.clone();
         let version = artifact.version;
         let key = SlotKey {
             tool,
@@ -499,7 +536,7 @@ impl Installer {
     /// start.
     pub async fn update(&self, params: proto::SlotParams) -> anyhow::Result<proto::SlotUpdated> {
         let key = parse_key(params.tool, &params.slot)?;
-        let provider = provider(key.tool)?;
+        let provider = provider(key.tool);
         let _busy = self.busy.lock().await;
         let before = self
             .store
@@ -610,7 +647,7 @@ impl Installer {
     pub async fn remove(&self, params: proto::SlotParams) -> anyhow::Result<proto::SlotRemoved> {
         let key = parse_key(params.tool, &params.slot)?;
         let _busy = self.busy.lock().await;
-        let sites = sites_using(&self.supervisor.config().await, key);
+        let sites = sites_using(&self.supervisor.config().await, &self.store.snapshot(), key);
         if !sites.is_empty() {
             return Err(AgentError::SlotInUse {
                 tool: key.tool,
@@ -619,7 +656,13 @@ impl Installer {
             }
             .into());
         }
+        let running = self.used(key).await;
         let removed = self.store.change(|slots| slots.remove(key))?;
+        // An nginx that runs without sites is stopped first: its folder
+        // cannot be deleted while nginx.exe runs from it.
+        if running && let Err(err) = self.supervisor.reapply().await {
+            tracing::warn!(slot = %key, "{err:#}");
+        }
         let bin = self.layout.bin_dir(key.tool);
         let mut deleted = Vec::new();
         for doomed in removed.delete {
@@ -662,23 +705,27 @@ impl Installer {
         Ok(result)
     }
 
-    /// Restarts the slot's pool on its active patch when sites use it, and
-    /// returns the first member that did not reach `running`.
+    /// Restarts the slot's services on its active patch when it runs, and
+    /// returns the first one that did not reach `running`.
     async fn restart_and_check(&self, key: SlotKey, update: bool) -> Option<String> {
         if !self.used(key).await {
             return None;
         }
+        let group = service_group(key);
         if let Err(err) = self.supervisor.reapply().await {
             tracing::warn!(slot = %key, "{err:#}");
-            return Some(key.slot.php_group());
+            return Some(group);
         }
         #[cfg(debug_assertions)]
         if update && std::env::var_os("OCHRE_TEST_FAIL_UPDATE").is_some() {
-            return Some(plan::php_member_name(key.slot, 1));
+            return Some(match key.tool {
+                Tool::Php => plan::php_member_name(key.slot, 1),
+                Tool::Nginx => group,
+            });
         }
         #[cfg(not(debug_assertions))]
         let _ = update;
-        self.supervisor.group_failure(&key.slot.php_group())
+        self.supervisor.group_failure(&group)
     }
 
     /// Fetches the provider's indexes at once; an optional one that fails
@@ -710,7 +757,8 @@ impl Installer {
         }
         let catalog = provider.list_versions(&fetched)?;
         if !catalog.support.is_empty() {
-            *self.support() = catalog.support.clone();
+            self.support()
+                .insert(provider.tool(), catalog.support.clone());
         }
         Ok(catalog)
     }
@@ -799,8 +847,8 @@ impl Installer {
             .await?)
     }
 
-    /// The folder must hold the version the index promised, and its
-    /// php-cgi must load its DLLs.
+    /// The folder must hold the version the index promised, and a PHP
+    /// build's php-cgi must load its DLLs.
     async fn check_build(
         &self,
         provider: &dyn Provider,
@@ -826,6 +874,7 @@ fn slot_info(
     key: SlotKey,
     record: &SlotRecord,
     config: &AppConfig,
+    slots: &Slots,
     support: Option<&Support>,
 ) -> proto::SlotInfo {
     proto::SlotInfo {
@@ -857,7 +906,7 @@ fn slot_info(
             })
             .collect(),
         hold: key.tool == Tool::Php && config.php_settings(key.slot).hold,
-        used_by: sites_using(config, key),
+        used_by: sites_using(config, slots, key),
         warnings: support_warning(key.slot, support).into_iter().collect(),
     }
 }

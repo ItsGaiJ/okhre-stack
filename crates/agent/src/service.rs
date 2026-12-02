@@ -103,6 +103,7 @@ pub struct ServiceContext {
 pub fn spawn_service(
     spec: ServiceSpec,
     graceful: GracefulStop,
+    warnings: Vec<ochre_proto::Warning>,
     ctx: &ServiceContext,
 ) -> ServiceHandle {
     let initial = Snapshot {
@@ -113,6 +114,8 @@ pub fn spawn_service(
         port: spec.port,
         restarts: 0,
         since: rfc3339(SystemTime::now()),
+        error: None,
+        warnings,
     };
     let (status_tx, status_rx) = watch::channel(initial.clone());
     let _ = ctx.state.send(StateUpdate::Service(initial));

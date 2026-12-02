@@ -82,6 +82,24 @@ pub fn php_member_spec(layout: &Layout, pool: &PhpPool, instance: u8, port: u16)
     }
 }
 
+/// The nginx slot to run: `[nginx] slot`, else the highest installed one.
+pub fn nginx_slot(config: &AppConfig, slots: &Slots) -> Option<Slot> {
+    config
+        .nginx
+        .slot
+        .or_else(|| slots.installed(Tool::Nginx).map(|(key, _)| key.slot).max())
+}
+
+/// The folder of the chosen slot's active patch; None when it is not installed.
+pub fn nginx_dir(layout: &Layout, config: &AppConfig, slots: &Slots) -> Option<PathBuf> {
+    let slot = nginx_slot(config, slots)?;
+    let folder = slots.active_folder(SlotKey {
+        tool: Tool::Nginx,
+        slot,
+    })?;
+    Some(layout.bin_dir(Tool::Nginx).join(folder))
+}
+
 pub fn nginx_exe(nginx_dir: &Path) -> PathBuf {
     nginx_dir.join("nginx.exe")
 }
@@ -231,6 +249,34 @@ mod tests {
             "D:/ochre dev/bin/php/8.4.28"
         );
         assert_eq!(missing, vec![Slot { major: 8, minor: 3 }]);
+    }
+
+    #[test]
+    fn nginx_runs_the_configured_slot_else_the_highest() {
+        let mut slots = Slots::default();
+        let mut config = AppConfig::default();
+        assert_eq!(nginx_dir(&layout(), &config, &slots), None);
+        for text in ["1.30.8", "1.31.10"] {
+            let version = text.parse().unwrap();
+            slots
+                .register(Tool::Nginx, version, Patch::manual(text, version))
+                .unwrap();
+        }
+        let dir = nginx_dir(&layout(), &config, &slots).unwrap();
+        assert_eq!(forward_slashes(&dir), "D:/ochre dev/bin/nginx/1.31.10");
+
+        config.nginx.slot = Some(Slot {
+            major: 1,
+            minor: 30,
+        });
+        let dir = nginx_dir(&layout(), &config, &slots).unwrap();
+        assert_eq!(forward_slashes(&dir), "D:/ochre dev/bin/nginx/1.30.8");
+
+        config.nginx.slot = Some(Slot {
+            major: 1,
+            minor: 28,
+        });
+        assert_eq!(nginx_dir(&layout(), &config, &slots), None);
     }
 
     #[test]

@@ -112,6 +112,8 @@ mod tests {
             port,
             restarts: 0,
             since: "2026-11-30T00:00:00.000Z".to_owned(),
+            error: None,
+            warnings: Vec::new(),
         }
     }
 

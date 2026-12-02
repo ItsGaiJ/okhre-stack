@@ -117,14 +117,21 @@ async fn every_method_answers() {
     assert_eq!(error_code(&outcome), ErrorCode::SlotInUse);
     let outcome = client.call(Call::SlotRollback(php("7.0"))).await;
     assert_eq!(error_code(&outcome), ErrorCode::SlotNotFound);
+    let nginx = result(
+        client
+            .call(Call::SlotList(ToolParams { tool: Tool::Nginx }))
+            .await,
+    );
+    let running = &nginx["slots"][0];
+    assert_eq!(running["used_by"], serde_json::json!(["spike"]));
     let outcome = client
-        .call(Call::SlotList(ToolParams { tool: Tool::Nginx }))
+        .call(Call::SlotRemove(SlotParams {
+            tool: Tool::Nginx,
+            slot: running["slot"].as_str().unwrap().to_owned(),
+            unverified: false,
+        }))
         .await;
-    assert!(matches!(outcome, Outcome::Result(_)));
-    let outcome = client
-        .call(Call::SlotAvailable(ToolParams { tool: Tool::Nginx }))
-        .await;
-    assert_eq!(error_code(&outcome), ErrorCode::InvalidParams);
+    assert_eq!(error_code(&outcome), ErrorCode::SlotInUse);
     let rescanned = result(client.call(Call::SlotRescan).await);
     assert_eq!(rescanned["added"], serde_json::json!([]));
 

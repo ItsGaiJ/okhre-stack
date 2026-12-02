@@ -199,8 +199,7 @@ fn quoted_name(message: &str) -> Option<&str> {
 pub const DEFAULT_APP_TOML: &str = r#"# Ochre Stack settings. Every key is optional; the values shown are the defaults.
 
 [nginx]
-# Where nginx is, until Ochre can install it; without it nginx does not run.
-# path = "bin/nginx/1.30.8"
+# slot = "1.30"           # the installed nginx version to run; default: the highest
 # http_port = 80          # falls back to 15080 when 80 is taken
 
 # A section per PHP version, only to change its defaults:
@@ -228,10 +227,9 @@ pub struct AppConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NginxConfig {
-    /// Relative paths are resolved against the root folder. None: nginx does
-    /// not run.
+    /// The installed nginx slot to run; None: the highest installed one.
     #[serde(default)]
-    pub path: Option<PathBuf>,
+    pub slot: Option<Slot>,
     #[serde(default = "default_http_port")]
     pub http_port: u16,
 }
@@ -239,7 +237,7 @@ pub struct NginxConfig {
 impl Default for NginxConfig {
     fn default() -> Self {
         NginxConfig {
-            path: None,
+            slot: None,
             http_port: default_http_port(),
         }
     }
@@ -379,8 +377,17 @@ impl AppConfig {
             text,
             doc: doc.as_table(),
         };
-        // Phase 0 named each pool's folder; a slot's active patch is now
-        // runtime state, so the key is refused rather than ignored.
+        // Phase 0 named nginx's and each pool's folder; a slot's active patch
+        // is now runtime state, so the key is refused rather than ignored.
+        if let Some(Item::Table(nginx)) = doc.get("nginx")
+            && nginx.contains_key("path")
+        {
+            return Err(at.problem(
+                ConfigReason::KeyRemoved,
+                &[key("nginx"), key("path")],
+                "nginx's folder is chosen by `ochre nginx install`",
+            ));
+        }
         if let Some(Item::Table(php)) = doc.get("php") {
             for (name, item) in php.iter() {
                 if let Item::Table(pool) = item
@@ -494,7 +501,7 @@ mod tests {
 
     const SPEC_EXAMPLE: &str = r#"
         [nginx]
-        path = "bin/nginx/1.28.0"
+        slot = "1.30"
         http_port = 80
 
         [php."8.4"]
@@ -516,7 +523,7 @@ mod tests {
     #[test]
     fn parses_the_spec_example() {
         let config = AppConfig::parse(SPEC_EXAMPLE).unwrap();
-        assert_eq!(config.nginx.path, Some(PathBuf::from("bin/nginx/1.28.0")));
+        assert_eq!(config.nginx.slot, Some(slot("1.30")));
         assert_eq!(config.nginx.http_port, 80);
         assert_eq!(
             config.php_settings(slot("8.4")),
@@ -546,7 +553,7 @@ mod tests {
             AppConfig::default()
         );
         let config = AppConfig::parse("[php.\"8.3\"]\nmax_requests = 500\n").unwrap();
-        assert_eq!(config.nginx.path, None);
+        assert_eq!(config.nginx.slot, None);
         assert_eq!(config.nginx.http_port, 80);
         assert_eq!(config.php_settings(slot("8.3")).instances, 3);
         assert_eq!(config.php_settings(slot("8.3")).max_requests, 500);
@@ -575,14 +582,14 @@ mod tests {
 
     #[test]
     fn errors_say_what_and_where() {
-        let pool = "[nginx]\npath = \"n\"\n[php.\"8.4\"]\nhold = false\n";
+        let pool = "[nginx]\nslot = \"1.30\"\n[php.\"8.4\"]\nhold = false\n";
         let cases = [
             (
                 "[nginx]\npath =\n".to_owned(),
                 (ConfigReason::Syntax, None, Some(2), true),
             ),
             (
-                "[nginx]\npath = \"n\"\nport = 80\n".to_owned(),
+                "[nginx]\nslot = \"1.30\"\nport = 80\n".to_owned(),
                 (ConfigReason::UnknownKey, Some("nginx.port"), Some(3), true),
             ),
             (
@@ -591,6 +598,19 @@ mod tests {
                     ConfigReason::MissingKey,
                     Some("site[1].domain"),
                     Some(1),
+                    true,
+                ),
+            ),
+            (
+                "[nginx]\npath = \"bin/nginx/1.30.8\"\n".to_owned(),
+                (ConfigReason::KeyRemoved, Some("nginx.path"), Some(2), false),
+            ),
+            (
+                "[nginx]\nslot = \"1\"\n".to_owned(),
+                (
+                    ConfigReason::InvalidValue,
+                    Some("nginx.slot"),
+                    Some(2),
                     true,
                 ),
             ),
@@ -622,7 +642,7 @@ mod tests {
                 ),
             ),
             (
-                "[nginx]\npath = \"n\"\nhttp_port = 50000\n".to_owned(),
+                "[nginx]\nslot = \"1.30\"\nhttp_port = 50000\n".to_owned(),
                 (
                     ConfigReason::InvalidValue,
                     Some("nginx.http_port"),

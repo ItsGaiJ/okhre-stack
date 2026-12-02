@@ -92,11 +92,13 @@ pub struct ToolParams {
     pub tool: Tool,
 }
 
-/// `version` is a slot (`8.4`: its newest patch) or an exact version.
+/// `version` is a slot (`8.4`: its newest patch) or an exact version; None
+/// takes the tool's default slot (nginx: the newest stable).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SlotInstall {
     pub tool: Tool,
-    pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
     /// The user accepted a build without a published checksum.
     #[serde(default)]
     pub unverified: bool,
@@ -336,6 +338,13 @@ pub struct ServiceStatus {
     pub restarts: u32,
     /// When `state` last changed, RFC 3339 UTC.
     pub since: String,
+    /// Why the service cannot run: `binary_not_found { tool }` for an nginx
+    /// that is not installed while sites exist.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<ErrorBody>,
+    /// Such as `port_in_use` when nginx could not get its preferred port.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<Warning>,
 }
 
 /// A notice that never blocks anything, such as an old PHP branch.
@@ -371,6 +380,11 @@ pub enum WarningCode {
     ManualFoldersKept,
     /// `slot`: sites use a version that is not installed.
     SlotNotInstalled,
+    /// `slot`: neither the newest stable nor the newest mainline nginx.
+    NginxUnsupported,
+    /// `port`, `pid`, and `process` (`httpd.exe`, `System` for http.sys) when
+    /// it could be read: another program holds the port nginx wanted.
+    PortInUse,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -597,6 +611,7 @@ pub enum ErrorCode {
     PortUnavailable,
     NginxConfigInvalid,
     VcRuntimeMissing,
+    /// `path`, or `tool` when that tool has no installed version.
     BinaryNotFound,
     AgentAlreadyRunning,
     /// `file`, `reason` (`missing`, `unreadable`, `syntax`, `unknown_key`,
@@ -689,10 +704,18 @@ mod tests {
         round_trip(
             Call::SlotInstall(SlotInstall {
                 tool: Tool::Php,
-                version: "8.4".into(),
+                version: Some("8.4".into()),
                 unverified: false,
             }),
             r#"{"id":7,"method":"slot.install","params":{"tool":"php","version":"8.4","unverified":false}}"#,
+        );
+        round_trip(
+            Call::SlotInstall(SlotInstall {
+                tool: Tool::Nginx,
+                version: None,
+                unverified: false,
+            }),
+            r#"{"id":7,"method":"slot.install","params":{"tool":"nginx","unverified":false}}"#,
         );
         round_trip(
             Call::SlotUpdate(SlotParams {
@@ -928,6 +951,8 @@ mod tests {
             port: 15841,
             restarts: 0,
             since: "2026-11-30T00:00:00.000Z".into(),
+            error: None,
+            warnings: Vec::new(),
         }
     }
 

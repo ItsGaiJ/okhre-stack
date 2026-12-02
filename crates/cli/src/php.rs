@@ -94,7 +94,7 @@ pub async fn run(command: PhpCommand) -> Result<ExitCode, Failure> {
         } => {
             let call = Call::SlotInstall(SlotInstall {
                 tool: Tool::Php,
-                version,
+                version: Some(version),
                 unverified,
             });
             let value = with_progress(call, json).await?;

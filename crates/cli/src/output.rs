@@ -299,6 +299,24 @@ pub fn describe_warning(warning: &Warning) -> String {
             "PHP {0} is used by a site but not installed: ochre php install {0}",
             param("slot")
         ),
+        WarningCode::NginxUnsupported => format!(
+            "nginx {} gets no fixes any more: only the newest stable and mainline branches do",
+            param("slot")
+        ),
+        WarningCode::PortInUse => {
+            let owner = match (warning.params.get("process"), warning.params.get("pid")) {
+                (Some(_), _) if param("process") == "System" => {
+                    "Windows' http.sys (used by IIS and some Windows services)".to_owned()
+                }
+                (Some(_), Some(_)) => format!("{} (PID {})", param("process"), param("pid")),
+                (None, Some(_)) => format!("the process with PID {}", param("pid")),
+                _ => "another program".to_owned(),
+            };
+            format!(
+                "port {} is held by {owner}, so a fallback port is used",
+                param("port")
+            )
+        }
     }
 }
 
@@ -574,6 +592,8 @@ mod tests {
             port: 15840,
             restarts: 1,
             since: "2026-11-30T00:00:00.000Z".into(),
+            error: None,
+            warnings: Vec::new(),
         }
     }
 

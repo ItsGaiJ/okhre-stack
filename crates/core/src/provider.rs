@@ -4,6 +4,7 @@
 //! No network or process code: the agent fetches the indexes and runs the
 //! binaries, and hands the results to a [`Provider`].
 
+pub mod nginx;
 pub mod php;
 
 use std::collections::BTreeMap;
@@ -34,8 +35,14 @@ pub struct Artifact {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Support {
     Active,
-    SecurityOnly { until: String },
-    EndOfLife { since: String },
+    SecurityOnly {
+        until: String,
+    },
+    EndOfLife {
+        since: String,
+    },
+    /// An nginx branch that is neither the newest stable nor the newest mainline.
+    Unsupported,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -109,6 +116,13 @@ pub trait Provider: Send + Sync {
     /// catalog, a failed required one fails it.
     fn indexes(&self) -> Vec<Index>;
     fn list_versions(&self, index: &[Fetched]) -> Result<Catalog, ProviderError>;
+    /// The slot an install without a version takes: the newest by default.
+    fn default_slot(&self, catalog: &Catalog) -> Option<Slot> {
+        catalog
+            .artifacts
+            .first()
+            .map(|artifact| artifact.version.slot())
+    }
     fn layout(&self) -> ZipLayout;
     /// Commands to run in an installed folder; their outputs (stdout then
     /// stderr), in the same order, go to [`Provider::identify`].
