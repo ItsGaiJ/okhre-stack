@@ -634,6 +634,9 @@ pub enum WarningCode {
     /// `missing`: domains of the project not yet in the hosts file
     /// (`ochre hosts sync` adds them).
     HostsOutOfSync,
+    /// `reason`: the setting that takes effect when the service restarts
+    /// (`max_requests`).
+    RestartRequired,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

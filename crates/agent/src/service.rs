@@ -46,6 +46,7 @@ enum Command {
     Start(oneshot::Sender<Result<(), Rejected>>),
     Stop(oneshot::Sender<()>),
     UsedBy(Vec<String>),
+    Respec(Box<ServiceSpec>, ochre_proto::Warning),
 }
 
 #[derive(Clone)]
@@ -86,6 +87,15 @@ impl ServiceHandle {
     /// The enabled projects that need the service, shown in its status.
     pub async fn set_used_by(&self, projects: Vec<String>) {
         let _ = self.commands.send(Command::UsedBy(projects)).await;
+    }
+
+    /// A stopped service takes `spec` at once; a running one at its next
+    /// spawn, showing `warning` until then.
+    pub async fn respec(&self, spec: ServiceSpec, warning: ochre_proto::Warning) {
+        let _ = self
+            .commands
+            .send(Command::Respec(Box::new(spec), warning))
+            .await;
     }
 
     /// Waits until the service has left `starting`, or `timeout` passes.
@@ -141,6 +151,7 @@ pub fn spawn_service(
     }
     let actor = Actor {
         spec,
+        pending: None,
         graceful,
         life: Lifecycle::new(),
         child: None,
@@ -210,6 +221,8 @@ enum Wake {
 
 struct Actor {
     spec: ServiceSpec,
+    /// Replaces `spec` at the next spawn.
+    pending: Option<ServiceSpec>,
     graceful: GracefulStop,
     life: Lifecycle,
     child: Option<Child>,
@@ -273,21 +286,46 @@ impl Actor {
                 self.stop_waiters.push(reply);
                 self.apply(Input::StopRequested).await;
             }
-            Command::UsedBy(projects) => {
-                let mut changed = None;
-                self.status.send_if_modified(|snapshot| {
-                    if snapshot.used_by == projects {
-                        return false;
-                    }
-                    snapshot.used_by = projects;
-                    changed = Some(snapshot.clone());
-                    true
-                });
-                if let Some(snapshot) = changed {
-                    let _ = self.state.send(StateUpdate::Service(snapshot.clone()));
-                    let _ = self.events.send(Event::StatusChanged(snapshot));
+            Command::UsedBy(projects) => self.modify(|snapshot| {
+                if snapshot.used_by == projects {
+                    return false;
+                }
+                snapshot.used_by = projects;
+                true
+            }),
+            Command::Respec(spec, warning) => {
+                if matches!(self.life.state(), LifeState::Stopped | LifeState::Failed) {
+                    self.spec = *spec;
+                    self.pending = None;
+                    self.modify(|snapshot| without_warning(snapshot, warning.code));
+                } else {
+                    self.pending = Some(*spec);
+                    self.modify(|snapshot| {
+                        if snapshot.warnings.contains(&warning) {
+                            return false;
+                        }
+                        without_warning(snapshot, warning.code);
+                        snapshot.warnings.push(warning);
+                        true
+                    });
                 }
             }
+        }
+    }
+
+    /// Publishes the snapshot when `change` says it changed.
+    fn modify(&mut self, change: impl FnOnce(&mut Snapshot) -> bool) {
+        let mut changed = None;
+        self.status.send_if_modified(|snapshot| {
+            if !change(snapshot) {
+                return false;
+            }
+            changed = Some(snapshot.clone());
+            true
+        });
+        if let Some(snapshot) = changed {
+            let _ = self.state.send(StateUpdate::Service(snapshot.clone()));
+            let _ = self.events.send(Event::StatusChanged(snapshot));
         }
     }
 
@@ -354,19 +392,22 @@ impl Actor {
     async fn run_effect(&mut self, effect: Effect) -> Option<Input> {
         match effect {
             Effect::None => {}
-            Effect::Spawn => match self.spawner.spawn(&self.spec, &self.log) {
-                Ok(child) => {
-                    tracing::info!(service = %self.spec.name, pid = child.id(), port = self.spec.port, "spawned");
-                    self.child = Some(child);
-                    self.ready_deadline = Some(Instant::now() + READY_TIMEOUT);
-                    self.publish();
-                    self.schedule(Duration::ZERO, Timer::ReadyPoll);
+            Effect::Spawn => {
+                self.take_pending();
+                match self.spawner.spawn(&self.spec, &self.log) {
+                    Ok(child) => {
+                        tracing::info!(service = %self.spec.name, pid = child.id(), port = self.spec.port, "spawned");
+                        self.child = Some(child);
+                        self.ready_deadline = Some(Instant::now() + READY_TIMEOUT);
+                        self.publish();
+                        self.schedule(Duration::ZERO, Timer::ReadyPoll);
+                    }
+                    Err(err) => {
+                        tracing::error!(service = %self.spec.name, exe = %self.spec.exe.display(), %err, "spawn failed");
+                        return Some(Input::Exited);
+                    }
                 }
-                Err(err) => {
-                    tracing::error!(service = %self.spec.name, exe = %self.spec.exe.display(), %err, "spawn failed");
-                    return Some(Input::Exited);
-                }
-            },
+            }
             Effect::StopGracefully => {
                 self.stop_gracefully().await;
                 self.schedule(STOP_TIMEOUT, Timer::StopDeadline);
@@ -399,6 +440,17 @@ impl Actor {
             }
         }
         None
+    }
+
+    /// Before a spawn: a pending spec replaces the current one, and its
+    /// `restart_required` warning goes.
+    fn take_pending(&mut self) {
+        if let Some(spec) = self.pending.take() {
+            self.spec = spec;
+            self.modify(|snapshot| {
+                without_warning(snapshot, ochre_proto::WarningCode::RestartRequired)
+            });
+        }
     }
 
     /// Timers and waiters that depend only on the state reached.
@@ -503,6 +555,13 @@ impl Actor {
             let _ = self.events.send(Event::StatusChanged(snapshot));
         }
     }
+}
+
+/// True when a warning with `code` was there.
+fn without_warning(snapshot: &mut Snapshot, code: ochre_proto::WarningCode) -> bool {
+    let before = snapshot.warnings.len();
+    snapshot.warnings.retain(|warning| warning.code != code);
+    snapshot.warnings.len() != before
 }
 
 async fn wait_child(child: &mut Option<Child>) -> std::io::Result<std::process::ExitStatus> {

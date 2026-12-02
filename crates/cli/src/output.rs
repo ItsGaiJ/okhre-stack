@@ -443,6 +443,7 @@ pub fn describe_warning(warning: &Warning) -> String {
             "not in the hosts file yet: {}. Run ochre hosts sync (asks for admin rights)",
             param("missing")
         ),
+        WarningCode::RestartRequired => format!("restart it to apply the new {}", param("reason")),
     }
 }
 

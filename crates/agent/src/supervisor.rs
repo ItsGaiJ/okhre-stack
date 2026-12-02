@@ -698,6 +698,39 @@ impl Supervisor {
         Ok(())
     }
 
+    /// A pool whose `max_requests` changed keeps its running members, which
+    /// take the new value when they restart; until then their status shows
+    /// `restart_required`.
+    async fn require_restarts(&self, current: &Current, pools: &[PhpPool], replaced: &[Slot]) {
+        for pool in pools {
+            let changed = current
+                .pools
+                .get(&pool.slot)
+                .is_some_and(|old| old.max_requests != pool.max_requests);
+            if !changed || replaced.contains(&pool.slot) {
+                continue;
+            }
+            tracing::info!(group = %pool.slot.php_group(), "restart_required");
+            for instance in 1..=pool.instances {
+                let name = plan::php_member_name(pool.slot, instance);
+                let Some(&port) = current.member_ports.get(&name) else {
+                    continue;
+                };
+                let handle = self
+                    .services()
+                    .iter()
+                    .find(|(_, s)| s.name == name)
+                    .map(|(_, s)| s.clone());
+                if let Some(handle) = handle {
+                    let spec = plan::php_member_spec(&self.layout, pool, instance, port);
+                    let warning =
+                        Warning::new(WarningCode::RestartRequired).with("reason", "max_requests");
+                    handle.respec(spec, warning).await;
+                }
+            }
+        }
+    }
+
     /// Applies a change of the installed slots, with the current app.toml.
     pub async fn reapply(&self) -> anyhow::Result<()> {
         let mut current = self.current.lock().await;
@@ -710,8 +743,8 @@ impl Supervisor {
     /// Issues missing or expiring certificates, starts new pool members,
     /// replaces the members of a pool whose active patch changed (same
     /// ports), re-renders and reloads nginx (or replaces it), then stops
-    /// members that are gone. A change of a pool's `max_requests` only takes
-    /// effect after an agent restart. The ids of the certificates issued.
+    /// members that are gone. A change of a pool's `max_requests` takes
+    /// effect when its members restart. The ids of the certificates issued.
     async fn apply(
         &self,
         current: &mut Current,
@@ -719,7 +752,6 @@ impl Supervisor {
         projects: Vec<Project>,
     ) -> anyhow::Result<Vec<String>> {
         let desired = Desired::new(&self.layout, &config, &self.slots.snapshot(), &projects);
-        warn_about_restart_only_changes(current, &config);
         setup::prepare(&self.layout, &desired.pools)?;
         self.preflight
             .check(
@@ -757,6 +789,9 @@ impl Supervisor {
                 replaced.push(pool.slot);
             }
         }
+
+        self.require_restarts(current, &desired.pools, &replaced)
+            .await;
 
         let mut added = Vec::new();
         for pool in &desired.pools {
@@ -1009,14 +1044,6 @@ fn missing_nginx_row(http_port: u16) -> Snapshot {
         error: Some(AgentError::ToolNotInstalled { tool: Tool::Nginx }.body()),
         warnings: Vec::new(),
         used_by: Vec::new(),
-    }
-}
-
-fn warn_about_restart_only_changes(current: &Current, new: &AppConfig) {
-    for (slot, pool) in &current.pools {
-        if pool.max_requests != new.php_settings(*slot).max_requests {
-            tracing::warn!(section = %slot.php_group(), "restart_required");
-        }
     }
 }
 
