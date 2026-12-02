@@ -14,9 +14,12 @@ What works today:
   it when it dies (Windows Job Object).
 - nginx config generated from templates, checked with `nginx -t` before it replaces
   the running one.
-- PHP versions downloaded from php.net (`ochre php install 8.4`), checked against the
-  published SHA-256, updated with an automatic rollback when the new build does not start,
-  and builds placed by hand under `bin\php\` picked up as they are.
+- PHP versions downloaded from php.net (`ochre php install 8.4`) and nginx from its
+  GitHub releases (`ochre nginx install`), checked against the published SHA-256, updated
+  with an automatic rollback when the new build does not start, and builds placed by hand
+  under `bin\php\` or `bin\nginx\` picked up as they are.
+- When port 80 is taken, nginx falls back to 15080 and `ochre status` names the program
+  holding 80 (`httpd.exe`, or Windows' `http.sys`); 80 is tried again at every nginx start.
 - A per-user named pipe speaking newline-delimited JSON, and the `ochre` command-line
   client on top of it.
 - A small Slint window (`ochre-gui`) with its own title bar: an overview of what runs, a
@@ -25,8 +28,7 @@ What works today:
   line tagged by its process, and a button to start the agent. Sidebar or top bar, English
   and French, light and dark.
 
-Not there yet: nginx downloads (nginx is placed by hand), projects, MySQL and the other
-services, the tray icon.
+Not there yet: projects, MySQL and the other services, the tray icon.
 
 ## Requirements
 
@@ -37,12 +39,16 @@ services, the tray icon.
 ## Setting up a root folder
 
 Everything Ochre writes stays in one root folder. On first start the agent writes a
-commented `etc\app.toml`. Install PHP with `ochre php install 8.4`; nginx is still placed
-by hand:
+commented `etc\app.toml`. Install nginx and PHP, then add a site:
+
+```powershell
+ochre nginx install        # the newest stable nginx
+ochre php install 8.4
+```
 
 ```
 D:\ochre-dev\
-  bin\nginx\1.30.8\        nginx.exe from the nginx.org zip
+  bin\nginx\1.30.8\        installed by `ochre nginx install` (or an nginx.org zip unpacked by hand)
   bin\php\8.4.29\          installed by `ochre php install` (or a php.net zip, x64 NTS, unpacked by hand)
   etc\app.toml
 ```
@@ -51,7 +57,7 @@ D:\ochre-dev\
 
 ```toml
 [nginx]
-path = "bin/nginx/1.30.8"
+slot = "1.30"             # optional; default: the highest installed nginx
 http_port = 80            # falls back to 15080 when 80 is taken
 
 [php."8.4"]               # optional, only to change the defaults
@@ -66,10 +72,11 @@ domain = "localhost"
 php    = "8.4"
 ```
 
-A PHP version runs while a site uses it. The agent creates the rest (`etc\nginx`,
-`etc\php\8.4\php.ini`, `logs`, `run`, `temp`, `downloads`) on first start. Every service
-binds 127.0.0.1 only. A Phase 0 `app.toml` with `path` under `[php."8.4"]` is refused:
-remove that line, and the folder in `bin\php\` is found on its own.
+A PHP version runs while a site uses it. With sites and no nginx installed, `ochre status`
+shows nginx stopped with `nginx is not installed`. The agent creates the rest
+(`etc\nginx`, `etc\php\8.4\php.ini`, `logs`, `run`, `temp`, `downloads`) on first start.
+Every service binds 127.0.0.1 only. A Phase 0 `app.toml` with `path` under `[nginx]` or
+`[php."8.4"]` is refused: remove that line, and the folder in `bin\` is found on its own.
 
 ## Using it
 
@@ -84,7 +91,7 @@ cargo build --workspace
 | `ochre agent run [--root DIR]` | Runs the agent in this console; Ctrl+C stops everything. |
 | `ochre agent start [--root DIR]` | Starts the agent in the background. |
 | `ochre agent stop` | Stops every service, then the agent. |
-| `ochre status [--json]` | Service, state, PID, port, restarts, uptime. |
+| `ochre status [--json]` | Service, state, PID, port, restarts, uptime; then what keeps a service from running or from its port. |
 | `ochre start \| stop \| restart <name>` | A service (`php84-2`), a group (`php84`) or `all`. |
 | `ochre reload` | Re-reads `etc\app.toml` and applies it without a full restart. |
 | `ochre logs <service> [-n 100] [-f] [--json]` | Last lines of a service's log; `-f` keeps following. nginx's log includes its `error.log` and `access.log` lines. |
@@ -94,7 +101,8 @@ cargo build --workspace
 | `ochre php update <8.4> [--unverified]` | Installs the newest patch and switches to it; rolls back when it does not start. The old patch stays 7 days. |
 | `ochre php rollback <8.4>` | Switches back to the patch active before the last update. |
 | `ochre php remove <8.4>` | Uninstalls a version no site uses; folders placed by hand are left on disk. |
-| `ochre rescan [--json]` | Registers builds copied into `bin\php\` by hand. |
+| `ochre nginx list \| available \| install \| update \| rollback \| remove` | The same for nginx, from its GitHub releases. Slots are nginx's branches: 1.30 stable (even), 1.31 mainline (odd). `install` without a version takes the newest stable; older branches get a warning. |
+| `ochre rescan [--json]` | Registers builds copied into `bin\php\` or `bin\nginx\` by hand. |
 
 The root can also come from the `OCHRE_ROOT` environment variable. Exit codes:
 0 success, 1 error reported by the agent, 2 agent not running (or its pipe belongs to
