@@ -133,6 +133,41 @@ impl Layout {
         self.root.join("etc").join("templates")
     }
 
+    /// Ochre's local CA: `ca.crt` and `ca.key`.
+    pub fn ca_dir(&self) -> PathBuf {
+        self.root.join("certs").join("ca")
+    }
+
+    pub fn ca_cert(&self) -> PathBuf {
+        self.ca_dir().join("ca.crt")
+    }
+
+    pub fn ca_key(&self) -> PathBuf {
+        self.ca_dir().join("ca.key")
+    }
+
+    pub fn site_certs_dir(&self) -> PathBuf {
+        self.root.join("certs").join("sites")
+    }
+
+    pub fn site_cert(&self, id: &str) -> PathBuf {
+        self.site_certs_dir().join(format!("{id}.crt"))
+    }
+
+    pub fn site_key(&self, id: &str) -> PathBuf {
+        self.site_certs_dir().join(format!("{id}.key"))
+    }
+
+    /// The domains the hosts file should hold, for `ochre-helper`.
+    pub fn hosts_wanted(&self) -> PathBuf {
+        self.root.join("run").join("hosts.wanted")
+    }
+
+    /// The hosts file as it was before the helper last rewrote it.
+    pub fn hosts_backup(&self) -> PathBuf {
+        self.root.join("run").join("hosts.backup")
+    }
+
     pub fn nginx_conf_dir(&self) -> PathBuf {
         self.root.join("etc").join("nginx")
     }

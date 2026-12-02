@@ -1,5 +1,9 @@
 {# SPDX-License-Identifier: GPL-3.0-or-later #}
-    listen  {{ listener.address }};
+    listen  {{ listener.address }}{% if listener.ssl %} ssl{% endif %};
 {% if listener.server_name %}
     server_name  {{ listener.server_name }};
+{% endif %}
+{% if listener.ssl %}
+    ssl_certificate      "{{ listener.certificate }}";
+    ssl_certificate_key  "{{ listener.certificate_key }}";
 {% endif %}

@@ -3463,6 +3463,7 @@ dependencies = [
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
+ "x509-parser",
  "zip",
 ]
 
@@ -3518,6 +3519,10 @@ dependencies = [
 [[package]]
 name = "ochre-helper"
 version = "0.0.1"
+dependencies = [
+ "ochre-core",
+ "ochre-platform",
+]
 
 [[package]]
 name = "ochre-platform"

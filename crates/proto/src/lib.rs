@@ -51,6 +51,9 @@ pub enum Call {
     ProjectDisable(ProjectId),
     ProjectEject(ProjectId),
     ProjectUneject(ProjectId),
+    HostsStatus,
+    TlsStatus,
+    TlsImportMkcert(ImportMkcert),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,6 +139,13 @@ pub struct PathParams {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectId {
     pub id: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImportMkcert {
+    /// Replace a CA that already signed certificates; they are issued again.
+    #[serde(default)]
+    pub replace: bool,
 }
 
 /// A project file's fields: what `project.suggest` returns and `project.add`
@@ -242,6 +252,47 @@ pub enum ProjectState {
     Invalid,
 }
 
+/// `hosts.status`: the hosts file's ochre block against the domains of the
+/// enabled projects.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostsStatus {
+    pub in_sync: bool,
+    /// Wanted, not in the block.
+    pub missing: Vec<String>,
+    /// In the block, not wanted.
+    pub extra: Vec<String>,
+    /// The agent's root, for `ochre-helper hosts --root`.
+    pub root: String,
+    /// The block's BEGIN and END lines do not pair up; the helper refuses to
+    /// touch it until the user fixes it by hand.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub malformed: bool,
+}
+
+/// `tls.status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TlsStatus {
+    pub ca_exists: bool,
+    /// In the current user's trusted root store.
+    pub ca_trusted: bool,
+    /// The CA certificate a client trusts or untrusts.
+    pub ca_cert: String,
+    /// The CA's private key: whoever has it can make certificates the
+    /// browsers trust.
+    pub ca_key: String,
+    pub imported_from_mkcert: bool,
+}
+
+/// `tls.import_mkcert`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TlsImported {
+    /// mkcert's CAROOT folder, read from.
+    pub from: String,
+    /// Projects whose certificates were issued again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reissued: Vec<String>,
+}
+
 /// One entry of `project.list`, also the result of the calls that change a project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectInfo {
@@ -253,7 +304,8 @@ pub struct ProjectInfo {
     /// `group`, else the parent folder's name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_name: Option<String>,
-    /// `http://localhost:<local_port>` first, then each domain.
+    /// `http://localhost:<local_port>` first, then each domain (`https://`
+    /// when the project uses TLS).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub urls: Vec<String>,
     /// Why the file is invalid, or why the project is not served
@@ -292,6 +344,9 @@ impl Call {
             Call::ProjectDisable(_) => "project.disable",
             Call::ProjectEject(_) => "project.eject",
             Call::ProjectUneject(_) => "project.uneject",
+            Call::HostsStatus => "hosts.status",
+            Call::TlsStatus => "tls.status",
+            Call::TlsImportMkcert(_) => "tls.import_mkcert",
         }
     }
 
@@ -316,11 +371,14 @@ impl Call {
             | Call::ProjectDisable(p)
             | Call::ProjectEject(p)
             | Call::ProjectUneject(p) => serde_json::to_value(p),
+            Call::TlsImportMkcert(p) => serde_json::to_value(p),
             Call::StatusList
             | Call::ConfigReload
             | Call::AgentShutdown
             | Call::SlotRescan
-            | Call::ProjectList => {
+            | Call::ProjectList
+            | Call::HostsStatus
+            | Call::TlsStatus => {
                 return json!({});
             }
         };
@@ -361,6 +419,9 @@ impl Call {
             "project.disable" => Call::ProjectDisable(typed(params)?),
             "project.eject" => Call::ProjectEject(typed(params)?),
             "project.uneject" => Call::ProjectUneject(typed(params)?),
+            "hosts.status" => Call::HostsStatus,
+            "tls.status" => Call::TlsStatus,
+            "tls.import_mkcert" => Call::TlsImportMkcert(typed(params)?),
             other => {
                 return Err(ErrorBody::new(ErrorCode::UnknownMethod).with("method", other));
             }
@@ -570,6 +631,9 @@ pub enum WarningCode {
     DomainMdns,
     /// `domain`: its top-level domain may exist on the internet.
     DomainMayBePublic,
+    /// `missing`: domains of the project not yet in the hosts file
+    /// (`ochre hosts sync` adds them).
+    HostsOutOfSync,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -748,6 +812,12 @@ pub enum Event {
     ProjectChanged {
         id: String,
     },
+    /// The domains of the enabled projects changed and the hosts file's
+    /// block no longer matches them.
+    HostsOutOfSync {
+        missing: Vec<String>,
+        extra: Vec<String>,
+    },
 }
 
 impl Event {
@@ -761,7 +831,7 @@ impl Event {
             | Event::DownloadProgress { .. }
             | Event::SlotUpdated { .. }
             | Event::SlotUpdateRolledBack { .. } => Some(Topic::Slots),
-            Event::ProjectChanged { .. } => Some(Topic::Projects),
+            Event::ProjectChanged { .. } | Event::HostsOutOfSync { .. } => Some(Topic::Projects),
             Event::EventsDropped { .. } => None,
         }
     }
@@ -846,6 +916,14 @@ pub enum ErrorCode {
     ProjectNotFound,
     /// `id`.
     ProjectExists,
+    /// `code`: `ochre-helper`'s exit code (see `ochre_core::hosts::exit`).
+    /// Client-side: clients start the helper, the agent never does.
+    HelperFailed,
+    /// `searched`: the folders where mkcert's CA was looked for.
+    MkcertNotFound,
+    /// `projects`: Ochre's CA already signed their certificates; `replace`
+    /// issues them again from the imported CA.
+    CaInUse,
     InternalError,
 }
 
@@ -1304,6 +1382,40 @@ mod tests {
         };
         assert!(record.tls && record.enabled && !record.ejected);
         assert_eq!(record.domains, Vec::<String>::new());
+        round_trip(
+            Call::HostsStatus,
+            r#"{"id":7,"method":"hosts.status","params":{}}"#,
+        );
+        round_trip(
+            Call::TlsStatus,
+            r#"{"id":7,"method":"tls.status","params":{}}"#,
+        );
+        round_trip(
+            Call::TlsImportMkcert(ImportMkcert { replace: true }),
+            r#"{"id":7,"method":"tls.import_mkcert","params":{"replace":true}}"#,
+        );
+        let plain = Request::parse(r#"{"id":1,"method":"tls.import_mkcert"}"#).unwrap();
+        assert_eq!(plain.call, Call::TlsImportMkcert(ImportMkcert::default()));
+        let hosts = HostsStatus {
+            in_sync: false,
+            missing: vec!["shop.test".into()],
+            extra: Vec::new(),
+            root: "D:/ochre-dev".into(),
+            malformed: false,
+        };
+        assert_eq!(
+            serde_json::to_value(&hosts).unwrap(),
+            json!({"in_sync": false, "missing": ["shop.test"], "extra": [], "root": "D:/ochre-dev"})
+        );
+        let event = Event::HostsOutOfSync {
+            missing: vec!["shop.test".into()],
+            extra: Vec::new(),
+        };
+        assert_eq!(event.topic(), Some(Topic::Projects));
+        assert_eq!(
+            serde_json::to_value(&event).unwrap(),
+            json!({"event": "hosts_out_of_sync", "params": {"missing": ["shop.test"], "extra": []}})
+        );
         let event = Event::ProjectChanged { id: "shop".into() };
         assert_eq!(event.topic(), Some(Topic::Projects));
         assert_eq!(

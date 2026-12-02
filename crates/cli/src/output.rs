@@ -4,10 +4,11 @@
 
 use std::time::{Duration, SystemTime};
 
+use ochre_core::hosts::exit;
 use ochre_proto::{
-    Available, ErrorBody, ErrorCode, ProjectInfo, ProjectState, Rescanned, ServiceState,
-    ServiceStatus, SlotInstalled, SlotList, SlotRemoved, SlotRolledBack, SlotUpdated, Tool,
-    Warning, WarningCode,
+    Available, ErrorBody, ErrorCode, HostsStatus, ProjectInfo, ProjectState, Rescanned,
+    ServiceState, ServiceStatus, SlotInstalled, SlotList, SlotRemoved, SlotRolledBack, SlotUpdated,
+    TlsImported, TlsStatus, Tool, Warning, WarningCode,
 };
 use serde_json::{Map, Value};
 
@@ -211,7 +212,45 @@ pub fn describe(error: &ErrorBody) -> String {
             "a project named '{}' already exists: choose another with --id",
             param("id")
         ),
+        ErrorCode::HelperFailed => helper_failure(error.params.get("code").and_then(Value::as_i64)),
+        ErrorCode::MkcertNotFound => format!(
+            "mkcert's CA (rootCA.pem and rootCA-key.pem) is not in any of: {}",
+            param("searched")
+        ),
+        ErrorCode::CaInUse => format!(
+            "Ochre's CA already signed the certificates of: {}. Add --replace to issue them again from mkcert's CA",
+            param("projects")
+        ),
         ErrorCode::InternalError => format!("the agent failed: {}", param("detail")),
+    }
+}
+
+fn helper_failure(code: Option<i64>) -> String {
+    let code = code.and_then(|code| i32::try_from(code).ok());
+    let why = match code {
+        Some(exit::USAGE) => "it was started with wrong arguments",
+        Some(exit::WANTED_UNREADABLE) => "run\\hosts.wanted cannot be read; run ochre reload",
+        Some(exit::DOMAIN_INVALID) => {
+            "run\\hosts.wanted holds an invalid domain, so nothing was written"
+        }
+        Some(exit::HOSTS_UNREADABLE) => "the hosts file cannot be read",
+        Some(exit::BLOCK_MALFORMED) => {
+            "the hosts file's '# BEGIN ochre' and '# END ochre' lines do not pair up; fix them by hand"
+        }
+        Some(exit::BACKUP_FAILED) => {
+            "run\\hosts.backup cannot be written, so the hosts file was left alone"
+        }
+        Some(exit::WRITE_FAILED) => {
+            "the hosts file cannot be written (an antivirus may lock it); the old one is in run\\hosts.backup"
+        }
+        Some(exit::FLUSH_FAILED) => {
+            "the hosts file was updated, but ipconfig /flushdns failed: browsers may need a minute"
+        }
+        _ => "it stopped unexpectedly",
+    };
+    match code {
+        Some(code) => format!("ochre-helper failed (code {code}): {why}"),
+        None => format!("ochre-helper failed: {why}"),
     }
 }
 
@@ -400,7 +439,82 @@ pub fn describe_warning(warning: &Warning) -> String {
             "{}: this top-level domain may exist on the internet; .test never does",
             param("domain")
         ),
+        WarningCode::HostsOutOfSync => format!(
+            "not in the hosts file yet: {}. Run ochre hosts sync (asks for admin rights)",
+            param("missing")
+        ),
     }
+}
+
+pub const FIREFOX_NOTE: &str = "Firefox uses its own certificate store: set security.enterprise_roots.enabled to true in about:config for it to trust Ochre's CA.";
+
+pub fn hosts_status(status: &HostsStatus) -> String {
+    if status.malformed {
+        return "The hosts file's '# BEGIN ochre' and '# END ochre' lines do not pair up: fix them by hand, then run ochre hosts sync.\n".to_owned();
+    }
+    if status.in_sync {
+        return "The hosts file is up to date.\n".to_owned();
+    }
+    let mut out = String::new();
+    if !status.missing.is_empty() {
+        out.push_str(&format!("Missing: {}\n", status.missing.join(", ")));
+    }
+    if !status.extra.is_empty() {
+        out.push_str(&format!("No longer used: {}\n", status.extra.join(", ")));
+    }
+    out.push_str("Run ochre hosts sync to update the hosts file (asks for admin rights).\n");
+    out
+}
+
+pub fn tls_status(status: &TlsStatus) -> String {
+    let mut rows = vec![];
+    let line = |key: &str, value: String| vec![key.to_owned(), value];
+    if !status.ca_exists {
+        rows.push(line(
+            "CA",
+            "not created yet: Ochre creates it for the first enabled project with a domain and tls = true".to_owned(),
+        ));
+    } else {
+        let origin = if status.imported_from_mkcert {
+            " (mkcert's, imported)"
+        } else {
+            ""
+        };
+        rows.push(line("CA", format!("{}{origin}", status.ca_cert)));
+        rows.push(line(
+            "trusted",
+            if status.ca_trusted {
+                "yes".to_owned()
+            } else {
+                "no: run ochre tls trust".to_owned()
+            },
+        ));
+        rows.push(line(
+            "key",
+            format!(
+                "{}: whoever has this file can make certificates your browsers trust",
+                status.ca_key
+            ),
+        ));
+    }
+    let mut out = table(&rows);
+    out.push_str(FIREFOX_NOTE);
+    out.push('\n');
+    out
+}
+
+pub fn tls_imported(imported: &TlsImported) -> String {
+    let mut out = format!("Imported mkcert's CA from {}.\n", imported.from);
+    if !imported.reissued.is_empty() {
+        out.push_str(&format!(
+            "Issued again from it: {}\n",
+            imported.reissued.join(", ")
+        ));
+    }
+    out.push_str(
+        "If mkcert -install was run, browsers already trust it; else run ochre tls trust.\n",
+    );
+    out
 }
 
 fn project_state(state: ProjectState) -> &'static str {

@@ -58,6 +58,10 @@ pub enum AgentError {
     /// A project whose file did not load: its error, as `project.list` shows it.
     #[error("project {id} is invalid: {:?}", error.code)]
     ProjectInvalid { id: String, error: ErrorBody },
+    #[error("mkcert_not_found: searched {searched:?}")]
+    MkcertNotFound { searched: Vec<String> },
+    #[error("ca_in_use: {projects:?}")]
+    CaInUse { projects: Vec<String> },
     #[error("slot_update_rolled_back: {tool} {slot} {from} -> {to}: {service} did not run")]
     SlotUpdateRolledBack {
         tool: Tool,
@@ -117,6 +121,12 @@ impl AgentError {
             }
             AgentError::ProjectExists { id } => {
                 ErrorBody::new(ErrorCode::ProjectExists).with("id", id.as_str())
+            }
+            AgentError::MkcertNotFound { searched } => {
+                ErrorBody::new(ErrorCode::MkcertNotFound).with("searched", searched.clone())
+            }
+            AgentError::CaInUse { projects } => {
+                ErrorBody::new(ErrorCode::CaInUse).with("projects", projects.clone())
             }
             AgentError::ProjectInvalid { error, .. } => error.clone(),
             AgentError::InvalidVersion { input } => ErrorBody::new(ErrorCode::InvalidParams)

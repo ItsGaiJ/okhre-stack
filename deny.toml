@@ -20,3 +20,8 @@ skip-tree = [
   { crate = "slint", reason = "duplicates inside Slint's own dependency tree" },
   { crate = "slint-build", reason = "duplicates inside Slint's own dependency tree" },
 ]
+# rcgen's aws_lc_rs feature turns on x509-parser's verify-aws, which takes
+# aws-lc-rs with its default ring-io feature and that feature's old untrusted.
+skip = [
+  { crate = "untrusted@0.7.1", reason = "aws-lc-rs ring-io, through rcgen's x509-parser" },
+]

@@ -80,16 +80,22 @@ impl Project {
 
     /// Where the project answers: its local port first (no hosts entry
     /// needed), then each domain on nginx's HTTP port.
-    pub fn urls(&self, http_port: u16) -> Vec<String> {
+    /// Its addresses: localhost first, then each domain, over HTTPS when
+    /// the project uses TLS and nginx listens on `https_port`.
+    pub fn urls(&self, http_port: u16, https_port: Option<u16>) -> Vec<String> {
         let mut urls = Vec::new();
         if let Some(port) = self.local_port {
             urls.push(format!("http://localhost:{port}"));
         }
+        let (scheme, port, default) = match https_port {
+            Some(port) if self.tls => ("https", port, 443),
+            _ => ("http", http_port, 80),
+        };
         for domain in &self.domains {
-            if http_port == 80 {
-                urls.push(format!("http://{domain}"));
+            if port == default {
+                urls.push(format!("{scheme}://{domain}"));
             } else {
-                urls.push(format!("http://{domain}:{http_port}"));
+                urls.push(format!("{scheme}://{domain}:{port}"));
             }
         }
         urls
@@ -780,14 +786,22 @@ local_port = 15112
         );
         assert_eq!(project.docroot_path(), "E:/clients/company1/shop/public");
         assert_eq!(
-            project.urls(80),
+            project.urls(80, None),
             [
                 "http://localhost:15112",
                 "http://shop.test",
                 "http://admin.shop.test"
             ]
         );
-        assert_eq!(project.urls(15080)[1], "http://shop.test:15080");
+        assert_eq!(project.urls(15080, None)[1], "http://shop.test:15080");
+        assert_eq!(project.urls(80, Some(443))[1], "https://shop.test");
+        assert_eq!(
+            project.urls(80, Some(15443))[2],
+            "https://admin.shop.test:15443"
+        );
+        let mut plain = project.clone();
+        plain.tls = false;
+        assert_eq!(plain.urls(80, Some(443))[1], "http://shop.test");
     }
 
     #[test]
@@ -801,7 +815,7 @@ local_port = 15112
         assert_eq!(project.docroot_path(), "D:/work/blog");
         assert!(project.tls && project.enabled && !project.ejected);
         assert_eq!(project.php, None);
-        assert_eq!(project.urls(80), Vec::<String>::new());
+        assert_eq!(project.urls(80, Some(443)), Vec::<String>::new());
     }
 
     #[test]

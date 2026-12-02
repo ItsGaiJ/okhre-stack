@@ -5,6 +5,8 @@
 //! Exposed through a trait so macOS/Linux can be added later; only the
 //! Windows implementation exists, behind `#[cfg(windows)]`.
 
+#[cfg(windows)]
+pub mod certstore;
 pub mod console;
 #[cfg(windows)]
 pub mod launch;
@@ -12,6 +14,8 @@ pub mod launch;
 pub mod pipe;
 #[cfg(windows)]
 pub mod ports;
+#[cfg(windows)]
+pub mod system;
 #[cfg(windows)]
 mod win;
 
@@ -28,6 +32,9 @@ pub enum PlatformError {
     },
     #[error("a job object named {0} already exists; is another agent running?")]
     JobExists(&'static str),
+    /// The user said no to a Windows prompt (UAC, certificate store).
+    #[error("cancelled by the user")]
+    Cancelled,
 }
 
 pub trait Platform: Send + Sync + 'static {

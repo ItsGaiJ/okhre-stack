@@ -9,18 +9,104 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_INVALID_PARAMETER, HANDLE, HANDLE_FLAG_INHERIT, HANDLE_FLAGS,
-    SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    CloseHandle, ERROR_CANCELLED, ERROR_INVALID_PARAMETER, HANDLE, HANDLE_FLAG_INHERIT,
+    HANDLE_FLAGS, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows::Win32::System::Console::{
     GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
 };
 use windows::Win32::System::Threading::{
     CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS,
-    OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    GetExitCodeProcess, INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
 };
+use windows::Win32::UI::Shell::{
+    SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
+};
+use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::PlatformError;
+
+/// Runs `exe` elevated, through the UAC prompt, with no window, and waits
+/// for it to exit. Its exit code; `Cancelled` when the user says no.
+pub fn run_elevated(exe: &Path, args: &[&str]) -> Result<u32, PlatformError> {
+    let file = HSTRING::from(exe.as_os_str());
+    let params = HSTRING::from(
+        args.iter()
+            .map(|arg| quote_arg(arg))
+            .collect::<Vec<_>>()
+            .join(" "),
+    );
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+        lpVerb: w!("runas"),
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR(params.as_ptr()),
+        // SW_HIDE
+        nShow: 0,
+        ..Default::default()
+    };
+    // SAFETY: `info` is fully initialised; the strings it points to outlive the call.
+    unsafe { ShellExecuteExW(&mut info) }.map_err(|err| {
+        if err.code() == ERROR_CANCELLED.to_hresult() {
+            PlatformError::Cancelled
+        } else {
+            PlatformError::Os {
+                call: "ShellExecuteExW",
+                source: err.into(),
+            }
+        }
+    })?;
+    let process = info.hProcess;
+    if process.is_invalid() {
+        return Err(PlatformError::Os {
+            call: "ShellExecuteExW",
+            source: std::io::Error::other("no process handle"),
+        });
+    }
+    let mut code = 0u32;
+    // SAFETY: `process` was returned for SEE_MASK_NOCLOSEPROCESS and is
+    // closed once, after the wait and the exit code read.
+    let read = unsafe {
+        WaitForSingleObject(process, INFINITE);
+        let read = GetExitCodeProcess(process, &mut code);
+        let _ = CloseHandle(process);
+        read
+    };
+    read.map_err(|err| PlatformError::Os {
+        call: "GetExitCodeProcess",
+        source: err.into(),
+    })?;
+    Ok(code)
+}
+
+/// One argument as the C runtime splits a command line: quoted when needed,
+/// with backslashes doubled before a quote and at the end.
+fn quote_arg(arg: &str) -> String {
+    if !arg.is_empty() && !arg.contains([' ', '\t', '"']) {
+        return arg.to_owned();
+    }
+    let mut out = String::from('"');
+    let mut backslashes = 0;
+    for c in arg.chars() {
+        match c {
+            '\\' => backslashes += 1,
+            '"' => {
+                out.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
+                out.push('"');
+                backslashes = 0;
+            }
+            _ => {
+                out.extend(std::iter::repeat_n('\\', backslashes));
+                out.push(c);
+                backslashes = 0;
+            }
+        }
+    }
+    out.extend(std::iter::repeat_n('\\', backslashes * 2));
+    out.push('"');
+    out
+}
 
 /// Starts `exe` with no console and no stdio, outside the launcher's job when
 /// that job allows it.
@@ -118,5 +204,20 @@ fn keep_std_handles_private() {
         // the call; only its inherit flag changes. Failure (e.g. a console
         // pseudo-handle) leaves the handle as it was, which is harmless.
         let _ = unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0)) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::quote_arg;
+
+    #[test]
+    fn arguments_are_quoted_for_the_c_runtime() {
+        assert_eq!(quote_arg("hosts"), "hosts");
+        assert_eq!(quote_arg(r"D:\ochre-dev"), r"D:\ochre-dev");
+        assert_eq!(quote_arg(r"D:\my root"), r#""D:\my root""#);
+        assert_eq!(quote_arg(r"D:\my root\"), r#""D:\my root\\""#);
+        assert_eq!(quote_arg(r#"a"b c"#), r#""a\"b c""#);
+        assert_eq!(quote_arg(""), r#""""#);
     }
 }

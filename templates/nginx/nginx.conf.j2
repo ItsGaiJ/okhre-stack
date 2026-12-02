@@ -39,4 +39,12 @@ http {
         listen  127.0.0.1:{{ http_port }}  default_server;
         return  404;
     }
+{% if https_port %}
+
+    # The same over HTTPS: the handshake is refused, so no certificate is needed.
+    server {
+        listen  127.0.0.1:{{ https_port }}  ssl  default_server;
+        ssl_reject_handshake  on;
+    }
+{% endif %}
 }

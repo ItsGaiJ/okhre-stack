@@ -7,6 +7,7 @@ use std::path::Path;
 
 use minijinja::{AutoEscape, Environment, UndefinedBehavior, Value, context, syntax::SyntaxConfig};
 
+use crate::certs;
 use crate::layout::{Layout, forward_slashes};
 use crate::project::Project;
 
@@ -111,6 +112,14 @@ pub struct Snippets {
     pub php: bool,
 }
 
+/// The ports nginx listens on for domains.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ports {
+    pub http: u16,
+    /// None while no enabled project uses TLS.
+    pub https: Option<u16>,
+}
+
 /// An enabled project to serve.
 #[derive(Debug, Clone, Copy)]
 pub struct Served<'a> {
@@ -125,14 +134,14 @@ pub struct Renderer<'a> {
     root: String,
     nginx_dir: String,
     layout: &'a Layout,
-    http_port: u16,
+    ports: Ports,
 }
 
 impl<'a> Renderer<'a> {
     pub fn new(
         layout: &'a Layout,
         nginx_dir: &Path,
-        http_port: u16,
+        ports: Ports,
         user_presets: &'a [UserPreset],
     ) -> Result<Self, RenderError> {
         let mut env = Environment::new();
@@ -177,7 +186,7 @@ impl<'a> Renderer<'a> {
             root,
             nginx_dir,
             layout,
-            http_port,
+            ports,
         })
     }
 
@@ -194,7 +203,8 @@ impl<'a> Renderer<'a> {
                 context! {
                     root => &self.root,
                     nginx_dir => &self.nginx_dir,
-                    http_port => self.http_port,
+                    http_port => self.ports.http,
+                    https_port => self.ports.https,
                 },
             )?,
         }];
@@ -231,14 +241,25 @@ impl<'a> Renderer<'a> {
         snippets: Snippets,
     ) -> Result<String, RenderError> {
         let address = |port: u16| format!("127.0.0.1:{port}");
+        let plain = |port: u16, server_name: String| {
+            context! { address => address(port), server_name, ssl => false }
+        };
         let mut listeners = Vec::new();
         if let Some(port) = project.local_port {
-            listeners.push(context! { address => address(port), server_name => "" });
+            listeners.push(plain(port, String::new()));
         }
         if !project.domains.is_empty() {
+            listeners.push(plain(self.ports.http, project.domains.join(" ")));
+        }
+        if let Some(port) = self.ports.https
+            && certs::wants_certificate(project)
+        {
             listeners.push(context! {
-                address => address(self.http_port),
+                address => address(port),
                 server_name => project.domains.join(" "),
+                ssl => true,
+                certificate => forward_slashes(&self.layout.site_cert(&project.id)),
+                certificate_key => forward_slashes(&self.layout.site_key(&project.id)),
             });
         }
         let snippet = |present: bool, file: &str| -> Option<String> {
@@ -262,7 +283,8 @@ impl<'a> Renderer<'a> {
             context! {
                 root => &self.root,
                 nginx_dir => &self.nginx_dir,
-                http_port => self.http_port,
+                http_port => self.ports.http,
+                https_port => self.ports.https,
                 project => record,
                 docroot => project.docroot_path(),
                 upstream => project.php.map(|slot| slot.php_group()),
@@ -321,11 +343,24 @@ mod tests {
         Layout::new(r"D:\ochre dev")
     }
 
+    const NO_TLS: Ports = Ports {
+        http: 15080,
+        https: None,
+    };
+
     fn renderer<'a>(layout: &'a Layout, presets: &'a [UserPreset]) -> Renderer<'a> {
+        renderer_with(layout, presets, NO_TLS)
+    }
+
+    fn renderer_with<'a>(
+        layout: &'a Layout,
+        presets: &'a [UserPreset],
+        ports: Ports,
+    ) -> Renderer<'a> {
         Renderer::new(
             layout,
             Path::new(r"D:\ochre dev\bin\nginx\1.30.8"),
-            15080,
+            ports,
             presets,
         )
         .unwrap()
@@ -369,7 +404,64 @@ mod tests {
         assert!(conf.contains("include  upstreams/*.conf;"));
         assert!(conf.contains("include  projects/*.conf;"));
         assert!(conf.contains("listen  127.0.0.1:15080  default_server;\n        return  404;"));
+        assert!(!conf.contains("ssl"));
         assert!(!conf.contains('\\'));
+
+        let tls = Ports {
+            http: 80,
+            https: Some(443),
+        };
+        let files = renderer_with(&layout, &[], tls).render(&[], &[]).unwrap();
+        assert!(file(&files, "nginx.conf").contains(
+            "        listen  127.0.0.1:443  ssl  default_server;\n        ssl_reject_handshake  on;\n"
+        ));
+    }
+
+    #[test]
+    fn tls_projects_get_an_https_server_with_their_certificate() {
+        let layout = layout();
+        let tls = Ports {
+            http: 80,
+            https: Some(15443),
+        };
+        let renderer = renderer_with(&layout, &[], tls);
+        let shop = shop();
+        let conf = renderer.render_project(&shop, Snippets::default()).unwrap();
+        assert_eq!(conf.matches("server {").count(), 3);
+        assert!(conf.contains(
+            "server {
+    listen  127.0.0.1:15443 ssl;
+    server_name  shop.test admin.shop.test;
+    ssl_certificate      \"D:/ochre dev/certs/sites/shop.crt\";
+    ssl_certificate_key  \"D:/ochre dev/certs/sites/shop.key\";
+    root   \"E:/www/my shop/public\";
+"
+        ));
+
+        let mut plain = shop.clone();
+        plain.tls = false;
+        let conf = renderer
+            .render_project(&plain, Snippets::default())
+            .unwrap();
+        assert_eq!(conf.matches("server {").count(), 2);
+        assert!(!conf.contains("ssl"));
+
+        let mut local_only = shop.clone();
+        local_only.domains.clear();
+        let conf = renderer
+            .render_project(&local_only, Snippets::default())
+            .unwrap();
+        assert_eq!(conf.matches("server {").count(), 1);
+
+        for (name, _) in PRESETS {
+            let mut project = shop.clone();
+            project.preset = name.to_owned();
+            project.proxy_port = Some(5173);
+            let conf = renderer
+                .render_project(&project, Snippets::default())
+                .unwrap();
+            assert_eq!(conf.matches(" ssl;").count(), 1, "{name}");
+        }
     }
 
     #[test]
@@ -519,7 +611,7 @@ mod tests {
             name: "bad".to_owned(),
             source: "{% if %}".to_owned(),
         }];
-        let err = Renderer::new(&layout, Path::new("D:/n"), 80, &broken)
+        let err = Renderer::new(&layout, Path::new("D:/n"), NO_TLS, &broken)
             .err()
             .unwrap();
         assert_eq!(err.template, "etc/templates/bad.conf.j2");

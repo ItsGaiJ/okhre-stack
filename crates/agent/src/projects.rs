@@ -12,7 +12,7 @@ use std::sync::Arc;
 use anyhow::Context;
 use ochre_core::config::ConfigError;
 use ochre_core::layout::Layout;
-use ochre_core::nginx::{Snippets, UserPreset};
+use ochre_core::nginx::{Ports, Snippets, UserPreset};
 use ochre_core::project::{
     self, BUILT_IN_PRESETS, Checks, DomainWarning, DomainWarningKind, Fields, PathReason, Project,
     ProjectError,
@@ -235,10 +235,10 @@ impl Projects {
     pub async fn list(&self) -> Vec<ProjectInfo> {
         let entries = self.entries.lock().await;
         let slots = self.store.snapshot();
-        let http_port = self.supervisor.http_port().await;
+        let view = self.view().await;
         entries
             .iter()
-            .map(|entry| info(entry, &slots, http_port))
+            .map(|entry| info(entry, &slots, &view))
             .collect()
     }
 
@@ -374,11 +374,9 @@ impl Projects {
         let (text, before) = find_valid(&entries, id)?;
         if before.ejected {
             let slots = self.store.snapshot();
-            let http_port = self.supervisor.http_port().await;
+            let view = self.view().await;
             let entry = entries.iter().find(|entry| entry.id == id);
-            return Ok(
-                entry.map_or_else(|| removed_info(id), |entry| info(entry, &slots, http_port))
-            );
+            return Ok(entry.map_or_else(|| removed_info(id), |entry| info(entry, &slots, &view)));
         }
         let blocks = self.supervisor.render_project(&before).await?;
         let conf = self.layout.project_ejected_conf(id);
@@ -515,8 +513,15 @@ impl Projects {
         }
         self.announce(id);
         let slots = self.store.snapshot();
-        let http_port = self.supervisor.http_port().await;
-        Ok(next.map_or_else(|| removed_info(id), |entry| info(&entry, &slots, http_port)))
+        let view = self.view().await;
+        Ok(next.map_or_else(|| removed_info(id), |entry| info(&entry, &slots, &view)))
+    }
+
+    async fn view(&self) -> View {
+        View {
+            ports: self.supervisor.ports().await,
+            in_hosts: crate::hosts::present().unwrap_or_default(),
+        }
     }
 
     fn announce(&self, id: &str) {
@@ -605,7 +610,14 @@ fn highest_php(slots: &Slots) -> Option<Slot> {
         .max()
 }
 
-fn info(entry: &Entry, slots: &Slots, http_port: u16) -> ProjectInfo {
+/// What a project's info needs from outside its file.
+struct View {
+    ports: Ports,
+    /// The domains in the hosts file's block.
+    in_hosts: Vec<String>,
+}
+
+fn info(entry: &Entry, slots: &Slots, view: &View) -> ProjectInfo {
     match &entry.outcome {
         Err(error) => ProjectInfo {
             id: entry.id.clone(),
@@ -626,15 +638,31 @@ fn info(entry: &Entry, slots: &Slots, http_port: u16) -> ProjectInfo {
             project: Some(record(project)),
             group_name: Some(project.group_name()),
             urls: if project.enabled {
-                project.urls(http_port)
+                project.urls(view.ports.http, view.ports.https)
             } else {
                 Vec::new()
             },
             error: missing_slot(project, slots)
                 .map(|key| error_body(&SlotError::SlotNotFound { key }.into())),
-            warnings: warnings.iter().map(wire_warning).collect(),
+            warnings: warnings
+                .iter()
+                .map(wire_warning)
+                .chain(hosts_warning(project, &view.in_hosts))
+                .collect(),
         },
     }
+}
+
+/// `hosts_out_of_sync` with the enabled project's domains the hosts file lacks.
+fn hosts_warning(project: &Project, in_hosts: &[String]) -> Option<Warning> {
+    let missing: Vec<String> = project
+        .domains
+        .iter()
+        .filter(|domain| !in_hosts.contains(domain))
+        .cloned()
+        .collect();
+    (project.enabled && !missing.is_empty())
+        .then(|| Warning::new(WarningCode::HostsOutOfSync).with("missing", missing))
 }
 
 fn wire_warning(warning: &DomainWarning) -> Warning {

@@ -12,6 +12,9 @@ pub const MAX_POOL_INSTANCES: u8 = 10;
 /// Fallback for nginx's HTTP port when the configured one (normally 80) is busy.
 pub const HTTP_FALLBACK_PORT: u16 = 15080;
 
+/// Fallback for nginx's HTTPS port when the configured one (normally 443) is busy.
+pub const HTTPS_FALLBACK_PORT: u16 = 15443;
+
 const BAND: u16 = 10000;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -54,11 +57,20 @@ pub fn band_candidates(preferred: u16) -> Vec<u16> {
 
 /// nginx HTTP candidates: the configured port, then 15080 and its bands.
 pub fn http_candidates(configured: u16) -> Vec<u16> {
+    candidates_with_fallback(configured, HTTP_FALLBACK_PORT)
+}
+
+/// nginx HTTPS candidates: the configured port, then 15443 and its bands.
+pub fn https_candidates(configured: u16) -> Vec<u16> {
+    candidates_with_fallback(configured, HTTPS_FALLBACK_PORT)
+}
+
+fn candidates_with_fallback(configured: u16, fallback: u16) -> Vec<u16> {
     let mut out = Vec::new();
     if configured != 0 && configured < DYNAMIC_RANGE_START {
         out.push(configured);
     }
-    for port in band_candidates(HTTP_FALLBACK_PORT) {
+    for port in band_candidates(fallback) {
         if !out.contains(&port) {
             out.push(port);
         }
@@ -128,5 +140,6 @@ mod tests {
         assert_eq!(http_candidates(80), vec![80, 15080, 25080, 35080, 45080]);
         assert_eq!(http_candidates(15080), vec![15080, 25080, 35080, 45080]);
         assert_eq!(http_candidates(60080), vec![15080, 25080, 35080, 45080]);
+        assert_eq!(https_candidates(443), vec![443, 15443, 25443, 35443, 45443]);
     }
 }

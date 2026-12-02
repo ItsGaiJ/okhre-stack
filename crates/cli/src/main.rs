@@ -4,9 +4,11 @@
 //! prints the answer; only `agent run` / `agent start` launch a process.
 
 mod client;
+mod hosts;
 mod output;
 mod projects;
 mod slots;
+mod tls;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -76,6 +78,12 @@ enum Command {
     /// Add, show and change projects
     #[command(subcommand)]
     Project(projects::ProjectCommand),
+    /// Put the projects' domains in the hosts file
+    #[command(subcommand)]
+    Hosts(hosts::HostsCommand),
+    /// Trust or untrust Ochre's local CA for HTTPS
+    #[command(subcommand)]
+    Tls(tls::TlsCommand),
     /// Register the builds placed under bin/ by hand
     Rescan {
         /// Print the agent's raw result as JSON
@@ -227,6 +235,8 @@ async fn run(command: Command) -> Result<ExitCode, Failure> {
         Command::Php(command) => slots::run(Tool::Php, command).await,
         Command::Nginx(command) => slots::run(Tool::Nginx, command).await,
         Command::Project(command) => projects::run(command).await,
+        Command::Hosts(command) => hosts::run(command).await,
+        Command::Tls(command) => tls::run(command).await,
         Command::Rescan { json } => slots::rescan(json).await,
     }
 }

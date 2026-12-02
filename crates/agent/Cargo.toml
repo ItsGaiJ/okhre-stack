@@ -25,6 +25,7 @@ clap.workspace = true
 reqwest.workspace = true
 zip.workspace = true
 rcgen.workspace = true
+x509-parser.workspace = true
 
 [lints]
 workspace = true

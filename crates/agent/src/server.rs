@@ -276,6 +276,11 @@ impl Api {
             Call::ProjectUneject(params) => {
                 serde_json::to_value(self.projects.uneject(&params.id).await?)
             }
+            Call::HostsStatus => serde_json::to_value(supervisor.hosts_status().await),
+            Call::TlsStatus => serde_json::to_value(supervisor.tls_status()),
+            Call::TlsImportMkcert(params) => {
+                serde_json::to_value(supervisor.import_mkcert(params.replace).await?)
+            }
         };
         Ok(value?)
     }

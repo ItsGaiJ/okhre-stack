@@ -4,6 +4,7 @@ mod download;
 mod error;
 mod events;
 mod extract;
+mod hosts;
 mod installer;
 mod logs;
 mod nginx_config;
@@ -15,6 +16,7 @@ mod service;
 mod setup;
 mod state;
 mod supervisor;
+mod tls;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -167,6 +169,7 @@ async fn run(layout: Layout) -> anyhow::Result<()> {
     for snapshot in supervisor.status() {
         tracing::info!(service = %snapshot.service, state = ?snapshot.state, pid = ?snapshot.pid, port = snapshot.port, "status");
     }
+    tokio::spawn(renew_certificates_daily(supervisor.clone()));
 
     tokio::select! {
         result = tokio::signal::ctrl_c() => {
@@ -181,6 +184,23 @@ async fn run(layout: Layout) -> anyhow::Result<()> {
     }
     tracing::info!("agent stopped");
     Ok(())
+}
+
+/// Certificates are checked at start (by the first apply) and then once a
+/// day, so a long-running agent renews them before they expire.
+async fn renew_certificates_daily(supervisor: Arc<Supervisor>) {
+    let mut every = tokio::time::interval(ochre_core::certs::CHECK_EVERY);
+    every.tick().await;
+    loop {
+        every.tick().await;
+        match supervisor.renew_certificates().await {
+            Ok(issued) if !issued.is_empty() => {
+                tracing::info!(?issued, "renewed certificates");
+            }
+            Ok(_) => {}
+            Err(err) => tracing::error!("cannot renew certificates: {err:#}"),
+        }
+    }
 }
 
 fn resolve_root(arg: Option<PathBuf>) -> anyhow::Result<PathBuf> {

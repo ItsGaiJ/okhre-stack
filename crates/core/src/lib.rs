@@ -4,7 +4,9 @@
 //!
 //! Pure logic only: no Windows (or other OS) types live here.
 
+pub mod certs;
 pub mod config;
+pub mod hosts;
 pub mod layout;
 pub mod lifecycle;
 pub mod nginx;

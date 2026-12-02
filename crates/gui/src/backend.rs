@@ -165,6 +165,7 @@ impl Backend {
             // The GUI shows slots and projects in Task 6.
             Event::PortReassigned { .. }
             | Event::ProjectChanged { .. }
+            | Event::HostsOutOfSync { .. }
             | Event::ServiceFailed { .. }
             | Event::SlotChanged { .. }
             | Event::DownloadProgress { .. }
@@ -445,7 +446,10 @@ pub fn agent_notice(body: &ErrorBody) -> NoticeView {
         | ErrorCode::DomainInvalid
         | ErrorCode::DomainInUse
         | ErrorCode::ProjectNotFound
-        | ErrorCode::ProjectExists => (
+        | ErrorCode::ProjectExists
+        | ErrorCode::HelperFailed
+        | ErrorCode::MkcertNotFound
+        | ErrorCode::CaInUse => (
             format!(
                 "{} {}",
                 serde_json::to_value(body.code)

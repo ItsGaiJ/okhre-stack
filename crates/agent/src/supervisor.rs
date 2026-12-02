@@ -6,18 +6,19 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, anyhow};
+use ochre_core::certs;
 use ochre_core::config::{AppConfig, PhpPool};
 use ochre_core::layout::Layout;
 use ochre_core::lifecycle::READY_TIMEOUT;
-use ochre_core::nginx::{ConfFile, Renderer, Served, Upstream};
+use ochre_core::nginx::{ConfFile, Ports, Renderer, Served, Upstream};
 use ochre_core::plan;
-use ochre_core::ports::{band_candidates, http_candidates, php_pool_port};
+use ochre_core::ports::{band_candidates, http_candidates, https_candidates, php_pool_port};
 use ochre_core::project::Project;
 use ochre_core::service::ServiceKind;
 use ochre_core::slots::{Slots, Tool};
 use ochre_core::time::rfc3339;
 use ochre_core::version::Slot;
-use ochre_proto::{Warning, WarningCode};
+use ochre_proto::{HostsStatus, TlsImported, TlsStatus, Warning, WarningCode};
 use tokio::sync::broadcast;
 
 use crate::error::AgentError;
@@ -27,7 +28,8 @@ use crate::process::Spawner;
 use crate::projects::{read_ejected, snippets, user_presets};
 use crate::service::{GracefulStop, ServiceContext, ServiceError, ServiceHandle, spawn_service};
 use crate::state::{StateSender, StateUpdate};
-use crate::{nginx_config, ports, setup};
+use crate::tls::Certs;
+use crate::{hosts, nginx_config, ports, setup};
 
 pub const ALL: &str = "all";
 
@@ -47,6 +49,7 @@ pub struct Supervisor {
     /// The `binary_not_found` row shown in place of nginx when no nginx slot
     /// is installed and projects are enabled.
     missing_nginx: Mutex<Option<Snapshot>>,
+    certs: Certs,
 }
 
 /// What the running services were built from.
@@ -66,6 +69,9 @@ struct NginxRun {
     /// `[nginx] http_port`; `http_port` is a fallback when it was taken.
     preferred: u16,
     http_port: u16,
+    /// `[nginx] https_port`, and the port taken while a served project uses TLS.
+    https_preferred: u16,
+    https_port: Option<u16>,
     /// What is in `etc/nginx`, which nginx runs with.
     files: Vec<ConfFile>,
 }
@@ -78,6 +84,8 @@ struct NginxInputs<'a> {
     served: &'a [Project],
     /// A project is enabled, so nginx should run.
     wanted: bool,
+    /// A certificate was issued: nginx reloads even if its config did not change.
+    certs_changed: bool,
 }
 
 /// What a config, the projects and the installed slots ask to run.
@@ -148,6 +156,7 @@ impl Supervisor {
         let mut taken = HashSet::new();
         let mut member_ports = BTreeMap::new();
         let mut services = Vec::new();
+        let supervisor_layout = layout.clone();
 
         for pool in &desired.pools {
             for instance in 1..=pool.instances {
@@ -173,7 +182,13 @@ impl Supervisor {
             preflight,
             slots,
             missing_nginx: Mutex::new(None),
+            certs: Certs::new(supervisor_layout),
         };
+        // A certificate that cannot be issued fails `nginx -t`, and nginx
+        // then starts with the config it ran before.
+        if let Err(err) = supervisor.certs.prepare(&desired.served) {
+            tracing::error!("cannot issue certificates: {err:#}");
+        }
         {
             let mut current = supervisor.current.lock().await;
             let inputs = NginxInputs {
@@ -182,6 +197,7 @@ impl Supervisor {
                 member_ports: &current.member_ports,
                 served: &desired.served,
                 wanted: desired.wanted,
+                certs_changed: false,
             };
             let placed = supervisor
                 .place_nginx(desired.nginx_dir, &inputs, true)
@@ -193,6 +209,7 @@ impl Supervisor {
                 .map(|pool| (pool.slot, pool))
                 .collect();
             current.served = desired.served;
+            supervisor.record_hosts(&current.projects);
         }
         supervisor.publish_used_by(&desired.used_by).await;
         Ok(supervisor)
@@ -239,29 +256,82 @@ impl Supervisor {
         self.current.lock().await.projects.clone()
     }
 
-    /// The port nginx serves domains on: `[nginx] http_port` or its fallback.
-    pub async fn http_port(&self) -> u16 {
+    /// The ports nginx serves domains on: `[nginx] http_port` or its
+    /// fallback, and the HTTPS one while a served project uses TLS.
+    pub async fn ports(&self) -> Ports {
         let current = self.current.lock().await;
-        current
-            .nginx
-            .as_ref()
-            .map_or(current.config.nginx.http_port, |run| run.http_port)
+        current.nginx.as_ref().map_or(
+            Ports {
+                http: current.config.nginx.http_port,
+                https: None,
+            },
+            NginxRun::ports,
+        )
     }
 
     /// The server blocks a project's preset gives it now, for `project.eject`.
     pub async fn render_project(&self, project: &Project) -> anyhow::Result<String> {
         let current = self.current.lock().await;
-        let (dir, http_port) = match &current.nginx {
-            Some(run) => (run.dir.clone(), run.http_port),
+        let (dir, ports) = match &current.nginx {
+            Some(run) => (run.dir.clone(), run.ports()),
             None => (
                 plan::nginx_dir(&self.layout, &current.config, &self.slots.snapshot())
                     .ok_or(AgentError::ToolNotInstalled { tool: Tool::Nginx })?,
-                current.config.nginx.http_port,
+                Ports {
+                    http: current.config.nginx.http_port,
+                    https: None,
+                },
             ),
         };
         let presets = user_presets(&self.layout)?;
-        let renderer = Renderer::new(&self.layout, &dir, http_port, &presets)?;
+        let renderer = Renderer::new(&self.layout, &dir, ports, &presets)?;
         Ok(renderer.render_project(project, snippets(&self.layout, &project.id))?)
+    }
+
+    pub async fn hosts_status(&self) -> HostsStatus {
+        let current = self.current.lock().await;
+        hosts::status(&self.layout, &current.projects)
+    }
+
+    pub fn tls_status(&self) -> TlsStatus {
+        self.certs.status()
+    }
+
+    /// Takes mkcert's CA and issues every certificate again from it.
+    pub async fn import_mkcert(&self, replace: bool) -> anyhow::Result<TlsImported> {
+        let mut current = self.current.lock().await;
+        let mut imported = self.certs.import_mkcert(replace)?;
+        let config = current.config.clone();
+        let projects = current.projects.clone();
+        imported.reissued = self.apply(&mut current, config, projects).await?;
+        Ok(imported)
+    }
+
+    /// Renews the certificates that expire soon and reloads nginx if any was.
+    pub async fn renew_certificates(&self) -> anyhow::Result<Vec<String>> {
+        let mut current = self.current.lock().await;
+        let config = current.config.clone();
+        let projects = current.projects.clone();
+        self.apply(&mut current, config, projects).await
+    }
+
+    /// Writes `run/hosts.wanted`; when it changed and the hosts file does not
+    /// match, says so to the clients.
+    fn record_hosts(&self, projects: &[Project]) {
+        match hosts::write_wanted(&self.layout, projects) {
+            Ok(true) => {
+                let status = hosts::status(&self.layout, projects);
+                if !status.in_sync {
+                    tracing::info!(missing = ?status.missing, extra = ?status.extra, "hosts_out_of_sync");
+                    let _ = self.ctx.events.send(Event::HostsOutOfSync {
+                        missing: status.missing,
+                        extra: status.extra,
+                    });
+                }
+            }
+            Ok(false) => {}
+            Err(err) => tracing::warn!("cannot write run/hosts.wanted: {err:#}"),
+        }
     }
 
     /// Shows on each pool member the enabled projects that need it.
@@ -421,9 +491,17 @@ impl Supervisor {
         }) {
             return Ok(());
         }
-        let taken: HashSet<u16> = current.member_ports.values().copied().collect();
+        let mut taken: HashSet<u16> = current.member_ports.values().copied().collect();
         let pick = ports::first_free(&http_candidates(run.preferred), &taken).await;
-        if pick.is_none_or(|port| port == run.http_port) {
+        taken.extend(pick);
+        let https_pick = match run.https_port {
+            Some(_) => ports::first_free(&https_candidates(run.https_preferred), &taken).await,
+            None => None,
+        };
+        let http_same = pick.is_none_or(|port| port == run.http_port);
+        let https_same =
+            run.https_port.is_none() || https_pick.is_none_or(|port| Some(port) == run.https_port);
+        if http_same && https_same {
             return Ok(());
         }
         let dir = run.dir.clone();
@@ -435,6 +513,7 @@ impl Supervisor {
             member_ports: &current.member_ports,
             served: &current.served,
             wanted: true,
+            certs_changed: false,
         };
         let placed = self.place_nginx(Some(dir), &inputs, false).await?;
         current.nginx = placed;
@@ -471,10 +550,29 @@ impl Supervisor {
             &self.ctx.events,
         )
         .await?;
+        let https_preferred = inputs.config.nginx.https_port;
+        let https_port = if wants_https(inputs.served) {
+            Some(
+                assign_port(
+                    plan::NGINX,
+                    https_preferred,
+                    &https_candidates(https_preferred),
+                    &mut taken,
+                    &self.ctx.events,
+                )
+                .await?,
+            )
+        } else {
+            None
+        };
+        let ports = Ports {
+            http: http_port,
+            https: https_port,
+        };
         let written = match nginx_files(
             &self.layout,
             &dir,
-            http_port,
+            ports,
             inputs.pools,
             inputs.member_ports,
             inputs.served,
@@ -498,7 +596,10 @@ impl Supervisor {
             exe: spec.exe.clone(),
             args: plan::nginx_signal_args(&self.layout, "quit"),
         };
-        let warnings = port_warning(preferred, http_port).into_iter().collect();
+        let warnings = port_warning(preferred, http_port)
+            .into_iter()
+            .chain(https_port.and_then(|port| port_warning(https_preferred, port)))
+            .collect();
         self.services().push((
             ServiceKind::Nginx,
             spawn_service(spec, graceful, warnings, &self.ctx),
@@ -507,6 +608,8 @@ impl Supervisor {
             dir,
             preferred,
             http_port,
+            https_preferred,
+            https_port,
             files,
         }))
     }
@@ -525,7 +628,8 @@ impl Supervisor {
     }
 
     /// Re-renders and reloads the running nginx; creates it again when its
-    /// slot, its active patch or `[nginx] http_port` changed.
+    /// slot, its active patch or a port changed, or when HTTPS starts or stops
+    /// being needed.
     async fn apply_nginx(
         &self,
         current: &mut Current,
@@ -535,6 +639,8 @@ impl Supervisor {
         if let (Some(run), Some(dir)) = (&mut current.nginx, &dir)
             && run.dir == *dir
             && run.preferred == inputs.config.nginx.http_port
+            && run.https_preferred == inputs.config.nginx.https_port
+            && run.https_port.is_some() == wants_https(inputs.served)
         {
             let nginx_running = self
                 .nginx_handle()
@@ -542,13 +648,13 @@ impl Supervisor {
             let files = nginx_files(
                 &self.layout,
                 &run.dir,
-                run.http_port,
+                run.ports(),
                 inputs.pools,
                 inputs.member_ports,
                 inputs.served,
             )?;
             // Skips `nginx -t` and the reload, which are most of a reload's time.
-            if !(nginx_running && files == run.files) {
+            if !(nginx_running && files == run.files && !inputs.certs_changed) {
                 write_nginx_config(
                     &self.layout,
                     self.ctx.spawner,
@@ -580,14 +686,16 @@ impl Supervisor {
     /// keeps running.
     pub async fn reload(&self, config: AppConfig, projects: Vec<Project>) -> anyhow::Result<()> {
         let mut current = self.current.lock().await;
-        self.apply(&mut current, config, projects).await
+        self.apply(&mut current, config, projects).await?;
+        Ok(())
     }
 
     /// Applies changed projects with the current app.toml.
     pub async fn set_projects(&self, projects: Vec<Project>) -> anyhow::Result<()> {
         let mut current = self.current.lock().await;
         let config = current.config.clone();
-        self.apply(&mut current, config, projects).await
+        self.apply(&mut current, config, projects).await?;
+        Ok(())
     }
 
     /// Applies a change of the installed slots, with the current app.toml.
@@ -595,19 +703,21 @@ impl Supervisor {
         let mut current = self.current.lock().await;
         let config = current.config.clone();
         let projects = current.projects.clone();
-        self.apply(&mut current, config, projects).await
+        self.apply(&mut current, config, projects).await?;
+        Ok(())
     }
 
-    /// Starts new pool members, replaces the members of a pool whose active
-    /// patch changed (same ports), re-renders and reloads nginx (or replaces
-    /// it), then stops members that are gone. A change of a pool's
-    /// `max_requests` only takes effect after an agent restart.
+    /// Issues missing or expiring certificates, starts new pool members,
+    /// replaces the members of a pool whose active patch changed (same
+    /// ports), re-renders and reloads nginx (or replaces it), then stops
+    /// members that are gone. A change of a pool's `max_requests` only takes
+    /// effect after an agent restart. The ids of the certificates issued.
     async fn apply(
         &self,
         current: &mut Current,
         config: AppConfig,
         projects: Vec<Project>,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Vec<String>> {
         let desired = Desired::new(&self.layout, &config, &self.slots.snapshot(), &projects);
         warn_about_restart_only_changes(current, &config);
         setup::prepare(&self.layout, &desired.pools)?;
@@ -618,6 +728,7 @@ impl Supervisor {
                 self.ctx.spawner,
             )
             .await?;
+        let issued = self.certs.prepare(&desired.served)?;
 
         // A new active patch means a new php-cgi.exe: its members are stopped
         // and spawned again from the new folder, on the same ports.
@@ -704,6 +815,7 @@ impl Supervisor {
             member_ports: &next_ports,
             served: &desired.served,
             wanted: desired.wanted,
+            certs_changed: !issued.is_empty(),
         };
         self.apply_nginx(current, desired.nginx_dir, &inputs)
             .await?;
@@ -722,6 +834,7 @@ impl Supervisor {
             .collect();
         current.served = desired.served;
         current.config = config;
+        self.record_hosts(&projects);
         current.projects = projects;
         // nginx's old workers may still be finishing requests on these members;
         // stopping them now fails those requests. Acceptable for Phase 0.
@@ -738,8 +851,22 @@ impl Supervisor {
             let _ = self.ctx.state.send(StateUpdate::Removed(name));
         }
         self.publish_used_by(&desired.used_by).await;
-        Ok(())
+        Ok(issued)
     }
+}
+
+impl NginxRun {
+    fn ports(&self) -> Ports {
+        Ports {
+            http: self.http_port,
+            https: self.https_port,
+        }
+    }
+}
+
+/// nginx listens for HTTPS while a served project uses TLS.
+fn wants_https(served: &[Project]) -> bool {
+    served.iter().any(certs::wants_certificate)
 }
 
 fn spawn_member(
@@ -801,7 +928,7 @@ async fn assign_port(
 fn nginx_files(
     layout: &Layout,
     nginx_dir: &Path,
-    http_port: u16,
+    ports: Ports,
     pools: &[PhpPool],
     member_ports: &BTreeMap<String, u16>,
     served: &[Project],
@@ -820,7 +947,7 @@ fn nginx_files(
         })
         .collect();
     let presets = user_presets(layout)?;
-    let renderer = Renderer::new(layout, nginx_dir, http_port, &presets)?;
+    let renderer = Renderer::new(layout, nginx_dir, ports, &presets)?;
     let ejected = served
         .iter()
         .map(|project| {

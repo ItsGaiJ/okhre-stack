@@ -233,6 +233,7 @@ pub const DEFAULT_APP_TOML: &str = r#"# Ochre Stack settings. Every key is optio
 [nginx]
 # slot = "1.30"           # the installed nginx version to run; default: the highest
 # http_port = 80          # falls back to 15080 when 80 is taken
+# https_port = 443        # falls back to 15443 when 443 is taken; used by projects with tls
 
 # A section per PHP version, only to change its defaults:
 # [php."8.4"]
@@ -259,6 +260,8 @@ pub struct NginxConfig {
     pub slot: Option<Slot>,
     #[serde(default = "default_http_port")]
     pub http_port: u16,
+    #[serde(default = "default_https_port")]
+    pub https_port: u16,
 }
 
 impl Default for NginxConfig {
@@ -266,6 +269,7 @@ impl Default for NginxConfig {
         NginxConfig {
             slot: None,
             http_port: default_http_port(),
+            https_port: default_https_port(),
         }
     }
 }
@@ -313,6 +317,10 @@ struct RawConfig {
 
 fn default_http_port() -> u16 {
     80
+}
+
+fn default_https_port() -> u16 {
+    443
 }
 
 fn default_instances() -> u8 {
@@ -424,11 +432,21 @@ impl AppConfig {
         }
         let raw: RawConfig = toml::from_str(text).map_err(|err| at.serde_error(&err))?;
 
-        let port = raw.nginx.http_port;
-        if port == 0 || port >= DYNAMIC_RANGE_START {
+        for (name, port) in [
+            ("http_port", raw.nginx.http_port),
+            ("https_port", raw.nginx.https_port),
+        ] {
+            if port == 0 || port >= DYNAMIC_RANGE_START {
+                return Err(at.invalid(
+                    &[key("nginx"), key(name)],
+                    format!("{port} is not allowed: use 1..{DYNAMIC_RANGE_START}"),
+                ));
+            }
+        }
+        if raw.nginx.https_port == raw.nginx.http_port {
             return Err(at.invalid(
-                &[key("nginx"), key("http_port")],
-                format!("{port} is not allowed: use 1..{DYNAMIC_RANGE_START}"),
+                &[key("nginx"), key("https_port")],
+                "must differ from http_port",
             ));
         }
 
@@ -470,6 +488,7 @@ mod tests {
         [nginx]
         slot = "1.30"
         http_port = 80
+        https_port = 443
 
         [php."8.4"]
         instances = 3
@@ -486,6 +505,7 @@ mod tests {
         let config = AppConfig::parse(SPEC_EXAMPLE).unwrap();
         assert_eq!(config.nginx.slot, Some(slot("1.30")));
         assert_eq!(config.nginx.http_port, 80);
+        assert_eq!(config.nginx.https_port, 443);
         assert_eq!(
             config.php_settings(slot("8.4")),
             PhpSettings {
@@ -516,6 +536,8 @@ mod tests {
         let bad = [
             "[nginx]\nhttp_port = 50000\n",
             "[nginx]\nhttp_port = 0\n",
+            "[nginx]\nhttps_port = 60443\n",
+            "[nginx]\nhttp_port = 8443\nhttps_port = 8443\n",
             "[php.\"8\"]\n",
             "[php.\"8.4\"]\ninstances = 0\n",
             "[php.\"8.4\"]\ninstances = 11\n",
