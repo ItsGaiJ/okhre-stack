@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Context;
 use ochre_core::config::{self, AppConfig};
@@ -639,7 +639,12 @@ impl Installer {
             .into());
         }
         self.changed(key);
-        tracing::info!(slot = %key, from = ?from, %to, "slot_updated");
+        tracing::info!(
+            slot = %key,
+            from = %from.map_or_else(|| "-".to_owned(), |v| v.to_string()),
+            %to,
+            "slot_updated"
+        );
         self.emit(Event::SlotUpdated {
             tool: params.tool,
             slot: key.slot.to_string(),
@@ -754,7 +759,11 @@ impl Installer {
                 slot,
             });
         }
-        tracing::info!(slot = %key.slot, previous = ?previous, "nginx_selected");
+        tracing::info!(
+            slot = %key.slot,
+            previous = %previous.map_or_else(|| "-".to_owned(), |slot| slot.to_string()),
+            "nginx_selected"
+        );
         Ok(proto::NginxSelected {
             slot: key.slot.to_string(),
             previous: previous
@@ -866,11 +875,16 @@ impl Installer {
         std::fs::create_dir_all(&downloads)
             .with_context(|| format!("cannot create {}", downloads.display()))?;
         let zip = downloads.join(safe_file_name(&artifact.file_name)?);
+        let started = Instant::now();
         let sha256 = self.download(tool, artifact, &zip).await?;
+        tracing::info!(%version, ms = started.elapsed().as_millis(), "downloaded");
 
         let layout = provider.layout();
         let (from, into) = (zip.clone(), target.clone());
+        let started = Instant::now();
         tokio::task::spawn_blocking(move || extract(&from, &into, layout)).await??;
+        tracing::info!(%version, ms = started.elapsed().as_millis(), "extracted");
+        let started = Instant::now();
         let identified = match self.check_build(provider, &target, version).await {
             Ok(identified) => identified,
             Err(err) => {
@@ -878,6 +892,7 @@ impl Installer {
                 return Err(err);
             }
         };
+        tracing::info!(%version, ms = started.elapsed().as_millis(), "build checked");
         let _ = std::fs::remove_file(&zip);
         Ok(Patch {
             source: Source::Download,
