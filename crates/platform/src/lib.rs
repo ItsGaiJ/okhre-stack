@@ -11,6 +11,8 @@ pub mod launch;
 #[cfg(windows)]
 pub mod pipe;
 #[cfg(windows)]
+pub mod ports;
+#[cfg(windows)]
 mod win;
 
 #[cfg(windows)]
