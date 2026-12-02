@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Phase 0 Task 2 measurements against a running agent serving
-//! `tests/fixtures/www`. Run one at a time, with the app.toml each one names:
+//! `tests/fixtures/www` as the project `spike`. Run one at a time, with the
+//! app.toml each one names:
 //!
 //!   $env:OCHRE_ROOT = 'D:\ochre-dev'
 //!   cargo test -p ochre-agent --test measurements -- --ignored --nocapture <name>
 //!
-//! The nginx port is read from `<OCHRE_ROOT>/run/state.json`;
-//! `OCHRE_TEST_URL` overrides it.
+//! The project's port is read from `<OCHRE_ROOT>/etc/projects/spike.toml`
+//! (`local_port`); `OCHRE_TEST_URL` overrides it.
 
 mod common;
 
@@ -23,12 +24,17 @@ fn base_url() -> String {
     }
     let root = std::env::var("OCHRE_ROOT")
         .expect("set OCHRE_ROOT (or OCHRE_TEST_URL) to reach the running agent");
-    let state = Path::new(&root).join("run").join("state.json");
-    let text = std::fs::read_to_string(&state).expect("read run/state.json");
-    let json: serde_json::Value = serde_json::from_str(&text).expect("parse run/state.json");
-    let port = json["services"]["nginx"]["port"]
-        .as_u64()
-        .expect("nginx port in run/state.json");
+    let file = Path::new(&root)
+        .join("etc")
+        .join("projects")
+        .join("spike.toml");
+    let text = std::fs::read_to_string(&file).expect("read etc/projects/spike.toml");
+    let port = text
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .find(|(key, _)| key.trim() == "local_port")
+        .and_then(|(_, value)| value.trim().parse::<u16>().ok())
+        .expect("local_port in spike.toml");
     format!("http://127.0.0.1:{port}")
 }
 

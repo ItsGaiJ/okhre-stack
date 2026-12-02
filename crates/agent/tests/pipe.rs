@@ -10,8 +10,9 @@ use std::time::Duration;
 
 use common::Client;
 use ochre_proto::{
-    Call, ErrorCode, Event, Hello, LogsTail, Outcome, ServerMessage, ServiceState, ServiceStatus,
-    SlotParams, Subscribe, Target, Tool, ToolParams, Topic,
+    Call, ErrorCode, Event, Hello, LogsTail, Outcome, PathParams, ProjectId, ProjectRecord,
+    ServerMessage, ServiceState, ServiceStatus, SlotParams, Subscribe, Target, Tool, ToolParams,
+    Topic,
 };
 use serde_json::Value;
 
@@ -124,6 +125,42 @@ async fn every_method_answers() {
     );
     let running = &nginx["slots"][0];
     assert_eq!(running["used_by"], serde_json::json!(["spike"]));
+    let member = list.iter().find(|s| s.service == "php84-1").unwrap();
+    assert_eq!(member.used_by, ["spike"]);
+
+    let projects = result(client.call(Call::ProjectList).await);
+    let spike = projects
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == "spike")
+        .expect("the spike project");
+    assert_eq!(spike["state"], "enabled");
+    assert!(
+        spike["urls"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("http://localhost:15")
+    );
+    let dollar = std::env::temp_dir().join("ochre $test");
+    std::fs::create_dir_all(&dollar).unwrap();
+    let outcome = client
+        .call(Call::ProjectSuggest(PathParams {
+            path: dollar.display().to_string(),
+        }))
+        .await;
+    let record: ProjectRecord = serde_json::from_value(result(outcome)).unwrap();
+    let outcome = client.call(Call::ProjectAdd(record)).await;
+    std::fs::remove_dir(&dollar).unwrap();
+    assert_eq!(error_code(&outcome), ErrorCode::PathNotAllowed);
+    let Outcome::Error(error) = &outcome else {
+        unreachable!()
+    };
+    assert_eq!(error.params["reason"], "characters");
+    let outcome = client
+        .call(Call::ProjectEnable(ProjectId { id: "nope".into() }))
+        .await;
+    assert_eq!(error_code(&outcome), ErrorCode::ProjectNotFound);
     let outcome = client
         .call(Call::SlotRemove(SlotParams {
             tool: Tool::Nginx,
@@ -146,6 +183,40 @@ async fn every_method_answers() {
         };
         assert_eq!((response.id, error_code(&response.outcome)), expected);
     }
+}
+
+/// Phase 1 Task 4: a pool runs while an enabled project uses its PHP version,
+/// nginx while any project is enabled. Disables `spike`, then enables it again.
+#[tokio::test]
+#[ignore = "needs a running agent; disables the spike project for a moment"]
+async fn disabling_the_last_project_stops_its_pool() {
+    let mut client = Client::connect("test").await;
+    let names = |value: Value| -> Vec<String> {
+        let list: Vec<ServiceStatus> = serde_json::from_value(value).unwrap();
+        list.into_iter().map(|s| s.service).collect()
+    };
+    let spike = || ProjectId { id: "spike".into() };
+
+    let disabled = result(client.call(Call::ProjectDisable(spike())).await);
+    assert_eq!(disabled["state"], "disabled");
+    let after = names(result(client.call(Call::StatusList).await));
+    let enabled = result(client.call(Call::ProjectEnable(spike())).await);
+    assert_eq!(after, Vec::<String>::new());
+
+    assert_eq!(enabled["state"], "enabled");
+    let list: Vec<ServiceStatus> =
+        serde_json::from_value(result(client.call(Call::StatusList).await)).unwrap();
+    let running: Vec<(&str, ServiceState)> =
+        list.iter().map(|s| (s.service.as_str(), s.state)).collect();
+    assert_eq!(
+        running,
+        [
+            ("php84-1", ServiceState::Running),
+            ("php84-2", ServiceState::Running),
+            ("php84-3", ServiceState::Running),
+            ("nginx", ServiceState::Running),
+        ]
+    );
 }
 
 /// The Task 3 "done" check: two clients connected at once receive the same
@@ -195,37 +266,48 @@ async fn two_clients_see_the_same_status_events() {
     );
 }
 
-/// A site whose root contains `$` makes `nginx -t` fail (nginx reads `$nope`
-/// as a variable). `config.reload` must return `nginx_config_invalid` with
-/// nginx's output and leave the running config alone. Edits app.toml and
-/// restores it.
+/// A broken snippet makes `nginx -t` fail. `config.reload` must return
+/// `nginx_config_invalid` with nginx's output and leave the running config
+/// alone. Writes `etc/projects/spike.d/locations.conf` and removes it.
 #[tokio::test]
-#[ignore = "needs a running agent; edits <OCHRE_ROOT>/etc/app.toml"]
+#[ignore = "needs a running agent; writes a snippet of the spike project"]
 async fn invalid_nginx_config_is_rejected() {
     let root = std::env::var("OCHRE_ROOT").expect("set OCHRE_ROOT");
-    let app_toml = std::path::Path::new(&root).join("etc").join("app.toml");
+    let snippets = std::path::Path::new(&root)
+        .join("etc")
+        .join("projects")
+        .join("spike.d");
+    let snippet = snippets.join("locations.conf");
     let live_conf = std::path::Path::new(&root)
         .join("etc")
         .join("nginx")
-        .join("nginx.conf");
-    let original = std::fs::read_to_string(&app_toml).unwrap();
+        .join("projects")
+        .join("spike.conf");
     let live_before = std::fs::read_to_string(&live_conf).unwrap();
-    // Before app.toml is edited: without an agent the test stops here.
+    assert!(!snippet.exists(), "{} is the user's", snippet.display());
+    // Before the snippet is written: without an agent the test stops here.
     let mut client = Client::connect("test").await;
 
-    let broken = format!(
-        "{original}\n[[site]]\nname = \"bad\"\nroot = \"D:/nowhere/$nope\"\ndomain = \"bad.test\"\nphp = \"8.4\"\n"
-    );
-    std::fs::write(&app_toml, broken).unwrap();
+    let created_dir = !snippets.exists();
+    std::fs::create_dir_all(&snippets).unwrap();
+    std::fs::write(&snippet, "nope_directive on;\n").unwrap();
     let outcome = client.call(Call::ConfigReload).await;
-    std::fs::write(&app_toml, &original).unwrap();
+    std::fs::remove_file(&snippet).unwrap();
+    if created_dir {
+        std::fs::remove_dir(&snippets).unwrap();
+    }
 
     let Outcome::Error(error) = outcome else {
         panic!("reload should fail, got {outcome:?}");
     };
     println!("{error:?}");
     assert_eq!(error.code, ErrorCode::NginxConfigInvalid);
-    assert!(error.params["output"].as_str().unwrap().contains("nope"));
+    assert!(
+        error.params["output"]
+            .as_str()
+            .unwrap()
+            .contains("nope_directive")
+    );
     assert_eq!(std::fs::read_to_string(&live_conf).unwrap(), live_before);
     assert!(
         !std::path::Path::new(&root)
