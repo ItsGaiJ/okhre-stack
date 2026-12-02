@@ -1,23 +1,84 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Renders the nginx config folder from the templates in `templates/nginx/`.
+//! Renders the nginx config folder from the templates in `templates/nginx/`
+//! and the user's presets in `etc/templates/`.
 
 use std::path::Path;
 
-use minijinja::{AutoEscape, Environment, UndefinedBehavior, context, syntax::SyntaxConfig};
+use minijinja::{AutoEscape, Environment, UndefinedBehavior, Value, context, syntax::SyntaxConfig};
 
-use crate::config::Site;
 use crate::layout::{Layout, forward_slashes};
+use crate::project::Project;
 
 const NGINX_CONF: &str = include_str!("../../../templates/nginx/nginx.conf.j2");
 const UPSTREAM_CONF: &str = include_str!("../../../templates/nginx/upstream.conf.j2");
-const SITE_CONF: &str = include_str!("../../../templates/nginx/site.conf.j2");
+
+/// Pieces the presets include; user presets may include them too.
+const PARTIALS: [(&str, &str); 4] = [
+    (
+        "ochre/listen.j2",
+        include_str!("../../../templates/nginx/ochre/listen.j2"),
+    ),
+    (
+        "ochre/locations.j2",
+        include_str!("../../../templates/nginx/ochre/locations.j2"),
+    ),
+    (
+        "ochre/php.j2",
+        include_str!("../../../templates/nginx/ochre/php.j2"),
+    ),
+    (
+        "ochre/server.j2",
+        include_str!("../../../templates/nginx/ochre/server.j2"),
+    ),
+];
+
+const PRESETS: [(&str, &str); 7] = [
+    (
+        "laravel",
+        include_str!("../../../templates/nginx/presets/laravel.conf.j2"),
+    ),
+    (
+        "symfony",
+        include_str!("../../../templates/nginx/presets/symfony.conf.j2"),
+    ),
+    (
+        "wordpress",
+        include_str!("../../../templates/nginx/presets/wordpress.conf.j2"),
+    ),
+    (
+        "php",
+        include_str!("../../../templates/nginx/presets/php.conf.j2"),
+    ),
+    (
+        "static",
+        include_str!("../../../templates/nginx/presets/static.conf.j2"),
+    ),
+    (
+        "proxy",
+        include_str!("../../../templates/nginx/presets/proxy.conf.j2"),
+    ),
+    (
+        "custom",
+        include_str!("../../../templates/nginx/presets/custom.conf.j2"),
+    ),
+];
 
 #[derive(Debug, thiserror::Error)]
 #[error("cannot render {template}: {source}")]
 pub struct RenderError {
-    template: &'static str,
+    pub template: String,
     source: minijinja::Error,
+}
+
+impl RenderError {
+    /// minijinja's own message, with the line when it has one.
+    pub fn detail(&self) -> String {
+        match self.source.line() {
+            Some(line) => format!("line {line}: {}", self.source),
+            None => self.source.to_string(),
+        }
+    }
 }
 
 /// A PHP pool as nginx sees it: an upstream named after its group.
@@ -30,110 +91,222 @@ pub struct Upstream {
 /// One file of the rendered config folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfFile {
-    /// Forward-slash path relative to the config folder, e.g. `sites/spike.conf`.
+    /// Forward-slash path relative to the config folder, e.g. `projects/shop.conf`.
     pub rel: String,
     pub text: String,
 }
 
-pub fn render(
-    layout: &Layout,
-    nginx_dir: &Path,
-    http_port: u16,
-    upstreams: &[Upstream],
-    sites: &[Site],
-) -> Result<Vec<ConfFile>, RenderError> {
-    let env = environment()?;
-    let root = forward_slashes(layout.root());
-    let root = root.trim_end_matches('/');
-    let nginx_dir = forward_slashes(nginx_dir);
-    let nginx_dir = nginx_dir.trim_end_matches('/');
-
-    let mut files = vec![ConfFile {
-        rel: "nginx.conf".to_owned(),
-        text: render_one(
-            &env,
-            "nginx.conf",
-            context! { root, nginx_dir, http_port, has_sites => !sites.is_empty() },
-        )?,
-    }];
-    for upstream in upstreams {
-        files.push(ConfFile {
-            rel: format!("upstreams/{}.conf", upstream.name),
-            text: render_one(
-                &env,
-                "upstream.conf",
-                context! { name => &upstream.name, ports => &upstream.ports },
-            )?,
-        });
-    }
-    for site in sites {
-        files.push(ConfFile {
-            rel: format!("sites/{}.conf", site.name),
-            text: render_one(
-                &env,
-                "site.conf",
-                context! {
-                    http_port,
-                    nginx_dir,
-                    domain => &site.domain,
-                    root => forward_slashes(&layout.resolve(&site.root)),
-                    upstream => site.php.php_group(),
-                },
-            )?,
-        });
-    }
-    Ok(files)
+/// A preset from `etc/templates/<name>.conf.j2`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserPreset {
+    pub name: String,
+    pub source: String,
 }
 
-fn environment() -> Result<Environment<'static>, RenderError> {
-    let mut env = Environment::new();
-    env.set_undefined_behavior(UndefinedBehavior::Strict);
-    env.set_auto_escape_callback(|_| AutoEscape::None);
-    let syntax = SyntaxConfig::builder()
-        .trim_blocks(true)
-        .lstrip_blocks(true)
-        .build()
-        .map_err(|source| RenderError {
-            template: "syntax",
-            source,
-        })?;
-    env.set_syntax(syntax);
-    for (name, source) in [
-        ("nginx.conf", NGINX_CONF),
-        ("upstream.conf", UPSTREAM_CONF),
-        ("site.conf", SITE_CONF),
-    ] {
-        env.add_template(name, source)
+/// Which of `etc/projects/<id>.d/{server,locations,php}.conf` exist.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Snippets {
+    pub server: bool,
+    pub locations: bool,
+    pub php: bool,
+}
+
+/// An enabled project to serve.
+#[derive(Debug, Clone, Copy)]
+pub struct Served<'a> {
+    pub project: &'a Project,
+    pub snippets: Snippets,
+    /// The text of `etc/projects/<id>.nginx.conf` when the project is ejected.
+    pub ejected: Option<&'a str>,
+}
+
+pub struct Renderer<'a> {
+    env: Environment<'a>,
+    root: String,
+    nginx_dir: String,
+    layout: &'a Layout,
+    http_port: u16,
+}
+
+impl<'a> Renderer<'a> {
+    pub fn new(
+        layout: &'a Layout,
+        nginx_dir: &Path,
+        http_port: u16,
+        user_presets: &'a [UserPreset],
+    ) -> Result<Self, RenderError> {
+        let mut env = Environment::new();
+        env.set_undefined_behavior(UndefinedBehavior::Strict);
+        env.set_auto_escape_callback(|_| AutoEscape::None);
+        let syntax = SyntaxConfig::builder()
+            .trim_blocks(true)
+            .lstrip_blocks(true)
+            // Each partial ends with its own newline.
+            .keep_trailing_newline(true)
+            .build()
             .map_err(|source| RenderError {
-                template: name,
+                template: "syntax".to_owned(),
                 source,
             })?;
+        env.set_syntax(syntax);
+        let built_in = [("nginx.conf", NGINX_CONF), ("upstream.conf", UPSTREAM_CONF)]
+            .into_iter()
+            .chain(PARTIALS)
+            .chain(PRESETS.map(|(name, source)| (name, source)));
+        for (name, source) in built_in {
+            env.add_template(name, source)
+                .map_err(|source| RenderError {
+                    template: name.to_owned(),
+                    source,
+                })?;
+        }
+        // Added last, so a user preset named like a built-in one replaces it.
+        for preset in user_presets {
+            env.add_template(&preset.name, &preset.source)
+                .map_err(|source| RenderError {
+                    template: format!("etc/templates/{}.conf.j2", preset.name),
+                    source,
+                })?;
+        }
+        let root = forward_slashes(layout.root())
+            .trim_end_matches('/')
+            .to_owned();
+        let nginx_dir = forward_slashes(nginx_dir).trim_end_matches('/').to_owned();
+        Ok(Renderer {
+            env,
+            root,
+            nginx_dir,
+            layout,
+            http_port,
+        })
     }
-    Ok(env)
-}
 
-fn render_one(
-    env: &Environment<'_>,
-    template: &'static str,
-    ctx: minijinja::Value,
-) -> Result<String, RenderError> {
-    env.get_template(template)
-        .and_then(|t| t.render(ctx))
-        .map_err(|source| RenderError { template, source })
+    /// The whole config folder.
+    pub fn render(
+        &self,
+        upstreams: &[Upstream],
+        projects: &[Served<'_>],
+    ) -> Result<Vec<ConfFile>, RenderError> {
+        let mut files = vec![ConfFile {
+            rel: "nginx.conf".to_owned(),
+            text: self.render_one(
+                "nginx.conf",
+                context! {
+                    root => &self.root,
+                    nginx_dir => &self.nginx_dir,
+                    http_port => self.http_port,
+                },
+            )?,
+        }];
+        for upstream in upstreams {
+            files.push(ConfFile {
+                rel: format!("upstreams/{}.conf", upstream.name),
+                text: self.render_one(
+                    "upstream.conf",
+                    context! { name => &upstream.name, ports => &upstream.ports },
+                )?,
+            });
+        }
+        for served in projects {
+            let text = match served.ejected {
+                Some(text) => text.to_owned(),
+                None => format!(
+                    "# Generated by Ochre Stack from the {} preset; edits are overwritten.\n{}",
+                    served.project.preset,
+                    self.render_project(served.project, served.snippets)?
+                ),
+            };
+            files.push(ConfFile {
+                rel: format!("projects/{}.conf", served.project.id),
+                text,
+            });
+        }
+        Ok(files)
+    }
+
+    /// One project's server blocks from its preset.
+    pub fn render_project(
+        &self,
+        project: &Project,
+        snippets: Snippets,
+    ) -> Result<String, RenderError> {
+        let address = |port: u16| format!("127.0.0.1:{port}");
+        let mut listeners = Vec::new();
+        if let Some(port) = project.local_port {
+            listeners.push(context! { address => address(port), server_name => "" });
+        }
+        if !project.domains.is_empty() {
+            listeners.push(context! {
+                address => address(self.http_port),
+                server_name => project.domains.join(" "),
+            });
+        }
+        let snippet = |present: bool, file: &str| -> Option<String> {
+            present
+                .then(|| forward_slashes(&self.layout.project_snippets_dir(&project.id).join(file)))
+        };
+        // Only validated values: the name and group never reach the config.
+        let record = context! {
+            id => &project.id,
+            preset => &project.preset,
+            path => &project.path,
+            docroot => &project.docroot,
+            php => project.php.map(|slot| slot.to_string()),
+            domains => &project.domains,
+            tls => project.tls,
+            local_port => project.local_port,
+            proxy_port => project.proxy_port,
+        };
+        self.render_one(
+            &project.preset,
+            context! {
+                root => &self.root,
+                nginx_dir => &self.nginx_dir,
+                http_port => self.http_port,
+                project => record,
+                docroot => project.docroot_path(),
+                upstream => project.php.map(|slot| slot.php_group()),
+                listeners => Value::from(listeners),
+                snippets => context! {
+                    server => snippet(snippets.server, "server.conf"),
+                    locations => snippet(snippets.locations, "locations.conf"),
+                    php => snippet(snippets.php, "php.conf"),
+                },
+            },
+        )
+    }
+
+    fn render_one(&self, template: &str, ctx: Value) -> Result<String, RenderError> {
+        self.env
+            .get_template(template)
+            .and_then(|t| t.render(ctx))
+            .map_err(|source| RenderError {
+                template: template.to_owned(),
+                source,
+            })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::version::Slot;
-    use std::path::PathBuf;
 
-    fn site() -> Site {
-        Site {
-            name: "spike".to_owned(),
-            root: PathBuf::from(r"E:\www\spike"),
-            domain: "localhost".to_owned(),
-            php: Slot { major: 8, minor: 4 },
+    fn shop() -> Project {
+        Project {
+            id: "shop".to_owned(),
+            name: "Shop".to_owned(),
+            group: None,
+            path: "E:/www/my shop".to_owned(),
+            preset: "laravel".to_owned(),
+            docroot: "public".to_owned(),
+            php: Some(Slot { major: 8, minor: 4 }),
+            domains: vec!["shop.test".to_owned(), "admin.shop.test".to_owned()],
+            tls: true,
+            enabled: true,
+            local_port: Some(15100),
+            proxy_port: None,
+            ejected: false,
         }
     }
 
@@ -144,15 +317,26 @@ mod tests {
         }
     }
 
-    fn render_spike() -> Vec<ConfFile> {
-        render(
-            &Layout::new(r"D:\ochre dev"),
+    fn layout() -> Layout {
+        Layout::new(r"D:\ochre dev")
+    }
+
+    fn renderer<'a>(layout: &'a Layout, presets: &'a [UserPreset]) -> Renderer<'a> {
+        Renderer::new(
+            layout,
             Path::new(r"D:\ochre dev\bin\nginx\1.30.8"),
             15080,
-            &[upstream()],
-            &[site()],
+            presets,
         )
         .unwrap()
+    }
+
+    fn served(project: &Project) -> Served<'_> {
+        Served {
+            project,
+            snippets: Snippets::default(),
+            ejected: None,
+        }
     }
 
     fn file<'a>(files: &'a [ConfFile], rel: &str) -> &'a str {
@@ -160,33 +344,38 @@ mod tests {
     }
 
     #[test]
-    fn renders_one_file_per_upstream_and_site() {
-        let rels: Vec<_> = render_spike().into_iter().map(|f| f.rel).collect();
+    fn renders_one_file_per_upstream_and_project() {
+        let layout = layout();
+        let shop = shop();
+        let files = renderer(&layout, &[])
+            .render(&[upstream()], &[served(&shop)])
+            .unwrap();
+        let rels: Vec<_> = files.iter().map(|f| f.rel.as_str()).collect();
         assert_eq!(
             rels,
-            ["nginx.conf", "upstreams/php84.conf", "sites/spike.conf"]
+            ["nginx.conf", "upstreams/php84.conf", "projects/shop.conf"]
         );
     }
 
     #[test]
     fn main_conf_uses_root_paths_and_relative_includes() {
-        let files = render_spike();
+        let layout = layout();
+        let files = renderer(&layout, &[]).render(&[], &[]).unwrap();
         let conf = file(&files, "nginx.conf");
+        assert!(conf.starts_with("# Generated by Ochre Stack"));
         assert!(conf.contains(r#"pid        "D:/ochre dev/run/nginx.pid";"#));
         assert!(conf.contains(r#"include       "D:/ochre dev/bin/nginx/1.30.8/conf/mime.types";"#));
         assert!(conf.contains(r#"scgi_temp_path         "D:/ochre dev/temp/nginx/scgi";"#));
         assert!(conf.contains("include  upstreams/*.conf;"));
-        assert!(conf.contains("include  sites/*.conf;"));
-        assert!(
-            !conf.contains("listen"),
-            "no fallback server when sites exist"
-        );
+        assert!(conf.contains("include  projects/*.conf;"));
+        assert!(conf.contains("listen  127.0.0.1:15080  default_server;\n        return  404;"));
         assert!(!conf.contains('\\'));
     }
 
     #[test]
     fn upstream_lists_every_member_on_loopback() {
-        let files = render_spike();
+        let layout = layout();
+        let files = renderer(&layout, &[]).render(&[upstream()], &[]).unwrap();
         let conf = file(&files, "upstreams/php84.conf");
         assert!(conf.contains("upstream php84 {\n    least_conn;\n"));
         for port in [15840, 15841, 25842] {
@@ -197,28 +386,165 @@ mod tests {
     }
 
     #[test]
-    fn site_points_at_its_pool() {
-        let files = render_spike();
-        let conf = file(&files, "sites/spike.conf");
-        assert!(conf.contains("listen  127.0.0.1:15080;"));
-        assert!(conf.contains("server_name  localhost;"));
-        assert!(conf.contains(r#"root   "E:/www/spike";"#));
-        assert!(conf.contains("fastcgi_pass   php84;"));
-        assert!(conf.contains(r#"include  "D:/ochre dev/bin/nginx/1.30.8/conf/fastcgi_params";"#));
-        assert!(conf.contains("$document_root$fastcgi_script_name;"));
+    fn laravel_has_a_server_per_listener() {
+        let layout = layout();
+        let shop = shop();
+        let conf = renderer(&layout, &[])
+            .render_project(&shop, Snippets::default())
+            .unwrap();
+        let expected_server = |listen: &str| {
+            format!(
+                "server {{
+{listen}    root   \"E:/www/my shop/public\";
+    index  index.php;
+
+    location / {{
+        try_files  $uri $uri/ /index.php?$query_string;
+    }}
+
+    location ~ \\.php$ {{
+        include  \"D:/ochre dev/bin/nginx/1.30.8/conf/fastcgi_params\";
+        fastcgi_param  SCRIPT_FILENAME  $document_root$fastcgi_script_name;
+        fastcgi_pass   php84;
+        fastcgi_next_upstream  error timeout;
+        fastcgi_read_timeout   30s;
+    }}
+}}
+"
+            )
+        };
+        let expected = format!(
+            "{}\n{}",
+            expected_server("    listen  127.0.0.1:15100;\n"),
+            expected_server(
+                "    listen  127.0.0.1:15080;\n    server_name  shop.test admin.shop.test;\n"
+            )
+        );
+        assert_eq!(conf, expected);
     }
 
     #[test]
-    fn without_sites_a_fallback_server_holds_the_port() {
-        let files = render(
-            &Layout::new("D:/r"),
-            Path::new("D:/r/bin/nginx"),
-            80,
-            &[],
-            &[],
-        )
-        .unwrap();
-        assert_eq!(files.len(), 1);
-        assert!(files[0].text.contains("listen  127.0.0.1:80;"));
+    fn snippets_are_included_by_absolute_path() {
+        let layout = layout();
+        let mut shop = shop();
+        shop.domains.clear();
+        let all = Snippets {
+            server: true,
+            locations: true,
+            php: true,
+        };
+        let conf = renderer(&layout, &[]).render_project(&shop, all).unwrap();
+        let dir = "D:/ochre dev/etc/projects/shop.d";
+        assert!(conf.contains(&format!(
+            "    }}\n    include  \"{dir}/locations.conf\";\n\n    location ~"
+        )));
+        assert!(conf.contains(&format!(
+            "        fastcgi_read_timeout   30s;\n        include  \"{dir}/php.conf\";\n    }}\n"
+        )));
+        assert!(conf.ends_with(&format!("    include  \"{dir}/server.conf\";\n}}\n")));
+    }
+
+    #[test]
+    fn every_built_in_preset_renders() {
+        let layout = layout();
+        let renderer = renderer(&layout, &[]);
+        for (name, _) in PRESETS {
+            let mut project = shop();
+            project.preset = name.to_owned();
+            project.proxy_port = Some(5173);
+            let conf = renderer
+                .render_project(&project, Snippets::default())
+                .unwrap();
+            assert_eq!(conf.matches("server {").count(), 2, "{name}");
+            assert!(!conf.contains("\n\n\n"), "{name}:\n{conf}");
+            assert_eq!(
+                conf.contains("fastcgi_pass"),
+                ["laravel", "symfony", "wordpress", "php"].contains(&name),
+                "{name}"
+            );
+        }
+        let mut proxy = shop();
+        proxy.preset = "proxy".to_owned();
+        proxy.php = None;
+        proxy.proxy_port = Some(5173);
+        let conf = renderer
+            .render_project(&proxy, Snippets::default())
+            .unwrap();
+        assert!(conf.contains("proxy_pass  http://127.0.0.1:5173;"));
+        assert!(conf.contains("Connection         $connection_upgrade;"));
+    }
+
+    #[test]
+    fn user_presets_add_or_replace_and_ejected_files_pass_through() {
+        let layout = layout();
+        let presets = [
+            UserPreset {
+                name: "laravel".to_owned(),
+                source: "# mine {{ project.id }} {{ upstream }}\n".to_owned(),
+            },
+            UserPreset {
+                name: "octane".to_owned(),
+                source:
+                    "{% for listener in listeners %}{% include \"ochre/listen.j2\" %}{% endfor %}"
+                        .to_owned(),
+            },
+        ];
+        let renderer = renderer(&layout, &presets);
+        let shop = shop();
+        assert_eq!(
+            renderer.render_project(&shop, Snippets::default()).unwrap(),
+            "# mine shop php84\n"
+        );
+        let mut octane = shop.clone();
+        octane.id = "fast".to_owned();
+        octane.preset = "octane".to_owned();
+        assert_eq!(
+            renderer
+                .render_project(&octane, Snippets::default())
+                .unwrap(),
+            "    listen  127.0.0.1:15100;\n    listen  127.0.0.1:15080;\n    server_name  shop.test admin.shop.test;\n"
+        );
+        let ejected = Served {
+            project: &shop,
+            snippets: Snippets::default(),
+            ejected: Some("server { listen 127.0.0.1:15100; }\n"),
+        };
+        let files = renderer.render(&[], &[ejected]).unwrap();
+        assert_eq!(
+            file(&files, "projects/shop.conf"),
+            "server { listen 127.0.0.1:15100; }\n"
+        );
+
+        let broken = [UserPreset {
+            name: "bad".to_owned(),
+            source: "{% if %}".to_owned(),
+        }];
+        let err = Renderer::new(&layout, Path::new("D:/n"), 80, &broken)
+            .err()
+            .unwrap();
+        assert_eq!(err.template, "etc/templates/bad.conf.j2");
+    }
+
+    #[test]
+    fn presets_match_the_names_projects_accept() {
+        let names: Vec<&str> = PRESETS.iter().map(|(name, _)| *name).collect();
+        assert_eq!(names, crate::project::BUILT_IN_PRESETS);
+    }
+
+    #[test]
+    fn a_missing_value_is_an_error_not_an_empty_string() {
+        let layout = layout();
+        let presets = [UserPreset {
+            name: "typo".to_owned(),
+            source: "{{ projet.id }}".to_owned(),
+        }];
+        let renderer = renderer(&layout, &presets);
+        let mut project = shop();
+        project.preset = "typo".to_owned();
+        assert!(
+            renderer
+                .render_project(&project, Snippets::default())
+                .is_err()
+        );
     }
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `etc/app.toml`: `[nginx]`, `[php."X.Y"]` settings and `[[site]]` entries.
+//! `etc/app.toml`: `[nginx]` and `[php."X.Y"]` settings. Projects have their
+//! own files (see [`crate::project`]).
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -40,7 +41,7 @@ impl ConfigReason {
 }
 
 /// A problem in a config file and where it is. `key` is a dotted path such as
-/// `php."8.4".instances` or `site[2].domain` (counting from 1); `line` too.
+/// `php."8.4".instances` or `domains[2]` (counting from 1); `line` too.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{}", self.summary())]
 pub struct ConfigError {
@@ -62,7 +63,7 @@ impl ConfigError {
         Self::new(ConfigReason::Unreadable, err.to_string())
     }
 
-    fn new(reason: ConfigReason, explanation: impl Into<String>) -> Self {
+    pub(crate) fn new(reason: ConfigReason, explanation: impl Into<String>) -> Self {
         ConfigError {
             reason,
             key: None,
@@ -70,6 +71,13 @@ impl ConfigError {
             parser_message: None,
             explanation: explanation.into(),
         }
+    }
+
+    /// An invalid value with no file text to point into: the key, no line.
+    pub(crate) fn invalid_at(path: &[Step], explanation: impl Into<String>) -> Self {
+        let mut err = Self::new(ConfigReason::InvalidValue, explanation);
+        err.key = Some(dotted(path));
+        err
     }
 
     fn summary(&self) -> String {
@@ -87,12 +95,12 @@ impl ConfigError {
 
 /// One step of a key path: a table key or an array-of-tables entry.
 #[derive(Debug, Clone)]
-enum Step {
+pub(crate) enum Step {
     Key(String),
     Index(usize),
 }
 
-fn key(name: &str) -> Step {
+pub(crate) fn key(name: &str) -> Step {
     Step::Key(name.to_owned())
 }
 
@@ -187,6 +195,30 @@ fn path_at(table: &Table, offset: usize, path: &mut Vec<Step>) -> bool {
     false
 }
 
+/// How many leading steps of `path` lead through tables: a missing key
+/// belongs to the table, not to the value whose span serde reported.
+fn table_prefix(table: &Table, path: &[Step]) -> usize {
+    let mut current = table;
+    let mut depth = 0;
+    while let Some(Step::Key(name)) = path.get(depth) {
+        match (current.get(name), path.get(depth + 1)) {
+            (Some(Item::Table(inner)), _) => {
+                current = inner;
+                depth += 1;
+            }
+            (Some(Item::ArrayOfTables(array)), Some(Step::Index(index))) => {
+                let Some(entry) = array.get(*index) else {
+                    break;
+                };
+                current = entry;
+                depth += 2;
+            }
+            _ => break,
+        }
+    }
+    depth
+}
+
 /// The name between the first pair of backticks in a serde message.
 fn quoted_name(message: &str) -> Option<&str> {
     let start = message.find('`')? + 1;
@@ -208,12 +240,8 @@ pub const DEFAULT_APP_TOML: &str = r#"# Ochre Stack settings. Every key is optio
 # max_requests = 0        # requests before a php-cgi process is replaced; 0: never
 # hold = false            # true: `ochre php update` leaves this version alone
 
-# The sites nginx serves; a site's PHP version runs while a site uses it.
-# [[site]]
-# name   = "myapp"
-# root   = "D:/projects/myapp/public"
-# domain = "localhost"
-# php    = "8.4"
+# Projects have a file each in etc/projects/: `ochre project add <folder>`.
+# A PHP version runs while an enabled project uses it.
 "#;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -221,7 +249,6 @@ pub struct AppConfig {
     pub nginx: NginxConfig,
     /// Only the slots with a `[php."X.Y"]` section; see [`AppConfig::php_settings`].
     pub php: BTreeMap<Slot, PhpSettings>,
-    pub sites: Vec<Site>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -275,16 +302,6 @@ pub struct PhpPool {
     pub max_requests: u32,
 }
 
-/// One project served by nginx. `name` doubles as its config file name.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Site {
-    pub name: String,
-    /// Relative paths are resolved against the root folder.
-    pub root: PathBuf,
-    pub domain: String,
-    pub php: Slot,
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawConfig {
@@ -292,17 +309,6 @@ struct RawConfig {
     nginx: NginxConfig,
     #[serde(default)]
     php: BTreeMap<String, PhpSettings>,
-    #[serde(default)]
-    site: Vec<RawSite>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawSite {
-    name: String,
-    root: PathBuf,
-    domain: String,
-    php: String,
 }
 
 fn default_http_port() -> u16 {
@@ -314,17 +320,17 @@ fn default_instances() -> u8 {
 }
 
 /// Builds errors that point into one parsed file.
-struct Locator<'a> {
-    text: &'a str,
-    doc: &'a Table,
+pub(crate) struct Locator<'a> {
+    pub(crate) text: &'a str,
+    pub(crate) doc: &'a Table,
 }
 
 impl Locator<'_> {
-    fn invalid(&self, path: &[Step], explanation: impl Into<String>) -> ConfigError {
+    pub(crate) fn invalid(&self, path: &[Step], explanation: impl Into<String>) -> ConfigError {
         self.problem(ConfigReason::InvalidValue, path, explanation)
     }
 
-    fn problem(
+    pub(crate) fn problem(
         &self,
         reason: ConfigReason,
         path: &[Step],
@@ -336,7 +342,7 @@ impl Locator<'_> {
         err
     }
 
-    fn serde_error(&self, err: &toml::de::Error) -> ConfigError {
+    pub(crate) fn serde_error(&self, err: &toml::de::Error) -> ConfigError {
         let message = err.message();
         let offset = err.span().map(|span| span.start);
         let mut path = Vec::new();
@@ -350,6 +356,9 @@ impl Locator<'_> {
         } else {
             ConfigReason::InvalidValue
         };
+        if reason == ConfigReason::MissingKey {
+            path.truncate(table_prefix(self.doc, &path));
+        }
         // serde names only the field; the span gives the tables around it.
         if let (ConfigReason::UnknownKey | ConfigReason::MissingKey, Some(name)) =
             (reason, quoted_name(message))
@@ -365,18 +374,30 @@ impl Locator<'_> {
     }
 }
 
+/// Parses TOML, keeping spans so errors can name their line.
+pub(crate) fn parse_document(text: &str) -> Result<Document<&str>, ConfigError> {
+    Document::parse(text).map_err(|err| {
+        let mut problem = ConfigError::new(ConfigReason::Syntax, err.message());
+        problem.line = err.span().map(|span| line_at(text, span.start));
+        problem.parser_message = Some(err.message().to_owned());
+        problem
+    })
+}
+
 impl AppConfig {
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
-        let doc = Document::parse(text).map_err(|err| {
-            let mut problem = ConfigError::new(ConfigReason::Syntax, err.message());
-            problem.line = err.span().map(|span| line_at(text, span.start));
-            problem.parser_message = Some(err.message().to_owned());
-            problem
-        })?;
+        let doc = parse_document(text)?;
         let at = Locator {
             text,
             doc: doc.as_table(),
         };
+        if doc.contains_key("site") {
+            return Err(at.problem(
+                ConfigReason::KeyRemoved,
+                &[key("site")],
+                "sites are projects now, one file each in etc/projects/",
+            ));
+        }
         // Phase 0 named nginx's and each pool's folder; a slot's active patch
         // is now runtime state, so the key is refused rather than ignored.
         if let Some(Item::Table(nginx)) = doc.get("nginx")
@@ -427,39 +448,9 @@ impl AppConfig {
             php.insert(slot, settings);
         }
 
-        let mut sites: Vec<Site> = Vec::with_capacity(raw.site.len());
-        for (index, site) in raw.site.into_iter().enumerate() {
-            let field = |name: &str| [key("site"), Step::Index(index), key(name)];
-            if !valid_site_name(&site.name) {
-                return Err(at.invalid(
-                    &field("name"),
-                    "use 1-64 characters a-z, 0-9 and '-', starting with a letter or digit",
-                ));
-            }
-            if sites.iter().any(|s| s.name == site.name) {
-                return Err(at.invalid(&field("name"), "used twice"));
-            }
-            if !valid_domain(&site.domain) {
-                return Err(at.invalid(&field("domain"), "may only contain a-z, 0-9, '.' and '-'"));
-            }
-            let slot = site
-                .php
-                .parse::<Slot>()
-                .map_err(|err| at.invalid(&field("php"), format!("{err}")))?;
-            ports::php_pool_port(slot, 1)
-                .map_err(|err| at.invalid(&field("php"), format!("{err}")))?;
-            sites.push(Site {
-                name: site.name,
-                root: site.root,
-                domain: site.domain,
-                php: slot,
-            });
-        }
-
         Ok(AppConfig {
             nginx: raw.nginx,
             php,
-            sites,
         })
     }
 }
@@ -469,30 +460,6 @@ impl AppConfig {
     pub fn php_settings(&self, slot: Slot) -> PhpSettings {
         self.php.get(&slot).copied().unwrap_or_default()
     }
-
-    /// The PHP slots the sites use, each once, in order.
-    pub fn php_slots(&self) -> Vec<Slot> {
-        let mut slots: Vec<Slot> = self.sites.iter().map(|site| site.php).collect();
-        slots.sort();
-        slots.dedup();
-        slots
-    }
-}
-
-fn valid_site_name(name: &str) -> bool {
-    let bytes = name.as_bytes();
-    (1..=64).contains(&bytes.len())
-        && bytes[0] != b'-'
-        && bytes
-            .iter()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
-}
-
-fn valid_domain(domain: &str) -> bool {
-    !domain.is_empty()
-        && domain
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
 }
 
 #[cfg(test)]
@@ -508,12 +475,6 @@ mod tests {
         instances = 3
         max_requests = 0
         hold = true
-
-        [[site]]
-        name   = "spike"
-        root   = "D:/ochre-spike/www"
-        domain = "localhost"
-        php    = "8.4"
     "#;
 
     fn slot(text: &str) -> Slot {
@@ -533,16 +494,6 @@ mod tests {
                 hold: true,
             }
         );
-        assert_eq!(
-            config.sites,
-            vec![Site {
-                name: "spike".to_owned(),
-                root: PathBuf::from("D:/ochre-spike/www"),
-                domain: "localhost".to_owned(),
-                php: slot("8.4"),
-            }]
-        );
-        assert_eq!(config.php_slots(), vec![slot("8.4")]);
     }
 
     #[test]
@@ -593,13 +544,8 @@ mod tests {
                 (ConfigReason::UnknownKey, Some("nginx.port"), Some(3), true),
             ),
             (
-                "[[site]]\nname = \"a\"\nroot = \"w\"\nphp = \"8.4\"\n".to_owned(),
-                (
-                    ConfigReason::MissingKey,
-                    Some("site[1].domain"),
-                    Some(1),
-                    true,
-                ),
+                "[nginx]\n\n[[site]]\nname = \"a\"\n".to_owned(),
+                (ConfigReason::KeyRemoved, Some("site"), Some(3), false),
             ),
             (
                 "[nginx]\npath = \"bin/nginx/1.30.8\"\n".to_owned(),
@@ -650,18 +596,6 @@ mod tests {
                     false,
                 ),
             ),
-            (
-                format!(
-                    "{pool}[[site]]\nname = \"a\"\nroot = \"w\"\ndomain = \"a.test\"\nphp = \"8.4\"\n\
-                     [[site]]\nname = \"b\"\nroot = \"w\"\ndomain = \"B.test\"\nphp = \"8.4\"\n"
-                ),
-                (
-                    ConfigReason::InvalidValue,
-                    Some("site[2].domain"),
-                    Some(13),
-                    false,
-                ),
-            ),
         ];
         for (text, (reason, key, line, from_parser)) in cases {
             assert_eq!(
@@ -669,31 +603,6 @@ mod tests {
                 (reason, key.map(str::to_owned), line, from_parser),
                 "{text}"
             );
-        }
-    }
-
-    #[test]
-    fn rejects_bad_sites() {
-        let site = |name: &str, domain: &str, php: &str| {
-            format!(
-                "[[site]]\nname = \"{name}\"\nroot = \"w\"\ndomain = \"{domain}\"\nphp = \"{php}\"\n"
-            )
-        };
-        // A site may name a version that is not installed yet.
-        assert!(AppConfig::parse(&site("a-1", "a.test", "8.3")).is_ok());
-        let bad = [
-            site("", "a.test", "8.4"),
-            site("-a", "a.test", "8.4"),
-            site("My Site", "a.test", "8.4"),
-            site("../x", "a.test", "8.4"),
-            site("a", "A.test", "8.4"),
-            site("a", "a.test;", "8.4"),
-            site("a", "a.test", "8.10"),
-            site("a", "a.test", "eight"),
-            site("a", "a.test", "8.4") + &site("a", "b.test", "8.4"),
-        ];
-        for text in bad {
-            assert!(AppConfig::parse(&text).is_err(), "should fail:\n{text}");
         }
     }
 }

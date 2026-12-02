@@ -7,7 +7,6 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use anyhow::Context;
-use ochre_core::layout::Layout;
 use ochre_platform::pipe::PipeAcl;
 use ochre_proto::{
     BadRequest, Call, Empty, ErrorBody, ErrorCode, Event, HelloResult, LogLines, PROTOCOL_VERSION,
@@ -22,7 +21,7 @@ use tokio::task::JoinHandle;
 use crate::error::{AgentError, error_body};
 use crate::installer::Installer;
 use crate::logs;
-use crate::setup;
+use crate::projects::Projects;
 use crate::supervisor::Supervisor;
 
 /// Lines waiting to be written to one client. When it fills up, that client's
@@ -32,7 +31,7 @@ const OUTBOX: usize = 256;
 pub struct Api {
     pub supervisor: Arc<Supervisor>,
     pub installer: Arc<Installer>,
-    pub layout: Layout,
+    pub projects: Arc<Projects>,
     pub shutdown: Arc<Notify>,
 }
 
@@ -226,8 +225,7 @@ impl Api {
                 restarted: supervisor.restart(&target.name).await?,
             }),
             Call::ConfigReload => {
-                let config = setup::load_config(&self.layout)?;
-                supervisor.reload(config).await?;
+                self.projects.reload().await?;
                 serde_json::to_value(Empty {})
             }
             Call::LogsTail(tail) => {
@@ -254,6 +252,30 @@ impl Api {
             }
             Call::SlotRemove(params) => serde_json::to_value(self.installer.remove(params).await?),
             Call::SlotRescan => serde_json::to_value(self.installer.rescan().await?),
+            Call::ProjectList => serde_json::to_value(self.projects.list().await),
+            Call::ProjectSuggest(params) => {
+                serde_json::to_value(self.projects.suggest(&params.path).await?)
+            }
+            Call::ProjectAdd(record) => serde_json::to_value(self.projects.add(record).await?),
+            Call::ProjectUpdate(update) => {
+                serde_json::to_value(self.projects.update(update).await?)
+            }
+            Call::ProjectRemove(params) => {
+                self.projects.remove(&params.id).await?;
+                serde_json::to_value(Empty {})
+            }
+            Call::ProjectEnable(params) => {
+                serde_json::to_value(self.projects.set_enabled(&params.id, true).await?)
+            }
+            Call::ProjectDisable(params) => {
+                serde_json::to_value(self.projects.set_enabled(&params.id, false).await?)
+            }
+            Call::ProjectEject(params) => {
+                serde_json::to_value(self.projects.eject(&params.id).await?)
+            }
+            Call::ProjectUneject(params) => {
+                serde_json::to_value(self.projects.uneject(&params.id).await?)
+            }
         };
         Ok(value?)
     }

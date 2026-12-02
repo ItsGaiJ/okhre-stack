@@ -1,0 +1,700 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The project files in `etc/projects/`: loaded at start and on
+//! `config.reload`, changed by the `project.*` calls, served through the
+//! supervisor. A change that the supervisor cannot apply (a broken snippet
+//! fails `nginx -t`) is undone, file included.
+
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::Arc;
+
+use anyhow::Context;
+use ochre_core::config::ConfigError;
+use ochre_core::layout::Layout;
+use ochre_core::nginx::{Snippets, UserPreset};
+use ochre_core::project::{
+    self, BUILT_IN_PRESETS, Checks, DomainWarning, DomainWarningKind, Fields, PathReason, Project,
+    ProjectError,
+};
+use ochre_core::slots::{SlotError, SlotKey, Slots, Tool};
+use ochre_core::version::Slot;
+use ochre_proto::{
+    ErrorBody, Event, ProjectInfo, ProjectRecord, ProjectState, ProjectUpdate, Warning, WarningCode,
+};
+use tokio::sync::Mutex;
+
+use crate::error::{AgentError, error_body};
+use crate::installer::SlotStore;
+use crate::supervisor::Supervisor;
+use crate::{ports, setup};
+
+type Validated = (Project, Vec<DomainWarning>);
+
+/// One file of `etc/projects/`.
+#[derive(Debug, Clone)]
+pub struct Entry {
+    id: String,
+    /// The file as read or last written; None when it could not be read.
+    text: Option<String>,
+    outcome: Result<Validated, ErrorBody>,
+}
+
+/// The valid projects, enabled or not.
+pub fn valid_projects(entries: &[Entry]) -> Vec<Project> {
+    entries
+        .iter()
+        .filter_map(|entry| entry.outcome.as_ref().ok())
+        .map(|(project, _)| project.clone())
+        .collect()
+}
+
+/// Reads every `<id>.toml`, in id order. A file that fails is kept with its
+/// error and the others still load. Projects without a `local_port` get one,
+/// written back to their file.
+pub async fn load(layout: &Layout) -> anyhow::Result<Vec<Entry>> {
+    let dir = layout.projects_dir();
+    let mut paths = Vec::new();
+    match std::fs::read_dir(&dir) {
+        Ok(read) => {
+            for entry in read {
+                let path = entry
+                    .with_context(|| format!("cannot read {}", dir.display()))?
+                    .path();
+                if path.extension().is_some_and(|ext| ext == "toml") && path.is_file() {
+                    paths.push(path);
+                }
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err).with_context(|| format!("cannot read {}", dir.display())),
+    }
+    paths.sort();
+
+    let mut entries: Vec<Entry> = Vec::with_capacity(paths.len());
+    for path in paths {
+        let id = path
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let file = path.display().to_string();
+        let (text, outcome) = match std::fs::read_to_string(&path) {
+            Ok(text) => {
+                let outcome = with_checks(layout, |checks| project::parse(&id, &text, checks))
+                    .and_then(|(project, warnings)| {
+                        project::check_conflicts(&project, &valid_projects(&entries))
+                            .map(|()| (project, warnings))
+                    })
+                    .map_err(|error| project_body(&file, error));
+                (Some(text), outcome)
+            }
+            Err(err) => (
+                None,
+                Err(AgentError::ConfigInvalid {
+                    file: file.clone(),
+                    problem: ConfigError::unreadable(&err),
+                }
+                .body()),
+            ),
+        };
+        if let Err(error) = &outcome {
+            tracing::warn!(project = %id, code = ?error.code, params = ?error.params, "project skipped");
+        }
+        entries.push(Entry { id, text, outcome });
+    }
+
+    for index in 0..entries.len() {
+        let needs_port = matches!(&entries[index].outcome, Ok((p, _)) if p.local_port.is_none());
+        if !needs_port {
+            continue;
+        }
+        let port = free_local_port(&entries).await?;
+        let entry = &mut entries[index];
+        if let (Ok((project, _)), Some(text)) = (&mut entry.outcome, &entry.text) {
+            let before = project.clone();
+            project.local_port = Some(port);
+            let new_text = project::write(Some((text, &before)), project);
+            setup::write_atomically(&layout.project_file(&entry.id), new_text.as_bytes())?;
+            tracing::info!(project = %entry.id, port, "assigned a local port");
+            entry.text = Some(new_text);
+        }
+    }
+    Ok(entries)
+}
+
+async fn free_local_port(entries: &[Entry]) -> anyhow::Result<u16> {
+    let taken: HashSet<u16> = valid_projects(entries)
+        .iter()
+        .filter_map(|project| project.local_port)
+        .collect();
+    let candidates = project::local_port_candidates();
+    ports::first_free(&candidates, &taken).await.ok_or_else(|| {
+        AgentError::PortUnavailable {
+            service: "project".to_owned(),
+            tried: Vec::new(),
+        }
+        .into()
+    })
+}
+
+/// Runs `f` with validation's view of the machine: folders on disk, and the
+/// built-in presets plus those in `etc/templates`.
+fn with_checks<T>(layout: &Layout, f: impl FnOnce(&Checks<'_>) -> T) -> T {
+    let templates = layout.templates_dir();
+    let is_dir = |path: &str| Path::new(path).is_dir();
+    let preset_exists = |name: &str| {
+        BUILT_IN_PRESETS.contains(&name) || templates.join(format!("{name}.conf.j2")).is_file()
+    };
+    f(&Checks {
+        is_dir: &is_dir,
+        preset_exists: &preset_exists,
+    })
+}
+
+fn project_body(file: &str, error: ProjectError) -> ErrorBody {
+    AgentError::Project {
+        file: file.to_owned(),
+        error,
+    }
+    .body()
+}
+
+/// `etc/templates/<name>.conf.j2`, sorted by name; files with another name
+/// shape are ignored.
+pub fn user_presets(layout: &Layout) -> anyhow::Result<Vec<UserPreset>> {
+    let dir = layout.templates_dir();
+    let read = match std::fs::read_dir(&dir) {
+        Ok(read) => read,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(err).with_context(|| format!("cannot read {}", dir.display())),
+    };
+    let mut presets = Vec::new();
+    for entry in read {
+        let path = entry
+            .with_context(|| format!("cannot read {}", dir.display()))?
+            .path();
+        let Some(name) = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_suffix(".conf.j2"))
+        else {
+            continue;
+        };
+        if !project::valid_id(name) || !path.is_file() {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path)
+            .with_context(|| format!("cannot read {}", path.display()))?;
+        presets.push(UserPreset {
+            name: name.to_owned(),
+            source,
+        });
+    }
+    presets.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(presets)
+}
+
+pub fn snippets(layout: &Layout, id: &str) -> Snippets {
+    let dir = layout.project_snippets_dir(id);
+    Snippets {
+        server: dir.join("server.conf").is_file(),
+        locations: dir.join("locations.conf").is_file(),
+        php: dir.join("php.conf").is_file(),
+    }
+}
+
+/// An ejected project's server blocks.
+pub fn read_ejected(layout: &Layout, id: &str) -> anyhow::Result<String> {
+    let path = layout.project_ejected_conf(id);
+    std::fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))
+}
+
+pub struct Projects {
+    layout: Layout,
+    supervisor: Arc<Supervisor>,
+    store: SlotStore,
+    /// Held for the whole of a change and its apply, so changes never interleave.
+    entries: Mutex<Vec<Entry>>,
+}
+
+impl Projects {
+    pub fn new(
+        layout: Layout,
+        supervisor: Arc<Supervisor>,
+        store: SlotStore,
+        entries: Vec<Entry>,
+    ) -> Self {
+        Projects {
+            layout,
+            supervisor,
+            store,
+            entries: Mutex::new(entries),
+        }
+    }
+
+    pub async fn list(&self) -> Vec<ProjectInfo> {
+        let entries = self.entries.lock().await;
+        let slots = self.store.snapshot();
+        let http_port = self.supervisor.http_port().await;
+        entries
+            .iter()
+            .map(|entry| info(entry, &slots, http_port))
+            .collect()
+    }
+
+    pub async fn suggest(&self, path: &str) -> anyhow::Result<ProjectRecord> {
+        let entries = self.entries.lock().await;
+        let folder = Path::new(path);
+        if !folder.is_dir() {
+            return Err(AgentError::Project {
+                file: path.to_owned(),
+                error: ProjectError::PathNotAllowed {
+                    field: "path",
+                    value: path.replace('\\', "/"),
+                    reason: PathReason::NotFound,
+                },
+            }
+            .into());
+        }
+        let exists = |rel: &str| folder.join(rel).exists();
+        let has_php_files = std::fs::read_dir(folder).is_ok_and(|read| {
+            read.flatten().any(|entry| {
+                let path = entry.path();
+                path.extension().is_some_and(|ext| ext == "php") && path.is_file()
+            })
+        });
+        let taken: Vec<&str> = entries.iter().map(|entry| entry.id.as_str()).collect();
+        let suggestion = project::suggest(
+            path,
+            &exists,
+            has_php_files,
+            highest_php(&self.store.snapshot()),
+            &taken,
+        );
+        Ok(record_from_fields(suggestion.id, suggestion.fields))
+    }
+
+    pub async fn add(&self, record: ProjectRecord) -> anyhow::Result<ProjectInfo> {
+        let mut entries = self.entries.lock().await;
+        let id = record.id.clone();
+        let file = self.layout.project_file(&id);
+        let (mut project, warnings) = self.validate(&id, fields_from_record(record))?;
+        if entries.iter().any(|entry| entry.id == id) || file.exists() {
+            return Err(AgentError::ProjectExists { id }.into());
+        }
+        self.check(&project, &entries)?;
+        if project.local_port.is_none() {
+            project.local_port = Some(free_local_port(&entries).await?);
+        }
+        let text = project::write(None, &project);
+        self.commit(&mut entries, &id, Some((text, project, warnings)))
+            .await
+    }
+
+    pub async fn update(&self, update: ProjectUpdate) -> anyhow::Result<ProjectInfo> {
+        let mut entries = self.entries.lock().await;
+        let (text, before) = find_valid(&entries, &update.id)?;
+        let mut fields = Fields::from(&before);
+        if let Some(name) = update.name {
+            fields.name = Some(name);
+        }
+        if let Some(group) = update.group {
+            fields.group = group;
+        }
+        if let Some(path) = update.path {
+            fields.path = path;
+        }
+        if let Some(preset) = update.preset
+            && preset != fields.preset
+        {
+            fields.preset = preset;
+            // The new preset's default, unless the update names one.
+            fields.docroot = None;
+        }
+        if let Some(docroot) = update.docroot {
+            fields.docroot = docroot;
+        }
+        if let Some(php) = update.php {
+            fields.php = php;
+        }
+        if let Some(domains) = update.domains {
+            fields.domains = domains;
+        }
+        if let Some(tls) = update.tls {
+            fields.tls = tls;
+        }
+        if let Some(local_port) = update.local_port {
+            fields.local_port = local_port;
+        }
+        if let Some(proxy_port) = update.proxy_port {
+            fields.proxy_port = proxy_port;
+        }
+        let (mut project, warnings) = self.validate(&before.id, fields)?;
+        self.check(&project, &entries)?;
+        if project.local_port.is_none() {
+            let others: Vec<Entry> = entries
+                .iter()
+                .filter(|entry| entry.id != project.id)
+                .cloned()
+                .collect();
+            project.local_port = Some(free_local_port(&others).await?);
+        }
+        let text = project::write(Some((&text, &before)), &project);
+        self.commit(
+            &mut entries,
+            &before.id.clone(),
+            Some((text, project, warnings)),
+        )
+        .await
+    }
+
+    /// Deletes the project's file only: its folder, snippets and ejected
+    /// config stay where they are.
+    pub async fn remove(&self, id: &str) -> anyhow::Result<()> {
+        let mut entries = self.entries.lock().await;
+        if !entries.iter().any(|entry| entry.id == id) {
+            return Err(AgentError::ProjectNotFound { id: id.to_owned() }.into());
+        }
+        self.commit(&mut entries, id, None).await?;
+        Ok(())
+    }
+
+    pub async fn set_enabled(&self, id: &str, enabled: bool) -> anyhow::Result<ProjectInfo> {
+        self.modify(id, |project| project.enabled = enabled).await
+    }
+
+    pub async fn uneject(&self, id: &str) -> anyhow::Result<ProjectInfo> {
+        self.modify(id, |project| project.ejected = false).await
+    }
+
+    /// Writes the preset's server blocks to `<id>.nginx.conf`, which is used
+    /// as it is from then on. An older such file is kept as `.nginx.conf.old`.
+    pub async fn eject(&self, id: &str) -> anyhow::Result<ProjectInfo> {
+        let mut entries = self.entries.lock().await;
+        let (text, before) = find_valid(&entries, id)?;
+        if before.ejected {
+            let slots = self.store.snapshot();
+            let http_port = self.supervisor.http_port().await;
+            let entry = entries.iter().find(|entry| entry.id == id);
+            return Ok(
+                entry.map_or_else(|| removed_info(id), |entry| info(entry, &slots, http_port))
+            );
+        }
+        let blocks = self.supervisor.render_project(&before).await?;
+        let conf = self.layout.project_ejected_conf(id);
+        if conf.exists() {
+            let mut old = conf.as_os_str().to_owned();
+            old.push(".old");
+            std::fs::rename(&conf, &old)
+                .with_context(|| format!("cannot rename {}", conf.display()))?;
+        }
+        let header = format!(
+            "# Ejected from the {} preset by `ochre project eject {id}`. Ochre uses this\n\
+             # file as it is; `ochre project uneject {id}` goes back to the preset.\n",
+            before.preset
+        );
+        setup::write_atomically(&conf, format!("{header}{blocks}").as_bytes())?;
+        let mut project = before.clone();
+        project.ejected = true;
+        let warnings = warnings_of(&entries, id);
+        let new_text = project::write(Some((&text, &before)), &project);
+        self.commit(&mut entries, id, Some((new_text, project, warnings)))
+            .await
+    }
+
+    /// Reads `app.toml` and every project file again and applies them.
+    pub async fn reload(&self) -> anyhow::Result<()> {
+        let config = setup::load_config(&self.layout)?;
+        let mut entries = self.entries.lock().await;
+        let loaded = load(&self.layout).await?;
+        self.supervisor
+            .reload(config, valid_projects(&loaded))
+            .await?;
+        let mut changed: Vec<String> = Vec::new();
+        for entry in &loaded {
+            let before = entries.iter().find(|old| old.id == entry.id);
+            if before.is_none_or(|old| old.text != entry.text) {
+                changed.push(entry.id.clone());
+            }
+        }
+        for old in entries.iter() {
+            if !loaded.iter().any(|entry| entry.id == old.id) {
+                changed.push(old.id.clone());
+            }
+        }
+        *entries = loaded;
+        for id in changed {
+            self.announce(&id);
+        }
+        Ok(())
+    }
+
+    async fn modify(
+        &self,
+        id: &str,
+        change: impl FnOnce(&mut Project),
+    ) -> anyhow::Result<ProjectInfo> {
+        let mut entries = self.entries.lock().await;
+        let (text, before) = find_valid(&entries, id)?;
+        let mut project = before.clone();
+        change(&mut project);
+        self.require_slot(&project)?;
+        let warnings = warnings_of(&entries, id);
+        let new_text = project::write(Some((&text, &before)), &project);
+        self.commit(&mut entries, id, Some((new_text, project, warnings)))
+            .await
+    }
+
+    fn validate(&self, id: &str, fields: Fields) -> anyhow::Result<Validated> {
+        let file = self.layout.project_file(id).display().to_string();
+        with_checks(&self.layout, |checks| project::validate(id, fields, checks)).map_err(|error| {
+            AgentError::Project {
+                file: if project::valid_id(id) {
+                    file
+                } else {
+                    String::new()
+                },
+                error,
+            }
+            .into()
+        })
+    }
+
+    /// No other project has its domains or local port; its PHP version is
+    /// installed when it is enabled.
+    fn check(&self, project: &Project, entries: &[Entry]) -> anyhow::Result<()> {
+        project::check_conflicts(project, &valid_projects(entries)).map_err(|error| {
+            AgentError::Project {
+                file: self.layout.project_file(&project.id).display().to_string(),
+                error,
+            }
+        })?;
+        self.require_slot(project)
+    }
+
+    fn require_slot(&self, project: &Project) -> anyhow::Result<()> {
+        if let Some(key) = missing_slot(project, &self.store.snapshot())
+            && project.enabled
+        {
+            return Err(SlotError::SlotNotFound { key }.into());
+        }
+        Ok(())
+    }
+
+    /// Writes the project's new file (None deletes it), applies every
+    /// project, and puts the old file back when the apply fails.
+    async fn commit(
+        &self,
+        entries: &mut Vec<Entry>,
+        id: &str,
+        next: Option<(String, Project, Vec<DomainWarning>)>,
+    ) -> anyhow::Result<ProjectInfo> {
+        let path = self.layout.project_file(id);
+        let old = entries.iter().find(|entry| entry.id == id).cloned();
+        let next = next.map(|(text, project, warnings)| Entry {
+            id: id.to_owned(),
+            text: Some(text),
+            outcome: Ok((project, warnings)),
+        });
+        write_entry(&path, next.as_ref())?;
+        replace(entries, id, next.clone());
+
+        if let Err(err) = self.supervisor.set_projects(valid_projects(entries)).await {
+            tracing::warn!(project = %id, code = ?error_body(&err).code, "change undone");
+            // An unreadable file was never rewritten, so it needs no restoring.
+            if old.as_ref().is_none_or(|old| old.text.is_some())
+                && let Err(restore) = write_entry(&path, old.as_ref())
+            {
+                tracing::error!("{restore:#}");
+            }
+            replace(entries, id, old);
+            if let Err(again) = self.supervisor.set_projects(valid_projects(entries)).await {
+                tracing::error!("{again:#}");
+            }
+            return Err(err);
+        }
+        self.announce(id);
+        let slots = self.store.snapshot();
+        let http_port = self.supervisor.http_port().await;
+        Ok(next.map_or_else(|| removed_info(id), |entry| info(&entry, &slots, http_port)))
+    }
+
+    fn announce(&self, id: &str) {
+        let _ = self
+            .supervisor
+            .events()
+            .send(Event::ProjectChanged { id: id.to_owned() });
+    }
+}
+
+/// The result of `remove`, which callers do not show.
+fn removed_info(id: &str) -> ProjectInfo {
+    ProjectInfo {
+        id: id.to_owned(),
+        state: ProjectState::Disabled,
+        project: None,
+        group_name: None,
+        urls: Vec::new(),
+        error: None,
+        warnings: Vec::new(),
+    }
+}
+
+fn write_entry(path: &Path, entry: Option<&Entry>) -> anyhow::Result<()> {
+    match entry.and_then(|entry| entry.text.as_ref()) {
+        Some(text) => setup::write_atomically(path, text.as_bytes()),
+        None => match std::fs::remove_file(path) {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+                Err(err).with_context(|| format!("cannot delete {}", path.display()))
+            }
+            _ => Ok(()),
+        },
+    }
+}
+
+/// Puts `entry` in the place of `id`, keeping the list in id order.
+fn replace(entries: &mut Vec<Entry>, id: &str, entry: Option<Entry>) {
+    entries.retain(|old| old.id != id);
+    if let Some(entry) = entry {
+        let at = entries.partition_point(|old| old.id < entry.id);
+        entries.insert(at, entry);
+    }
+}
+
+/// A valid project and its file text; `project_not_found`, or the error that
+/// keeps an invalid one from loading.
+fn find_valid(entries: &[Entry], id: &str) -> anyhow::Result<(String, Project)> {
+    let entry = entries
+        .iter()
+        .find(|entry| entry.id == id)
+        .ok_or_else(|| AgentError::ProjectNotFound { id: id.to_owned() })?;
+    match (&entry.outcome, &entry.text) {
+        (Ok((project, _)), Some(text)) => Ok((text.clone(), project.clone())),
+        (Err(error), _) => Err(AgentError::ProjectInvalid {
+            id: id.to_owned(),
+            error: error.clone(),
+        }
+        .into()),
+        (Ok(_), None) => Err(AgentError::ProjectNotFound { id: id.to_owned() }.into()),
+    }
+}
+
+fn warnings_of(entries: &[Entry], id: &str) -> Vec<DomainWarning> {
+    entries
+        .iter()
+        .find(|entry| entry.id == id)
+        .and_then(|entry| entry.outcome.as_ref().ok())
+        .map(|(_, warnings)| warnings.clone())
+        .unwrap_or_default()
+}
+
+fn missing_slot(project: &Project, slots: &Slots) -> Option<SlotKey> {
+    let key = SlotKey {
+        tool: Tool::Php,
+        slot: project.php?,
+    };
+    slots.active_folder(key).is_none().then_some(key)
+}
+
+fn highest_php(slots: &Slots) -> Option<Slot> {
+    slots
+        .0
+        .keys()
+        .filter(|key| key.tool == Tool::Php && slots.active_folder(**key).is_some())
+        .map(|key| key.slot)
+        .max()
+}
+
+fn info(entry: &Entry, slots: &Slots, http_port: u16) -> ProjectInfo {
+    match &entry.outcome {
+        Err(error) => ProjectInfo {
+            id: entry.id.clone(),
+            state: ProjectState::Invalid,
+            project: None,
+            group_name: None,
+            urls: Vec::new(),
+            error: Some(error.clone()),
+            warnings: Vec::new(),
+        },
+        Ok((project, warnings)) => ProjectInfo {
+            id: entry.id.clone(),
+            state: if project.enabled {
+                ProjectState::Enabled
+            } else {
+                ProjectState::Disabled
+            },
+            project: Some(record(project)),
+            group_name: Some(project.group_name()),
+            urls: if project.enabled {
+                project.urls(http_port)
+            } else {
+                Vec::new()
+            },
+            error: missing_slot(project, slots)
+                .map(|key| error_body(&SlotError::SlotNotFound { key }.into())),
+            warnings: warnings.iter().map(wire_warning).collect(),
+        },
+    }
+}
+
+fn wire_warning(warning: &DomainWarning) -> Warning {
+    let code = match warning.kind {
+        DomainWarningKind::ForcesHttps => WarningCode::DomainForcesHttps,
+        DomainWarningKind::Mdns => WarningCode::DomainMdns,
+        DomainWarningKind::MayBePublic => WarningCode::DomainMayBePublic,
+    };
+    Warning::new(code).with("domain", warning.domain.as_str())
+}
+
+fn record(project: &Project) -> ProjectRecord {
+    ProjectRecord {
+        id: project.id.clone(),
+        name: Some(project.name.clone()),
+        group: project.group.clone(),
+        path: project.path.clone(),
+        preset: project.preset.clone(),
+        docroot: Some(project.docroot.clone()),
+        php: project.php.map(|slot| slot.to_string()),
+        domains: project.domains.clone(),
+        tls: project.tls,
+        enabled: project.enabled,
+        local_port: project.local_port,
+        proxy_port: project.proxy_port,
+        ejected: project.ejected,
+    }
+}
+
+fn record_from_fields(id: String, fields: Fields) -> ProjectRecord {
+    ProjectRecord {
+        id,
+        name: fields.name,
+        group: fields.group,
+        path: fields.path,
+        preset: fields.preset,
+        docroot: fields.docroot,
+        php: fields.php,
+        domains: fields.domains,
+        tls: fields.tls,
+        enabled: fields.enabled,
+        local_port: fields.local_port,
+        proxy_port: fields.proxy_port,
+        ejected: fields.ejected,
+    }
+}
+
+fn fields_from_record(record: ProjectRecord) -> Fields {
+    Fields {
+        name: record.name,
+        group: record.group,
+        path: record.path,
+        preset: record.preset,
+        docroot: record.docroot,
+        php: record.php,
+        domains: record.domains,
+        tls: record.tls,
+        enabled: record.enabled,
+        local_port: record.local_port,
+        proxy_port: record.proxy_port,
+        ejected: record.ejected,
+    }
+}

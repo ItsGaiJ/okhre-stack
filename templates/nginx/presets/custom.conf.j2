@@ -1,0 +1,12 @@
+{# SPDX-License-Identifier: GPL-3.0-or-later #}
+{% for listener in listeners %}
+{% if not loop.first %}
+
+{% endif %}
+server {
+{% include "ochre/listen.j2" %}
+    root   "{{ docroot }}";
+{% include "ochre/locations.j2" %}
+{% include "ochre/server.j2" %}
+}
+{% endfor %}

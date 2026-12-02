@@ -45,6 +45,7 @@ pub enum ServiceError {
 enum Command {
     Start(oneshot::Sender<Result<(), Rejected>>),
     Stop(oneshot::Sender<()>),
+    UsedBy(Vec<String>),
 }
 
 #[derive(Clone)]
@@ -82,6 +83,11 @@ impl ServiceHandle {
         }
     }
 
+    /// The enabled projects that need the service, shown in its status.
+    pub async fn set_used_by(&self, projects: Vec<String>) {
+        let _ = self.commands.send(Command::UsedBy(projects)).await;
+    }
+
     /// Waits until the service has left `starting`, or `timeout` passes.
     pub async fn settle(&self, timeout: Duration) -> ServiceState {
         let mut status = self.status.clone();
@@ -116,6 +122,7 @@ pub fn spawn_service(
         since: rfc3339(SystemTime::now()),
         error: None,
         warnings,
+        used_by: Vec::new(),
     };
     let (status_tx, status_rx) = watch::channel(initial.clone());
     let _ = ctx.state.send(StateUpdate::Service(initial));
@@ -265,6 +272,21 @@ impl Actor {
             Command::Stop(reply) => {
                 self.stop_waiters.push(reply);
                 self.apply(Input::StopRequested).await;
+            }
+            Command::UsedBy(projects) => {
+                let mut changed = None;
+                self.status.send_if_modified(|snapshot| {
+                    if snapshot.used_by == projects {
+                        return false;
+                    }
+                    snapshot.used_by = projects;
+                    changed = Some(snapshot.clone());
+                    true
+                });
+                if let Some(snapshot) = changed {
+                    let _ = self.state.send(StateUpdate::Service(snapshot.clone()));
+                    let _ = self.events.send(Event::StatusChanged(snapshot));
+                }
             }
         }
     }

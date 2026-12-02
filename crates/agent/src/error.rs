@@ -4,6 +4,8 @@
 //! `internal_error` with the error chain as its `detail` parameter.
 
 use ochre_core::config::ConfigError;
+use ochre_core::nginx::RenderError;
+use ochre_core::project::ProjectError;
 use ochre_core::provider::ProviderError;
 use ochre_core::slots::{SlotError, Tool};
 use ochre_core::version::Slot;
@@ -33,11 +35,11 @@ pub enum AgentError {
     ConfigInvalid { file: String, problem: ConfigError },
     #[error("invalid_params: {input} is not a version")]
     InvalidVersion { input: String },
-    #[error("slot_in_use: {tool} {slot} by {sites:?}")]
+    #[error("slot_in_use: {tool} {slot} by {projects:?}")]
     SlotInUse {
         tool: Tool,
         slot: Slot,
-        sites: Vec<String>,
+        projects: Vec<String>,
     },
     #[error("slot_on_hold: {tool} {slot}")]
     SlotOnHold { tool: Tool, slot: Slot },
@@ -47,6 +49,15 @@ pub enum AgentError {
     ChecksumUnavailable { tool: Tool, version: String },
     #[error("binary_not_identified: {folder}: {detail}")]
     BinaryNotIdentified { folder: String, detail: String },
+    #[error("{file}: {error}")]
+    Project { file: String, error: ProjectError },
+    #[error("project_not_found: {id}")]
+    ProjectNotFound { id: String },
+    #[error("project_exists: {id}")]
+    ProjectExists { id: String },
+    /// A project whose file did not load: its error, as `project.list` shows it.
+    #[error("project {id} is invalid: {:?}", error.code)]
+    ProjectInvalid { id: String, error: ErrorBody },
     #[error("slot_update_rolled_back: {tool} {slot} {from} -> {to}: {service} did not run")]
     SlotUpdateRolledBack {
         tool: Tool,
@@ -81,28 +92,44 @@ impl AgentError {
                 ErrorBody::new(ErrorCode::VcRuntimeMissing).with("path", path.as_str())
             }
             AgentError::AgentAlreadyRunning => ErrorBody::new(ErrorCode::AgentAlreadyRunning),
-            AgentError::ConfigInvalid { file, problem } => {
-                let mut body = ErrorBody::new(ErrorCode::ConfigInvalid)
-                    .with("file", file.as_str())
-                    .with("reason", problem.reason.code());
-                if let Some(key) = &problem.key {
-                    body = body.with("key", key.as_str());
+            AgentError::ConfigInvalid { file, problem } => config_body(file, problem),
+            AgentError::Project { file, error } => match error {
+                ProjectError::Config(problem) => config_body(file, problem),
+                ProjectError::PathNotAllowed {
+                    field,
+                    value,
+                    reason,
+                } => ErrorBody::new(ErrorCode::PathNotAllowed)
+                    .with("field", *field)
+                    .with("value", value.as_str())
+                    .with("reason", reason.code()),
+                ProjectError::DomainInvalid { domain } => {
+                    ErrorBody::new(ErrorCode::DomainInvalid).with("domain", domain.as_str())
                 }
-                if let Some(line) = problem.line {
-                    body = body.with("line", line);
+                ProjectError::DomainInUse { domain, project } => {
+                    ErrorBody::new(ErrorCode::DomainInUse)
+                        .with("domain", domain.as_str())
+                        .with("project", project.as_str())
                 }
-                if let Some(detail) = &problem.parser_message {
-                    body = body.with("detail", detail.as_str());
-                }
-                body
+            },
+            AgentError::ProjectNotFound { id } => {
+                ErrorBody::new(ErrorCode::ProjectNotFound).with("id", id.as_str())
             }
+            AgentError::ProjectExists { id } => {
+                ErrorBody::new(ErrorCode::ProjectExists).with("id", id.as_str())
+            }
+            AgentError::ProjectInvalid { error, .. } => error.clone(),
             AgentError::InvalidVersion { input } => ErrorBody::new(ErrorCode::InvalidParams)
                 .with("reason", "invalid_version")
                 .with("version", input.as_str()),
-            AgentError::SlotInUse { tool, slot, sites } => ErrorBody::new(ErrorCode::SlotInUse)
+            AgentError::SlotInUse {
+                tool,
+                slot,
+                projects,
+            } => ErrorBody::new(ErrorCode::SlotInUse)
                 .with("tool", tool.name())
                 .with("slot", slot.to_string())
-                .with("sites", sites.clone()),
+                .with("projects", projects.clone()),
             AgentError::SlotOnHold { tool, slot } => ErrorBody::new(ErrorCode::SlotOnHold)
                 .with("tool", tool.name())
                 .with("slot", slot.to_string()),
@@ -135,6 +162,22 @@ impl AgentError {
                 .with("service", service.as_str()),
         }
     }
+}
+
+fn config_body(file: &str, problem: &ConfigError) -> ErrorBody {
+    let mut body = ErrorBody::new(ErrorCode::ConfigInvalid)
+        .with("file", file)
+        .with("reason", problem.reason.code());
+    if let Some(key) = &problem.key {
+        body = body.with("key", key.as_str());
+    }
+    if let Some(line) = problem.line {
+        body = body.with("line", line);
+    }
+    if let Some(detail) = &problem.parser_message {
+        body = body.with("detail", detail.as_str());
+    }
+    body
 }
 
 fn slot_body(err: &SlotError) -> ErrorBody {
@@ -200,6 +243,12 @@ pub fn error_body(err: &anyhow::Error) -> ErrorBody {
         }
         if let Some(NginxError::ConfigInvalid { output }) = cause.downcast_ref::<NginxError>() {
             return ErrorBody::new(ErrorCode::NginxConfigInvalid).with("output", output.as_str());
+        }
+        // A user preset that does not render is as broken as a bad snippet.
+        if let Some(err) = cause.downcast_ref::<RenderError>() {
+            return ErrorBody::new(ErrorCode::NginxConfigInvalid)
+                .with("template", err.template.as_str())
+                .with("output", err.detail());
         }
         if let Some(err) = cause.downcast_ref::<SlotError>() {
             return slot_body(err);

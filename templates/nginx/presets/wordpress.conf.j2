@@ -1,0 +1,24 @@
+{# SPDX-License-Identifier: GPL-3.0-or-later #}
+{% for listener in listeners %}
+{% if not loop.first %}
+
+{% endif %}
+server {
+{% include "ochre/listen.j2" %}
+    root   "{{ docroot }}";
+    index  index.php;
+
+    location / {
+        try_files  $uri $uri/ /index.php?$args;
+    }
+
+    # Hidden files such as .htaccess and .git, except .well-known.
+    location ~ /\.(?!well-known) {
+        deny  all;
+    }
+{% include "ochre/locations.j2" %}
+
+{% include "ochre/php.j2" %}
+{% include "ochre/server.j2" %}
+}
+{% endfor %}

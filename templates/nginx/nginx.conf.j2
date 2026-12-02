@@ -20,15 +20,23 @@ http {
     uwsgi_temp_path        "{{ root }}/temp/nginx/uwsgi";
     scgi_temp_path         "{{ root }}/temp/nginx/scgi";
 
+    # A domain may have up to 253 characters.
+    server_names_hash_bucket_size  512;
+
+    # For the proxy preset: pass WebSocket upgrades on, close other connections.
+    map $http_upgrade $connection_upgrade {
+        default  upgrade;
+        ''       close;
+    }
+
     # Relative on purpose: they resolve next to the nginx.conf being loaded,
     # so `nginx -t` on the staging folder checks the staged files.
     include  upstreams/*.conf;
-    include  sites/*.conf;
-{% if not has_sites %}
+    include  projects/*.conf;
 
+    # Requests for a name no project has.
     server {
-        listen  127.0.0.1:{{ http_port }};
+        listen  127.0.0.1:{{ http_port }}  default_server;
         return  404;
     }
-{% endif %}
 }

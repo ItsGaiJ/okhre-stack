@@ -162,8 +162,9 @@ impl Backend {
                     self.ui.notice(notice(&err));
                 }
             }
-            // The GUI shows slots in Task 6.
+            // The GUI shows slots and projects in Task 6.
             Event::PortReassigned { .. }
+            | Event::ProjectChanged { .. }
             | Event::ServiceFailed { .. }
             | Event::SlotChanged { .. }
             | Event::DownloadProgress { .. }
@@ -425,7 +426,7 @@ pub fn agent_notice(body: &ErrorBody) -> NoticeView {
             };
             (place, second)
         }
-        // Not reachable from the GUI before it manages slots (Task 6): the
+        // Not reachable from the GUI before it manages slots and projects (Task 6): the
         // fallback sentence shows the code and its parameters.
         ErrorCode::SlotNotFound
         | ErrorCode::SlotInUse
@@ -439,7 +440,12 @@ pub fn agent_notice(body: &ErrorBody) -> NoticeView {
         | ErrorCode::ChecksumUnavailable
         | ErrorCode::PhpBuildUnsupported
         | ErrorCode::BinaryNotIdentified
-        | ErrorCode::SlotUpdateRolledBack => (
+        | ErrorCode::SlotUpdateRolledBack
+        | ErrorCode::PathNotAllowed
+        | ErrorCode::DomainInvalid
+        | ErrorCode::DomainInUse
+        | ErrorCode::ProjectNotFound
+        | ErrorCode::ProjectExists => (
             format!(
                 "{} {}",
                 serde_json::to_value(body.code)

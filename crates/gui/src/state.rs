@@ -468,6 +468,7 @@ mod tests {
             since: "2026-12-01T10:00:00Z".to_owned(),
             error: None,
             warnings: Vec::new(),
+            used_by: Vec::new(),
         }
     }
 

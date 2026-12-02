@@ -42,6 +42,15 @@ pub enum Call {
     SlotRollback(SlotParams),
     SlotRemove(SlotParams),
     SlotRescan,
+    ProjectList,
+    ProjectSuggest(PathParams),
+    ProjectAdd(ProjectRecord),
+    ProjectUpdate(ProjectUpdate),
+    ProjectRemove(ProjectId),
+    ProjectEnable(ProjectId),
+    ProjectDisable(ProjectId),
+    ProjectEject(ProjectId),
+    ProjectUneject(ProjectId),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,6 +87,7 @@ pub enum Topic {
     Logs,
     /// Installs, updates and their download progress.
     Slots,
+    Projects,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -118,6 +128,142 @@ pub struct Subscribe {
     pub topics: Vec<Topic>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PathParams {
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectId {
+    pub id: String,
+}
+
+/// A project file's fields: what `project.suggest` returns and `project.add`
+/// takes. Optional fields left out take their defaults.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectRecord {
+    pub id: String,
+    /// Default: the id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Default: the parent folder's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    pub path: String,
+    pub preset: String,
+    /// Default: the preset's (`public` for laravel and symfony, else "").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docroot: Option<String>,
+    /// A slot such as `8.4`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub php: Option<String>,
+    #[serde(default)]
+    pub domains: Vec<String>,
+    #[serde(default = "yes")]
+    pub tls: bool,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    /// Default: assigned by the agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy_port: Option<u16>,
+    #[serde(default)]
+    pub ejected: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// `project.update`: the fields to change. For the optional ones, `null`
+/// goes back to the default.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectUpdate {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub group: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub docroot: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub php: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domains: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub local_port: Option<Option<u16>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub proxy_port: Option<Option<u16>>,
+}
+
+/// A key that is there, even as `null`: `Some(None)`. With `default`, a
+/// missing key stays `None`.
+fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectState {
+    Enabled,
+    Disabled,
+    /// Its file could not be read or failed validation; see `error`.
+    Invalid,
+}
+
+/// One entry of `project.list`, also the result of the calls that change a project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectInfo {
+    pub id: String,
+    pub state: ProjectState,
+    /// The saved fields; left out when the file is invalid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectRecord>,
+    /// `group`, else the parent folder's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_name: Option<String>,
+    /// `http://localhost:<local_port>` first, then each domain.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub urls: Vec<String>,
+    /// Why the file is invalid, or why the project is not served
+    /// (`slot_not_found` when its PHP version is not installed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<ErrorBody>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<Warning>,
+}
+
 impl Call {
     pub fn method(&self) -> &'static str {
         match self {
@@ -137,6 +283,15 @@ impl Call {
             Call::SlotRollback(_) => "slot.rollback",
             Call::SlotRemove(_) => "slot.remove",
             Call::SlotRescan => "slot.rescan",
+            Call::ProjectList => "project.list",
+            Call::ProjectSuggest(_) => "project.suggest",
+            Call::ProjectAdd(_) => "project.add",
+            Call::ProjectUpdate(_) => "project.update",
+            Call::ProjectRemove(_) => "project.remove",
+            Call::ProjectEnable(_) => "project.enable",
+            Call::ProjectDisable(_) => "project.disable",
+            Call::ProjectEject(_) => "project.eject",
+            Call::ProjectUneject(_) => "project.uneject",
         }
     }
 
@@ -153,7 +308,19 @@ impl Call {
             Call::SlotUpdate(p) | Call::SlotRollback(p) | Call::SlotRemove(p) => {
                 serde_json::to_value(p)
             }
-            Call::StatusList | Call::ConfigReload | Call::AgentShutdown | Call::SlotRescan => {
+            Call::ProjectSuggest(p) => serde_json::to_value(p),
+            Call::ProjectAdd(p) => serde_json::to_value(p),
+            Call::ProjectUpdate(p) => serde_json::to_value(p),
+            Call::ProjectRemove(p)
+            | Call::ProjectEnable(p)
+            | Call::ProjectDisable(p)
+            | Call::ProjectEject(p)
+            | Call::ProjectUneject(p) => serde_json::to_value(p),
+            Call::StatusList
+            | Call::ConfigReload
+            | Call::AgentShutdown
+            | Call::SlotRescan
+            | Call::ProjectList => {
                 return json!({});
             }
         };
@@ -185,6 +352,15 @@ impl Call {
             "slot.rollback" => Call::SlotRollback(typed(params)?),
             "slot.remove" => Call::SlotRemove(typed(params)?),
             "slot.rescan" => Call::SlotRescan,
+            "project.list" => Call::ProjectList,
+            "project.suggest" => Call::ProjectSuggest(typed(params)?),
+            "project.add" => Call::ProjectAdd(typed(params)?),
+            "project.update" => Call::ProjectUpdate(typed(params)?),
+            "project.remove" => Call::ProjectRemove(typed(params)?),
+            "project.enable" => Call::ProjectEnable(typed(params)?),
+            "project.disable" => Call::ProjectDisable(typed(params)?),
+            "project.eject" => Call::ProjectEject(typed(params)?),
+            "project.uneject" => Call::ProjectUneject(typed(params)?),
             other => {
                 return Err(ErrorBody::new(ErrorCode::UnknownMethod).with("method", other));
             }
@@ -339,12 +515,15 @@ pub struct ServiceStatus {
     /// When `state` last changed, RFC 3339 UTC.
     pub since: String,
     /// Why the service cannot run: `binary_not_found { tool }` for an nginx
-    /// that is not installed while sites exist.
+    /// that is not installed while projects are enabled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<ErrorBody>,
     /// Such as `port_in_use` when nginx could not get its preferred port.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<Warning>,
+    /// The enabled projects that need the service.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub used_by: Vec<String>,
 }
 
 /// A notice that never blocks anything, such as an old PHP branch.
@@ -378,13 +557,19 @@ pub enum WarningCode {
     PhpEndOfLife,
     /// `paths`: folders the user placed under `bin/`, left on disk.
     ManualFoldersKept,
-    /// `slot`: sites use a version that is not installed.
+    /// `slot`: enabled projects use a version that is not installed.
     SlotNotInstalled,
     /// `slot`: neither the newest stable nor the newest mainline nginx.
     NginxUnsupported,
     /// `port`, `pid`, and `process` (`httpd.exe`, `System` for http.sys) when
     /// it could be read: another program holds the port nginx wanted.
     PortInUse,
+    /// `domain`: `.dev` and `.app` only open over HTTPS in browsers.
+    DomainForcesHttps,
+    /// `domain`: `.local` is looked up with multicast DNS first.
+    DomainMdns,
+    /// `domain`: its top-level domain may exist on the internet.
+    DomainMayBePublic,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -412,7 +597,7 @@ pub struct SlotInfo {
     pub previous: Option<PreviousInfo>,
     pub patches: Vec<PatchInfo>,
     pub hold: bool,
-    /// The sites that use the slot.
+    /// The projects that use the slot.
     pub used_by: Vec<String>,
     pub warnings: Vec<Warning>,
 }
@@ -559,6 +744,10 @@ pub enum Event {
         to: String,
         service: String,
     },
+    /// A project was added, changed or removed, by a call or a reload.
+    ProjectChanged {
+        id: String,
+    },
 }
 
 impl Event {
@@ -572,6 +761,7 @@ impl Event {
             | Event::DownloadProgress { .. }
             | Event::SlotUpdated { .. }
             | Event::SlotUpdateRolledBack { .. } => Some(Topic::Slots),
+            Event::ProjectChanged { .. } => Some(Topic::Projects),
             Event::EventsDropped { .. } => None,
         }
     }
@@ -620,7 +810,7 @@ pub enum ErrorCode {
     ConfigInvalid,
     /// `tool`, `slot`.
     SlotNotFound,
-    /// `tool`, `slot`, `sites`: sites still use it.
+    /// `tool`, `slot`, `projects`: projects still use it.
     SlotInUse,
     /// `tool`, `slot`: `hold = true` in app.toml.
     SlotOnHold,
@@ -645,6 +835,17 @@ pub enum ErrorCode {
     /// `tool`, `slot`, `from`, `to`, `service`: an update failed its health
     /// check and the old patch is active again.
     SlotUpdateRolledBack,
+    /// `field`, `value`, `reason` (`characters`, `not_absolute`,
+    /// `dot_segment`, `not_found`, `outside_path`).
+    PathNotAllowed,
+    /// `domain`.
+    DomainInvalid,
+    /// `domain`, `project`: the project that has it.
+    DomainInUse,
+    /// `id`.
+    ProjectNotFound,
+    /// `id`.
+    ProjectExists,
     InternalError,
 }
 
@@ -953,6 +1154,7 @@ mod tests {
             since: "2026-11-30T00:00:00.000Z".into(),
             error: None,
             warnings: Vec::new(),
+            used_by: Vec::new(),
         }
     }
 
@@ -1047,6 +1249,74 @@ mod tests {
         assert_eq!(
             pipe_name("S-1-5-21-1-2-3-1001"),
             r"\\.\pipe\ochre-agent-S-1-5-21-1-2-3-1001"
+        );
+    }
+
+    #[test]
+    fn project_calls_round_trip() {
+        round_trip(
+            Call::ProjectList,
+            r#"{"id":7,"method":"project.list","params":{}}"#,
+        );
+        round_trip(
+            Call::ProjectSuggest(PathParams {
+                path: "E:/www/shop".into(),
+            }),
+            r#"{"id":7,"method":"project.suggest","params":{"path":"E:/www/shop"}}"#,
+        );
+        round_trip(
+            Call::ProjectAdd(ProjectRecord {
+                id: "shop".into(),
+                name: Some("Shop".into()),
+                group: None,
+                path: "E:/www/shop".into(),
+                preset: "laravel".into(),
+                docroot: Some("public".into()),
+                php: Some("8.4".into()),
+                domains: vec!["shop.test".into()],
+                tls: true,
+                enabled: true,
+                local_port: None,
+                proxy_port: None,
+                ejected: false,
+            }),
+            r#"{"id":7,"method":"project.add","params":{"id":"shop","name":"Shop","path":"E:/www/shop","preset":"laravel","docroot":"public","php":"8.4","domains":["shop.test"],"tls":true,"enabled":true,"ejected":false}}"#,
+        );
+        round_trip(
+            Call::ProjectUpdate(ProjectUpdate {
+                id: "shop".into(),
+                php: Some(None),
+                preset: Some("static".into()),
+                ..ProjectUpdate::default()
+            }),
+            r#"{"id":7,"method":"project.update","params":{"id":"shop","preset":"static","php":null}}"#,
+        );
+        round_trip(
+            Call::ProjectDisable(ProjectId { id: "shop".into() }),
+            r#"{"id":7,"method":"project.disable","params":{"id":"shop"}}"#,
+        );
+        let minimal = Request::parse(
+            r#"{"id":1,"method":"project.add","params":{"id":"a","path":"D:/a","preset":"static"}}"#,
+        )
+        .unwrap();
+        let Call::ProjectAdd(record) = minimal.call else {
+            panic!("not an add");
+        };
+        assert!(record.tls && record.enabled && !record.ejected);
+        assert_eq!(record.domains, Vec::<String>::new());
+        let event = Event::ProjectChanged { id: "shop".into() };
+        assert_eq!(event.topic(), Some(Topic::Projects));
+        assert_eq!(
+            serde_json::to_value(&event).unwrap(),
+            json!({"event": "project_changed", "params": {"id": "shop"}})
+        );
+        assert_eq!(
+            serde_json::to_value(ErrorCode::PathNotAllowed).unwrap(),
+            "path_not_allowed"
+        );
+        assert_eq!(
+            serde_json::to_value(WarningCode::DomainMayBePublic).unwrap(),
+            "domain_may_be_public"
         );
     }
 

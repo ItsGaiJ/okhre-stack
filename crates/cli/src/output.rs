@@ -5,8 +5,9 @@
 use std::time::{Duration, SystemTime};
 
 use ochre_proto::{
-    Available, ErrorBody, ErrorCode, Rescanned, ServiceState, ServiceStatus, SlotInstalled,
-    SlotList, SlotRemoved, SlotRolledBack, SlotUpdated, Tool, Warning, WarningCode,
+    Available, ErrorBody, ErrorCode, ProjectInfo, ProjectState, Rescanned, ServiceState,
+    ServiceStatus, SlotInstalled, SlotList, SlotRemoved, SlotRolledBack, SlotUpdated, Tool,
+    Warning, WarningCode,
 };
 use serde_json::{Map, Value};
 
@@ -76,6 +77,11 @@ pub fn describe(error: &ErrorBody) -> String {
             param("service"),
             param("tried")
         ),
+        ErrorCode::NginxConfigInvalid if has("template") => format!(
+            "{} cannot be rendered, so nothing changed: {}",
+            param("template"),
+            param("output")
+        ),
         ErrorCode::NginxConfigInvalid => format!(
             "nginx rejected the new configuration; the running one is unchanged.\n{}",
             param("output")
@@ -94,10 +100,10 @@ pub fn describe(error: &ErrorBody) -> String {
         ErrorCode::AgentAlreadyRunning => "the agent is already running".to_owned(),
         ErrorCode::SlotNotFound => format!("{} {} is not installed", tool(), param("slot")),
         ErrorCode::SlotInUse => format!(
-            "{} {} is used by these sites: {}",
+            "{} {} is used by these projects: {}",
             tool(),
             param("slot"),
-            param("sites")
+            param("projects")
         ),
         ErrorCode::SlotOnHold => format!(
             "{} {} is on hold: remove hold = true from its section in app.toml to update it",
@@ -174,6 +180,37 @@ pub fn describe(error: &ErrorBody) -> String {
             param("service"),
             param("from")
         ),
+        ErrorCode::PathNotAllowed => {
+            let (field, value) = (param("field"), param("value"));
+            match param("reason").as_str() {
+                "characters" => format!(
+                    "{field} '{value}' contains a character nginx would read as syntax: $ ; {{ }} \" ' # or a control character. Rename the folder"
+                ),
+                "not_absolute" => format!(
+                    "{field} '{value}' must be a full path starting with a drive, like D:/work/shop"
+                ),
+                "dot_segment" => format!("{field} '{value}' must not contain . or .. folders"),
+                "not_found" => format!("{value} is not an existing folder"),
+                "outside_path" => {
+                    format!("{field} '{value}' must be a folder inside the project, like public")
+                }
+                _ => format!("{field} '{value}' is not allowed"),
+            }
+        }
+        ErrorCode::DomainInvalid => format!(
+            "'{}' cannot be a project domain: use a-z, 0-9 and '-' in at least two parts, like shop.test (not localhost or an IP address)",
+            param("domain")
+        ),
+        ErrorCode::DomainInUse => format!(
+            "{} already belongs to the project {}",
+            param("domain"),
+            param("project")
+        ),
+        ErrorCode::ProjectNotFound => format!("no project named '{}'", param("id")),
+        ErrorCode::ProjectExists => format!(
+            "a project named '{}' already exists: choose another with --id",
+            param("id")
+        ),
         ErrorCode::InternalError => format!("the agent failed: {}", param("detail")),
     }
 }
@@ -193,6 +230,7 @@ fn config_problem(error: &ErrorBody, param: &dyn Fn(&str) -> String) -> String {
         "unknown_key" => format!("unknown key '{key}'"),
         "missing_key" => format!("missing key '{key}'"),
         "invalid_value" if has("key") => format!("invalid value for '{key}'"),
+        "key_removed" if key == "site" => "[[site]] is no longer used: each project has its own file in etc\\projects (ochre project add <folder>); remove the [[site]] sections".to_owned(),
         "key_removed" => format!(
             "'{key}' is no longer used, since Ochre installs PHP and nginx itself (ochre php install, ochre nginx install); remove it"
         ),
@@ -289,6 +327,14 @@ pub fn status_table(services: &[ServiceStatus], now: SystemTime) -> String {
     }
     let mut out = table(&rows);
     for status in services {
+        if status.state != ServiceState::Running && !status.used_by.is_empty() {
+            out.push_str(&format!(
+                "{} is {} but these projects need it: {}\n",
+                status.service,
+                state_name(status.state),
+                status.used_by.join(", ")
+            ));
+        }
         if let Some(error) = &status.error {
             out.push_str(&format!("{}: {}\n", status.service, describe(error)));
         }
@@ -321,7 +367,7 @@ pub fn describe_warning(warning: &Warning) -> String {
             param("paths")
         ),
         WarningCode::SlotNotInstalled => format!(
-            "PHP {0} is used by a site but not installed: ochre php install {0}",
+            "PHP {0} is used by an enabled project but not installed: ochre php install {0}",
             param("slot")
         ),
         WarningCode::NginxUnsupported => format!(
@@ -342,7 +388,140 @@ pub fn describe_warning(warning: &Warning) -> String {
                 param("port")
             )
         }
+        WarningCode::DomainForcesHttps => format!(
+            "{}: browsers open .dev and .app domains over HTTPS only",
+            param("domain")
+        ),
+        WarningCode::DomainMdns => format!(
+            "{}: .local names are first looked up on the network (mDNS), which can make them slow",
+            param("domain")
+        ),
+        WarningCode::DomainMayBePublic => format!(
+            "{}: this top-level domain may exist on the internet; .test never does",
+            param("domain")
+        ),
     }
+}
+
+fn project_state(state: ProjectState) -> &'static str {
+    match state {
+        ProjectState::Enabled => "enabled",
+        ProjectState::Disabled => "disabled",
+        ProjectState::Invalid => "invalid",
+    }
+}
+
+pub fn project_urls(info: &ProjectInfo) -> String {
+    info.urls.iter().map(|url| format!("  {url}\n")).collect()
+}
+
+pub fn project_added(info: &ProjectInfo) -> String {
+    let mut out = format!("Added {}", info.id);
+    if let Some(project) = &info.project {
+        out.push_str(&format!(" ({}", project.preset));
+        if let Some(php) = &project.php {
+            out.push_str(&format!(", PHP {php}"));
+        }
+        out.push(')');
+    }
+    out.push_str(":\n");
+    out.push_str(&project_urls(info));
+    if let Some(error) = &info.error {
+        out.push_str(&format!("{}: {}\n", info.id, describe(error)));
+    }
+    out.push_str(&warning_lines(&info.warnings));
+    out
+}
+
+pub fn project_list(projects: &[ProjectInfo]) -> String {
+    if projects.is_empty() {
+        return "No project yet. Add one with: ochre project add <folder>\n".to_owned();
+    }
+    let mut rows = vec![header(&["ID", "STATE", "PRESET", "PHP", "URL", "PATH"])];
+    for info in projects {
+        let project = info.project.as_ref();
+        let field = |value: Option<String>| value.unwrap_or_else(|| "-".to_owned());
+        rows.push(vec![
+            info.id.clone(),
+            project_state(info.state).to_owned(),
+            field(project.map(|p| p.preset.clone())),
+            field(project.and_then(|p| p.php.clone())),
+            field(info.urls.first().cloned()),
+            field(project.map(|p| p.path.clone())),
+        ]);
+    }
+    let mut out = table(&rows);
+    for info in projects {
+        if let Some(error) = &info.error {
+            out.push_str(&format!("{}: {}\n", info.id, describe(error)));
+        }
+        for warning in &info.warnings {
+            out.push_str(&format!(
+                "warning: {}: {}\n",
+                info.id,
+                describe_warning(warning)
+            ));
+        }
+    }
+    out
+}
+
+pub fn project_details(info: &ProjectInfo) -> String {
+    let mut rows: Vec<Vec<String>> = vec![
+        vec!["id".to_owned(), info.id.clone()],
+        vec!["state".to_owned(), project_state(info.state).to_owned()],
+    ];
+    if let Some(project) = &info.project {
+        let mut line = |key: &str, value: String| rows.push(vec![key.to_owned(), value]);
+        line("name", project.name.clone().unwrap_or_default());
+        line("group", info.group_name.clone().unwrap_or_default());
+        line("path", project.path.clone());
+        line("preset", project.preset.clone());
+        let docroot = project.docroot.clone().unwrap_or_default();
+        line(
+            "docroot",
+            if docroot.is_empty() {
+                "(the project folder)".to_owned()
+            } else {
+                docroot
+            },
+        );
+        line("php", project.php.clone().unwrap_or_else(|| "-".to_owned()));
+        line(
+            "domains",
+            if project.domains.is_empty() {
+                "-".to_owned()
+            } else {
+                project.domains.join(", ")
+            },
+        );
+        line("tls", project.tls.to_string());
+        line(
+            "local port",
+            project
+                .local_port
+                .map_or_else(|| "-".to_owned(), |port| port.to_string()),
+        );
+        if let Some(port) = project.proxy_port {
+            line("proxy port", port.to_string());
+        }
+        if project.ejected {
+            line(
+                "nginx",
+                format!("ejected: etc\\projects\\{}.nginx.conf", info.id),
+            );
+        }
+    }
+    let mut out = table(&rows);
+    if !info.urls.is_empty() {
+        out.push_str("urls\n");
+        out.push_str(&project_urls(info));
+    }
+    if let Some(error) = &info.error {
+        out.push_str(&format!("error: {}\n", describe(error)));
+    }
+    out.push_str(&warning_lines(&info.warnings));
+    out
 }
 
 pub fn warning_lines(warnings: &[Warning]) -> String {
@@ -630,6 +809,7 @@ mod tests {
             since: "2026-11-30T00:00:00.000Z".into(),
             error: None,
             warnings: Vec::new(),
+            used_by: Vec::new(),
         }
     }
 
@@ -652,14 +832,47 @@ mod tests {
     }
 
     #[test]
+    fn project_errors_say_what_to_change() {
+        let error = ErrorBody::new(ErrorCode::PathNotAllowed)
+            .with("field", "path")
+            .with("value", "D:/work/$shop")
+            .with("reason", "characters");
+        assert!(describe(&error).starts_with("path 'D:/work/$shop' contains a character nginx"));
+        let error = ErrorBody::new(ErrorCode::DomainInUse)
+            .with("domain", "shop.test")
+            .with("project", "shop");
+        assert_eq!(
+            describe(&error),
+            "shop.test already belongs to the project shop"
+        );
+        let error = ErrorBody::new(ErrorCode::ConfigInvalid)
+            .with("file", "app.toml")
+            .with("reason", "key_removed")
+            .with("key", "site")
+            .with("line", 4);
+        assert!(describe(&error).starts_with("app.toml, line 4: [[site]] is no longer used"));
+    }
+
+    #[test]
+    fn a_stopped_pool_names_the_projects_that_need_it() {
+        let mut member = status("php84-1", ServiceState::Stopped, None);
+        member.used_by = vec!["blog".into(), "shop".into()];
+        let table = status_table(&[member], SystemTime::now());
+        assert!(table.ends_with(
+            "php84-1 is stopped but these projects need it: blog, shop
+"
+        ));
+    }
+
+    #[test]
     fn slot_errors_name_the_version() {
         let error = ErrorBody::new(ErrorCode::SlotInUse)
             .with("tool", "php")
             .with("slot", "8.4")
-            .with("sites", vec!["blog", "shop"]);
+            .with("projects", vec!["blog", "shop"]);
         assert_eq!(
             describe(&error),
-            "PHP 8.4 is used by these sites: blog, shop"
+            "PHP 8.4 is used by these projects: blog, shop"
         );
         let error = ErrorBody::new(ErrorCode::DownloadFailed)
             .with("url", "https://downloads.php.net/x.zip")

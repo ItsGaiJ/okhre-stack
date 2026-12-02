@@ -11,6 +11,7 @@ pub mod nginx;
 pub mod php_ini;
 pub mod plan;
 pub mod ports;
+pub mod project;
 pub mod provider;
 pub mod service;
 pub mod slots;

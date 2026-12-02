@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::{AppConfig, PhpPool};
 use crate::layout::{Layout, forward_slashes};
+use crate::project::Project;
 use crate::service::{ServiceKind, ServiceSpec};
 use crate::slots::{SlotKey, Slots, Tool};
 use crate::version::Slot;
@@ -16,12 +17,29 @@ pub fn php_member_name(slot: Slot, instance: u8) -> String {
     format!("{}-{instance}", slot.php_group())
 }
 
-/// The pools to run: one per PHP slot a site uses, from the slot's active
-/// patch. Slots that are not installed come back in `missing`.
-pub fn php_pools(layout: &Layout, config: &AppConfig, slots: &Slots) -> (Vec<PhpPool>, Vec<Slot>) {
+/// The PHP slots the enabled projects use, each once, in order.
+pub fn php_slots(projects: &[Project]) -> Vec<Slot> {
+    let mut slots: Vec<Slot> = projects
+        .iter()
+        .filter(|project| project.enabled)
+        .filter_map(|project| project.php)
+        .collect();
+    slots.sort();
+    slots.dedup();
+    slots
+}
+
+/// The pools to run: one per slot in `wanted`, from the slot's active patch.
+/// Slots that are not installed come back in `missing`.
+pub fn php_pools(
+    layout: &Layout,
+    config: &AppConfig,
+    slots: &Slots,
+    wanted: &[Slot],
+) -> (Vec<PhpPool>, Vec<Slot>) {
     let mut pools = Vec::new();
     let mut missing = Vec::new();
-    for slot in config.php_slots() {
+    for &slot in wanted {
         let key = SlotKey {
             tool: Tool::Php,
             slot,
@@ -227,21 +245,45 @@ mod tests {
         );
     }
 
+    fn project(id: &str, php: Option<&str>, enabled: bool) -> Project {
+        Project {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            group: None,
+            path: "D:/w".to_owned(),
+            preset: if php.is_some() { "php" } else { "static" }.to_owned(),
+            docroot: String::new(),
+            php: php.map(|text| text.parse().unwrap()),
+            domains: Vec::new(),
+            tls: false,
+            enabled,
+            local_port: None,
+            proxy_port: None,
+            ejected: false,
+        }
+    }
+
     #[test]
-    fn pools_come_from_the_sites_and_the_active_patches() {
-        let config = AppConfig::parse(
-            "[php.\"8.4\"]\ninstances = 2\n\
-             [[site]]\nname = \"a\"\nroot = \"w\"\ndomain = \"a.test\"\nphp = \"8.4\"\n\
-             [[site]]\nname = \"b\"\nroot = \"w\"\ndomain = \"b.test\"\nphp = \"8.3\"\n\
-             [[site]]\nname = \"c\"\nroot = \"w\"\ndomain = \"c.test\"\nphp = \"8.4\"\n",
-        )
-        .unwrap();
+    fn pools_come_from_the_enabled_projects_and_the_active_patches() {
+        let config = AppConfig::parse("[php.\"8.4\"]\ninstances = 2\n").unwrap();
+        let projects = [
+            project("a", Some("8.4"), true),
+            project("b", Some("8.3"), true),
+            project("c", Some("8.4"), true),
+            project("d", Some("8.2"), false),
+            project("e", None, true),
+        ];
+        let wanted = php_slots(&projects);
+        assert_eq!(
+            wanted,
+            [Slot { major: 8, minor: 3 }, Slot { major: 8, minor: 4 }]
+        );
         let mut slots = Slots::default();
         let version = "8.4.28".parse().unwrap();
         slots
             .register(Tool::Php, version, Patch::manual("8.4.28", version))
             .unwrap();
-        let (pools, missing) = php_pools(&layout(), &config, &slots);
+        let (pools, missing) = php_pools(&layout(), &config, &slots, &wanted);
         assert_eq!(pools.len(), 1);
         assert_eq!(pools[0].instances, 2);
         assert_eq!(

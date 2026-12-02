@@ -5,6 +5,7 @@
 
 mod client;
 mod output;
+mod projects;
 mod slots;
 
 use std::path::PathBuf;
@@ -51,7 +52,7 @@ enum Command {
     Stop { name: String },
     /// Restart a service, a group (php84) or all
     Restart { name: String },
-    /// Re-read etc/app.toml and apply it
+    /// Re-read etc/app.toml and the project files and apply them
     Reload,
     /// Show the last lines of a service's log
     Logs {
@@ -72,6 +73,9 @@ enum Command {
     /// Install, update and remove nginx versions
     #[command(subcommand)]
     Nginx(slots::SlotCommand),
+    /// Add, show and change projects
+    #[command(subcommand)]
+    Project(projects::ProjectCommand),
     /// Register the builds placed under bin/ by hand
     Rescan {
         /// Print the agent's raw result as JSON
@@ -222,6 +226,7 @@ async fn run(command: Command) -> Result<ExitCode, Failure> {
         } => logs(service, lines, follow, json).await,
         Command::Php(command) => slots::run(Tool::Php, command).await,
         Command::Nginx(command) => slots::run(Tool::Nginx, command).await,
+        Command::Project(command) => projects::run(command).await,
         Command::Rescan { json } => slots::rescan(json).await,
     }
 }

@@ -91,7 +91,7 @@ fn write_ochre_ini(layout: &Layout, pool: &PhpPool) -> anyhow::Result<()> {
 }
 
 /// Through a `.tmp` file, so a crash never leaves half a file.
-fn write_atomically(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+pub fn write_atomically(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = std::path::PathBuf::from(tmp);

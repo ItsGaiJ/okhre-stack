@@ -110,6 +110,29 @@ impl Layout {
     /// replaces `etc/nginx`, which is then kept as `etc/nginx.prev`.
     pub const NGINX_STAGING_CONF_REL: &str = "etc/nginx.staging/nginx.conf";
 
+    pub fn projects_dir(&self) -> PathBuf {
+        self.root.join("etc").join("projects")
+    }
+
+    pub fn project_file(&self, id: &str) -> PathBuf {
+        self.projects_dir().join(format!("{id}.toml"))
+    }
+
+    /// The project's nginx snippets, edited by the user.
+    pub fn project_snippets_dir(&self, id: &str) -> PathBuf {
+        self.projects_dir().join(format!("{id}.d"))
+    }
+
+    /// An ejected project's server blocks, used as they are.
+    pub fn project_ejected_conf(&self, id: &str) -> PathBuf {
+        self.projects_dir().join(format!("{id}.nginx.conf"))
+    }
+
+    /// User presets, `<name>.conf.j2`.
+    pub fn templates_dir(&self) -> PathBuf {
+        self.root.join("etc").join("templates")
+    }
+
     pub fn nginx_conf_dir(&self) -> PathBuf {
         self.root.join("etc").join("nginx")
     }
@@ -128,6 +151,7 @@ impl Layout {
             "bin/php",
             "bin/nginx",
             "etc",
+            "etc/projects",
             "data",
             "downloads",
             "logs/nginx",

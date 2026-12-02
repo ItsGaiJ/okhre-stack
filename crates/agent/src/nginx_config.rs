@@ -47,9 +47,9 @@ pub async fn apply(
         }
         std::fs::write(&path, &file.text).map_err(|source| io_error(&path, source))?;
     }
-    // nginx includes `upstreams/*.conf` and `sites/*.conf`; keep both folders
-    // even when empty so the includes always resolve.
-    for dir in ["upstreams", "sites"] {
+    // nginx includes `upstreams/*.conf` and `projects/*.conf`; keep both
+    // folders even when empty so the includes always resolve.
+    for dir in ["upstreams", "projects"] {
         let path = staging.join(dir);
         std::fs::create_dir_all(&path).map_err(|source| io_error(&path, source))?;
     }

@@ -13,6 +13,7 @@ use anyhow::Context;
 use ochre_core::config::AppConfig;
 use ochre_core::layout::Layout;
 use ochre_core::plan;
+use ochre_core::project::Project;
 use ochre_core::provider::nginx::NginxProvider;
 use ochre_core::provider::php::PhpProvider;
 use ochre_core::provider::{
@@ -120,24 +121,29 @@ fn parse_key(tool: proto::Tool, slot: &str) -> Result<SlotKey, AgentError> {
     })
 }
 
-/// A PHP slot serves the sites that name it; the nginx slot that runs
-/// serves them all.
-fn sites_using(config: &AppConfig, slots: &Slots, key: SlotKey) -> Vec<String> {
-    config
-        .sites
+/// A PHP slot serves the enabled projects that name it; the nginx slot that
+/// runs serves them all.
+fn projects_using(
+    config: &AppConfig,
+    projects: &[Project],
+    slots: &Slots,
+    key: SlotKey,
+) -> Vec<String> {
+    projects
         .iter()
-        .filter(|site| match key.tool {
-            Tool::Php => site.php == key.slot,
+        .filter(|project| project.enabled)
+        .filter(|project| match key.tool {
+            Tool::Php => project.php == Some(key.slot),
             Tool::Nginx => plan::nginx_slot(config, slots) == Some(key.slot),
         })
-        .map(|site| site.name.clone())
+        .map(|project| project.id.clone())
         .collect()
 }
 
 /// Whether the slot runs: its pool, or the nginx that runs.
-fn runs(config: &AppConfig, slots: &Slots, key: SlotKey) -> bool {
+fn runs(config: &AppConfig, projects: &[Project], slots: &Slots, key: SlotKey) -> bool {
     match key.tool {
-        Tool::Php => !sites_using(config, slots, key).is_empty(),
+        Tool::Php => !projects_using(config, projects, slots, key).is_empty(),
         Tool::Nginx => plan::nginx_slot(config, slots) == Some(key.slot),
     }
 }
@@ -390,25 +396,47 @@ impl Installer {
     }
 
     async fn used(&self, key: SlotKey) -> bool {
-        runs(&self.supervisor.config().await, &self.store.snapshot(), key)
+        runs(
+            &self.supervisor.config().await,
+            &self.supervisor.projects().await,
+            &self.store.snapshot(),
+            key,
+        )
     }
 
     pub async fn list(&self, tool: proto::Tool) -> anyhow::Result<proto::SlotList> {
         let tool = core_tool(tool);
         let config = self.supervisor.config().await;
+        let projects = self.supervisor.projects().await;
         let slots = self.store.snapshot();
         let support = self.support().get(&tool).cloned().unwrap_or_default();
         let mut infos: Vec<proto::SlotInfo> = slots
             .0
             .iter()
             .filter(|(key, _)| key.tool == tool)
-            .map(|(key, record)| slot_info(*key, record, &config, &slots, support.get(&key.slot)))
+            .map(|(key, record)| {
+                slot_info(
+                    *key,
+                    record,
+                    &config,
+                    &projects,
+                    &slots,
+                    support.get(&key.slot),
+                )
+            })
             .collect();
         if tool == Tool::Php {
-            for slot in config.php_slots() {
+            for slot in plan::php_slots(&projects) {
                 let key = SlotKey { tool, slot };
                 if slots.active_folder(key).is_none() {
-                    let mut info = slot_info(key, &SlotRecord::default(), &config, &slots, None);
+                    let mut info = slot_info(
+                        key,
+                        &SlotRecord::default(),
+                        &config,
+                        &projects,
+                        &slots,
+                        None,
+                    );
                     info.warnings.push(
                         Warning::new(WarningCode::SlotNotInstalled).with("slot", slot.to_string()),
                     );
@@ -642,23 +670,28 @@ impl Installer {
         })
     }
 
-    /// Refused while a site uses the slot. Manual folders stay on disk, so the
+    /// Refused while an enabled project uses the slot. Manual folders stay on disk, so the
     /// next rescan registers them again unless the user deletes them.
     pub async fn remove(&self, params: proto::SlotParams) -> anyhow::Result<proto::SlotRemoved> {
         let key = parse_key(params.tool, &params.slot)?;
         let _busy = self.busy.lock().await;
-        let sites = sites_using(&self.supervisor.config().await, &self.store.snapshot(), key);
-        if !sites.is_empty() {
+        let projects = projects_using(
+            &self.supervisor.config().await,
+            &self.supervisor.projects().await,
+            &self.store.snapshot(),
+            key,
+        );
+        if !projects.is_empty() {
             return Err(AgentError::SlotInUse {
                 tool: key.tool,
                 slot: key.slot,
-                sites,
+                projects,
             }
             .into());
         }
         let running = self.used(key).await;
         let removed = self.store.change(|slots| slots.remove(key))?;
-        // An nginx that runs without sites is stopped first: its folder
+        // An nginx that runs without projects is stopped first: its folder
         // cannot be deleted while nginx.exe runs from it.
         if running && let Err(err) = self.supervisor.reapply().await {
             tracing::warn!(slot = %key, "{err:#}");
@@ -874,6 +907,7 @@ fn slot_info(
     key: SlotKey,
     record: &SlotRecord,
     config: &AppConfig,
+    projects: &[Project],
     slots: &Slots,
     support: Option<&Support>,
 ) -> proto::SlotInfo {
@@ -906,7 +940,7 @@ fn slot_info(
             })
             .collect(),
         hold: key.tool == Tool::Php && config.php_settings(key.slot).hold,
-        used_by: sites_using(config, slots, key),
+        used_by: projects_using(config, projects, slots, key),
         warnings: support_warning(key.slot, support).into_iter().collect(),
     }
 }

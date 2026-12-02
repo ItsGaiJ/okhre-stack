@@ -1,0 +1,5 @@
+{# SPDX-License-Identifier: GPL-3.0-or-later #}
+    listen  {{ listener.address }};
+{% if listener.server_name %}
+    server_name  {{ listener.server_name }};
+{% endif %}

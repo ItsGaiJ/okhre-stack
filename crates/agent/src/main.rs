@@ -9,6 +9,7 @@ mod logs;
 mod nginx_config;
 mod ports;
 mod process;
+mod projects;
 mod server;
 mod service;
 mod setup;
@@ -32,6 +33,7 @@ use tracing_subscriber::util::SubscriberInitExt;
 use crate::error::error_body;
 use crate::installer::{Installer, SlotStore};
 use crate::process::{Containment, Spawner};
+use crate::projects::Projects;
 use crate::server::Api;
 use crate::supervisor::{ALL, Desired, Preflight, Supervisor};
 
@@ -116,7 +118,9 @@ async fn run(layout: Layout) -> anyhow::Result<()> {
     installer::clean_up(&layout, &store);
     let rescanned = installer::rescan(&layout, spawner, &store).await;
 
-    let desired = Desired::new(&layout, &config, &store.snapshot());
+    let entries = projects::load(&layout).await?;
+    let valid = projects::valid_projects(&entries);
+    let desired = Desired::new(&layout, &config, &store.snapshot(), &valid);
     setup::prepare(&layout, &desired.pools)?;
     let preflight = Preflight::default();
     preflight
@@ -126,6 +130,7 @@ async fn run(layout: Layout) -> anyhow::Result<()> {
         Supervisor::build(
             layout.clone(),
             config,
+            valid,
             desired,
             &loaded.ports,
             spawner,
@@ -138,15 +143,21 @@ async fn run(layout: Layout) -> anyhow::Result<()> {
     let installer = Arc::new(Installer::new(
         layout.clone(),
         spawner,
-        store,
+        store.clone(),
         supervisor.clone(),
         rescanned.unidentified,
+    ));
+    let projects = Arc::new(Projects::new(
+        layout.clone(),
+        supervisor.clone(),
+        store,
+        entries,
     ));
     let shutdown = Arc::new(Notify::new());
     let api = Arc::new(Api {
         supervisor: supervisor.clone(),
         installer,
-        layout,
+        projects,
         shutdown: shutdown.clone(),
     });
     tracing::info!(pipe = %pipe_name, "serving clients");

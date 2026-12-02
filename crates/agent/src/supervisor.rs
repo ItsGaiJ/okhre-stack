@@ -6,12 +6,13 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, anyhow};
-use ochre_core::config::{AppConfig, PhpPool, Site};
+use ochre_core::config::{AppConfig, PhpPool};
 use ochre_core::layout::Layout;
 use ochre_core::lifecycle::READY_TIMEOUT;
-use ochre_core::nginx::{self, ConfFile, Upstream};
+use ochre_core::nginx::{ConfFile, Renderer, Served, Upstream};
 use ochre_core::plan;
 use ochre_core::ports::{band_candidates, http_candidates, php_pool_port};
+use ochre_core::project::Project;
 use ochre_core::service::ServiceKind;
 use ochre_core::slots::{Slots, Tool};
 use ochre_core::time::rfc3339;
@@ -23,6 +24,7 @@ use crate::error::AgentError;
 use crate::events::{Event, EventSender, ServiceState, Snapshot};
 use crate::installer::SlotStore;
 use crate::process::Spawner;
+use crate::projects::{read_ejected, snippets, user_presets};
 use crate::service::{GracefulStop, ServiceContext, ServiceError, ServiceHandle, spawn_service};
 use crate::state::{StateSender, StateUpdate};
 use crate::{nginx_config, ports, setup};
@@ -43,15 +45,17 @@ pub struct Supervisor {
     preflight: Preflight,
     slots: SlotStore,
     /// The `binary_not_found` row shown in place of nginx when no nginx slot
-    /// is installed and sites exist.
+    /// is installed and projects are enabled.
     missing_nginx: Mutex<Option<Snapshot>>,
 }
 
 /// What the running services were built from.
 struct Current {
     config: AppConfig,
+    /// Every valid project, enabled or not.
+    projects: Vec<Project>,
     pools: BTreeMap<Slot, PhpPool>,
-    sites: Vec<Site>,
+    served: Vec<Project>,
     /// None when no nginx slot is installed.
     nginx: Option<NginxRun>,
     member_ports: BTreeMap<String, u16>,
@@ -71,33 +75,51 @@ struct NginxInputs<'a> {
     config: &'a AppConfig,
     pools: &'a [PhpPool],
     member_ports: &'a BTreeMap<String, u16>,
-    sites: &'a [Site],
+    served: &'a [Project],
+    /// A project is enabled, so nginx should run.
+    wanted: bool,
 }
 
-/// What a config and the installed slots ask to run.
+/// What a config, the projects and the installed slots ask to run.
 pub struct Desired {
+    /// One per PHP version an enabled project uses.
     pub pools: Vec<PhpPool>,
-    /// Sites whose PHP slot is not installed are not served.
-    pub sites: Vec<Site>,
+    /// The enabled projects, less those whose PHP version is not installed.
+    pub served: Vec<Project>,
+    pub wanted: bool,
+    /// None when no project is enabled or no nginx is installed.
     pub nginx_dir: Option<PathBuf>,
+    /// The enabled projects of each PHP version.
+    pub used_by: BTreeMap<Slot, Vec<String>>,
 }
 
 impl Desired {
-    pub fn new(layout: &Layout, config: &AppConfig, slots: &Slots) -> Self {
-        let (pools, missing) = plan::php_pools(layout, config, slots);
+    pub fn new(layout: &Layout, config: &AppConfig, slots: &Slots, projects: &[Project]) -> Self {
+        let (pools, missing) = plan::php_pools(layout, config, slots, &plan::php_slots(projects));
         for slot in &missing {
-            tracing::warn!(%slot, "slot_not_installed: its sites are not served");
+            tracing::warn!(%slot, "slot_not_installed: its projects are not served");
         }
-        let sites = config
-            .sites
+        let enabled: Vec<&Project> = projects.iter().filter(|p| p.enabled).collect();
+        let mut used_by: BTreeMap<Slot, Vec<String>> = BTreeMap::new();
+        for project in &enabled {
+            if let Some(slot) = project.php {
+                used_by.entry(slot).or_default().push(project.id.clone());
+            }
+        }
+        let served = enabled
             .iter()
-            .filter(|site| !missing.contains(&site.php))
-            .cloned()
+            .filter(|p| p.php.is_none_or(|slot| !missing.contains(&slot)))
+            .map(|p| (*p).clone())
             .collect();
+        let wanted = !enabled.is_empty();
         Desired {
             pools,
-            sites,
-            nginx_dir: plan::nginx_dir(layout, config, slots),
+            served,
+            wanted,
+            nginx_dir: wanted
+                .then(|| plan::nginx_dir(layout, config, slots))
+                .flatten(),
+            used_by,
         }
     }
 }
@@ -109,6 +131,7 @@ impl Supervisor {
     pub async fn build(
         layout: Layout,
         config: AppConfig,
+        projects: Vec<Project>,
         desired: Desired,
         stored: &HashMap<String, u16>,
         spawner: Spawner,
@@ -141,8 +164,9 @@ impl Supervisor {
             services: Mutex::new(services),
             current: tokio::sync::Mutex::new(Current {
                 config,
+                projects,
                 pools: BTreeMap::new(),
-                sites: Vec::new(),
+                served: Vec::new(),
                 nginx: None,
                 member_ports,
             }),
@@ -156,17 +180,21 @@ impl Supervisor {
                 config: &current.config,
                 pools: &desired.pools,
                 member_ports: &current.member_ports,
-                sites: &desired.sites,
+                served: &desired.served,
+                wanted: desired.wanted,
             };
-            let placed = supervisor.place_nginx(desired.nginx_dir, &inputs).await?;
+            let placed = supervisor
+                .place_nginx(desired.nginx_dir, &inputs, true)
+                .await?;
             current.nginx = placed;
             current.pools = desired
                 .pools
                 .into_iter()
                 .map(|pool| (pool.slot, pool))
                 .collect();
-            current.sites = desired.sites;
+            current.served = desired.served;
         }
+        supervisor.publish_used_by(&desired.used_by).await;
         Ok(supervisor)
     }
 
@@ -204,6 +232,59 @@ impl Supervisor {
     /// The config the running services were built from.
     pub async fn config(&self) -> AppConfig {
         self.current.lock().await.config.clone()
+    }
+
+    /// The valid projects, enabled or not.
+    pub async fn projects(&self) -> Vec<Project> {
+        self.current.lock().await.projects.clone()
+    }
+
+    /// The port nginx serves domains on: `[nginx] http_port` or its fallback.
+    pub async fn http_port(&self) -> u16 {
+        let current = self.current.lock().await;
+        current
+            .nginx
+            .as_ref()
+            .map_or(current.config.nginx.http_port, |run| run.http_port)
+    }
+
+    /// The server blocks a project's preset gives it now, for `project.eject`.
+    pub async fn render_project(&self, project: &Project) -> anyhow::Result<String> {
+        let current = self.current.lock().await;
+        let (dir, http_port) = match &current.nginx {
+            Some(run) => (run.dir.clone(), run.http_port),
+            None => (
+                plan::nginx_dir(&self.layout, &current.config, &self.slots.snapshot())
+                    .ok_or(AgentError::ToolNotInstalled { tool: Tool::Nginx })?,
+                current.config.nginx.http_port,
+            ),
+        };
+        let presets = user_presets(&self.layout)?;
+        let renderer = Renderer::new(&self.layout, &dir, http_port, &presets)?;
+        Ok(renderer.render_project(project, snippets(&self.layout, &project.id))?)
+    }
+
+    /// Shows on each pool member the enabled projects that need it.
+    async fn publish_used_by(&self, used_by: &BTreeMap<Slot, Vec<String>>) {
+        let by_group: HashMap<String, &Vec<String>> = used_by
+            .iter()
+            .map(|(slot, ids)| (slot.php_group(), ids))
+            .collect();
+        let members: Vec<ServiceHandle> = self
+            .services()
+            .iter()
+            .filter(|(kind, _)| *kind == ServiceKind::PhpCgi)
+            .map(|(_, s)| s.clone())
+            .collect();
+        for member in members {
+            let ids = member
+                .group
+                .as_ref()
+                .and_then(|group| by_group.get(group))
+                .map(|ids| (*ids).clone())
+                .unwrap_or_default();
+            member.set_used_by(ids).await;
+        }
     }
 
     /// `vc_runtime_missing` when a freshly installed build cannot load its DLLs.
@@ -352,25 +433,30 @@ impl Supervisor {
             config: &current.config,
             pools: &pools,
             member_ports: &current.member_ports,
-            sites: &current.sites,
+            served: &current.served,
+            wanted: true,
         };
-        let placed = self.place_nginx(Some(dir), &inputs).await?;
+        let placed = self.place_nginx(Some(dir), &inputs, false).await?;
         current.nginx = placed;
         Ok(())
     }
 
     /// Creates the nginx service from `dir`; nothing is started. Without a
-    /// `dir`, shows the `binary_not_found` row instead when sites exist.
+    /// `dir`, shows the `binary_not_found` row instead when projects are
+    /// enabled. At agent start (`at_start`), a config that fails leaves the
+    /// one nginx ran before in place, so a broken snippet does not keep every
+    /// project down.
     async fn place_nginx(
         &self,
         dir: Option<PathBuf>,
         inputs: &NginxInputs<'_>,
+        at_start: bool,
     ) -> anyhow::Result<Option<NginxRun>> {
         let preferred = inputs.config.nginx.http_port;
         let Some(dir) = dir else {
-            let missing = !inputs.config.sites.is_empty();
+            let missing = inputs.wanted;
             if missing {
-                tracing::warn!("binary_not_found: no nginx is installed, sites are not served");
+                tracing::warn!("binary_not_found: no nginx is installed, projects are not served");
             }
             *self.missing_nginx() = missing.then(|| missing_nginx_row(preferred));
             return Ok(None);
@@ -385,15 +471,28 @@ impl Supervisor {
             &self.ctx.events,
         )
         .await?;
-        let files = nginx_files(
+        let written = match nginx_files(
             &self.layout,
             &dir,
             http_port,
             inputs.pools,
             inputs.member_ports,
-            inputs.sites,
-        )?;
-        write_nginx_config(&self.layout, self.ctx.spawner, &dir, &files, false).await?;
+            inputs.served,
+        ) {
+            Ok(files) => write_nginx_config(&self.layout, self.ctx.spawner, &dir, &files, false)
+                .await
+                .map(|()| files),
+            Err(err) => Err(err),
+        };
+        let files = match written {
+            Ok(files) => files,
+            Err(err) if at_start && self.layout.nginx_conf_dir().join("nginx.conf").is_file() => {
+                tracing::error!("{err:#}; nginx starts with the config it ran before");
+                // Unknown: the next apply tests and writes again.
+                Vec::new()
+            }
+            Err(err) => return Err(err),
+        };
         let spec = plan::nginx_spec(&self.layout, &dir, http_port);
         let graceful = GracefulStop::Command {
             exe: spec.exe.clone(),
@@ -446,7 +545,7 @@ impl Supervisor {
                 run.http_port,
                 inputs.pools,
                 inputs.member_ports,
-                inputs.sites,
+                inputs.served,
             )?;
             // Skips `nginx -t` and the reload, which are most of a reload's time.
             if !(nginx_running && files == run.files) {
@@ -465,7 +564,7 @@ impl Supervisor {
 
         self.remove_nginx().await;
         current.nginx = None;
-        let placed = self.place_nginx(dir, inputs).await?;
+        let placed = self.place_nginx(dir, inputs, false).await?;
         current.nginx = placed;
         if let Some(nginx) = self.nginx_handle() {
             nginx
@@ -477,25 +576,39 @@ impl Supervisor {
         Ok(())
     }
 
-    /// Applies a changed app.toml without stopping what keeps running.
-    pub async fn reload(&self, config: AppConfig) -> anyhow::Result<()> {
+    /// Applies a changed app.toml and project files without stopping what
+    /// keeps running.
+    pub async fn reload(&self, config: AppConfig, projects: Vec<Project>) -> anyhow::Result<()> {
         let mut current = self.current.lock().await;
-        self.apply(&mut current, config).await
+        self.apply(&mut current, config, projects).await
+    }
+
+    /// Applies changed projects with the current app.toml.
+    pub async fn set_projects(&self, projects: Vec<Project>) -> anyhow::Result<()> {
+        let mut current = self.current.lock().await;
+        let config = current.config.clone();
+        self.apply(&mut current, config, projects).await
     }
 
     /// Applies a change of the installed slots, with the current app.toml.
     pub async fn reapply(&self) -> anyhow::Result<()> {
         let mut current = self.current.lock().await;
         let config = current.config.clone();
-        self.apply(&mut current, config).await
+        let projects = current.projects.clone();
+        self.apply(&mut current, config, projects).await
     }
 
     /// Starts new pool members, replaces the members of a pool whose active
     /// patch changed (same ports), re-renders and reloads nginx (or replaces
     /// it), then stops members that are gone. A change of a pool's
     /// `max_requests` only takes effect after an agent restart.
-    async fn apply(&self, current: &mut Current, config: AppConfig) -> anyhow::Result<()> {
-        let desired = Desired::new(&self.layout, &config, &self.slots.snapshot());
+    async fn apply(
+        &self,
+        current: &mut Current,
+        config: AppConfig,
+        projects: Vec<Project>,
+    ) -> anyhow::Result<()> {
+        let desired = Desired::new(&self.layout, &config, &self.slots.snapshot(), &projects);
         warn_about_restart_only_changes(current, &config);
         setup::prepare(&self.layout, &desired.pools)?;
         self.preflight
@@ -589,7 +702,8 @@ impl Supervisor {
             config: &config,
             pools: &desired.pools,
             member_ports: &next_ports,
-            sites: &desired.sites,
+            served: &desired.served,
+            wanted: desired.wanted,
         };
         self.apply_nginx(current, desired.nginx_dir, &inputs)
             .await?;
@@ -606,8 +720,9 @@ impl Supervisor {
             .into_iter()
             .map(|pool| (pool.slot, pool))
             .collect();
-        current.sites = desired.sites;
+        current.served = desired.served;
         current.config = config;
+        current.projects = projects;
         // nginx's old workers may still be finishing requests on these members;
         // stopping them now fails those requests. Acceptable for Phase 0.
         for name in removed {
@@ -622,6 +737,7 @@ impl Supervisor {
             self.services().retain(|(_, s)| s.name != name);
             let _ = self.ctx.state.send(StateUpdate::Removed(name));
         }
+        self.publish_used_by(&desired.used_by).await;
         Ok(())
     }
 }
@@ -688,7 +804,7 @@ fn nginx_files(
     http_port: u16,
     pools: &[PhpPool],
     member_ports: &BTreeMap<String, u16>,
-    sites: &[Site],
+    served: &[Project],
 ) -> anyhow::Result<Vec<ConfFile>> {
     let upstreams: Vec<Upstream> = pools
         .iter()
@@ -703,9 +819,27 @@ fn nginx_files(
                 .collect(),
         })
         .collect();
-    Ok(nginx::render(
-        layout, nginx_dir, http_port, &upstreams, sites,
-    )?)
+    let presets = user_presets(layout)?;
+    let renderer = Renderer::new(layout, nginx_dir, http_port, &presets)?;
+    let ejected = served
+        .iter()
+        .map(|project| {
+            project
+                .ejected
+                .then(|| read_ejected(layout, &project.id))
+                .transpose()
+        })
+        .collect::<anyhow::Result<Vec<Option<String>>>>()?;
+    let served: Vec<Served<'_>> = served
+        .iter()
+        .zip(&ejected)
+        .map(|(project, ejected)| Served {
+            project,
+            snippets: snippets(layout, &project.id),
+            ejected: ejected.as_deref(),
+        })
+        .collect();
+    Ok(renderer.render(&upstreams, &served)?)
 }
 
 async fn write_nginx_config(
@@ -747,6 +881,7 @@ fn missing_nginx_row(http_port: u16) -> Snapshot {
         since: rfc3339(SystemTime::now()),
         error: Some(AgentError::ToolNotInstalled { tool: Tool::Nginx }.body()),
         warnings: Vec::new(),
+        used_by: Vec::new(),
     }
 }
 
