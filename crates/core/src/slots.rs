@@ -378,11 +378,19 @@ impl Slots {
         gone
     }
 
-    /// Unregisters the slot. Downloaded folders are returned for deletion,
-    /// manual ones as kept, since the user put them there.
+    /// Unregisters the slot. Downloaded folders, discarded ones included, are
+    /// returned for deletion, manual ones as kept, since the user put them there.
     pub fn remove(&mut self, key: SlotKey) -> Result<Removed, SlotError> {
         let record = self.0.remove(&key).ok_or(SlotError::SlotNotFound { key })?;
         let mut removed = Removed::default();
+        // Left on disk, a rescan would register it as manual.
+        for version in record.discard {
+            removed.delete.push(Doomed {
+                key,
+                version,
+                folder: version.to_string(),
+            });
+        }
         for (version, patch) in record.patches {
             let folder = patch.folder_name(version);
             match patch.source {
@@ -522,6 +530,21 @@ mod tests {
         assert_eq!(doomed[0].folder, "8.4.29");
         assert!(slots.get(key).unwrap().discard.is_empty());
         assert!(!slots.knows_folder(Tool::Php, "8.4.29"));
+    }
+
+    #[test]
+    fn removing_a_slot_also_deletes_a_failed_update() {
+        let mut slots = Slots::default();
+        let key = slots.register(Tool::Php, v("8.4.27"), download()).unwrap();
+        let before = slots.get(key).unwrap().clone();
+        slots.register(Tool::Php, v("8.4.28"), download()).unwrap();
+        slots.restore_after_failed_update(key, before, v("8.4.28"));
+
+        let removed = slots.remove(key).unwrap();
+        let mut folders: Vec<&str> = removed.delete.iter().map(|d| d.folder.as_str()).collect();
+        folders.sort_unstable();
+        assert_eq!(folders, ["8.4.27", "8.4.28"]);
+        assert!(removed.kept.is_empty());
     }
 
     #[test]
