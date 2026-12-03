@@ -7,7 +7,8 @@ pub const DYNAMIC_RANGE_START: u16 = 49152;
 
 pub const PORT_BASE: u16 = 15000;
 
-pub const MAX_POOL_INSTANCES: u8 = 10;
+/// Members of a PHP version; the version's first port is its dispatcher's.
+pub const MAX_POOL_INSTANCES: u8 = 9;
 
 /// Fallback for nginx's HTTP port when the configured one (normally 80) is busy.
 pub const HTTP_FALLBACK_PORT: u16 = 15080;
@@ -25,17 +26,22 @@ pub enum PortError {
     SlotOutOfRange { slot: Slot },
 }
 
-/// Default port of a pool member: `base + major×100 + minor×10 + (instance − 1)`.
-/// Instances are 1-based, so php84-1 gets 15840.
+/// Default port of a pool member: `base + major×100 + minor×10 + instance`,
+/// so php84-1 gets 15841: the version's first port is its dispatcher's.
 pub fn php_pool_port(slot: Slot, instance: u8) -> Result<u16, PortError> {
     if !(1..=MAX_POOL_INSTANCES).contains(&instance) {
         return Err(PortError::InstanceOutOfRange { instance });
     }
+    Ok(php_dispatcher_port(slot)? + u16::from(instance))
+}
+
+/// The port nginx sends a PHP version's requests to: 15840 for 8.4.
+pub fn php_dispatcher_port(slot: Slot) -> Result<u16, PortError> {
     // PHP 5-9 maps to 155xx-159xx, which keeps pools clear of the 150xx-154xx service ports.
     if !(5..=9).contains(&slot.major) || slot.minor > 9 {
         return Err(PortError::SlotOutOfRange { slot });
     }
-    Ok(PORT_BASE + slot.major * 100 + slot.minor * 10 + u16::from(instance - 1))
+    Ok(PORT_BASE + slot.major * 100 + slot.minor * 10)
 }
 
 /// Ports to try in order: `preferred`, then the same last four digits in each
@@ -88,11 +94,12 @@ mod tests {
 
     #[test]
     fn pool_ports_follow_the_formula() {
-        assert_eq!(php_pool_port(slot(8, 4), 1), Ok(15840));
-        assert_eq!(php_pool_port(slot(8, 4), 3), Ok(15842));
-        assert_eq!(php_pool_port(slot(8, 4), 10), Ok(15849));
-        assert_eq!(php_pool_port(slot(7, 4), 1), Ok(15740));
-        assert_eq!(php_pool_port(slot(5, 6), 1), Ok(15560));
+        assert_eq!(php_dispatcher_port(slot(8, 4)), Ok(15840));
+        assert_eq!(php_pool_port(slot(8, 4), 1), Ok(15841));
+        assert_eq!(php_pool_port(slot(8, 4), 3), Ok(15843));
+        assert_eq!(php_pool_port(slot(8, 4), 9), Ok(15849));
+        assert_eq!(php_pool_port(slot(7, 4), 1), Ok(15741));
+        assert_eq!(php_dispatcher_port(slot(5, 6)), Ok(15560));
     }
 
     #[test]
@@ -102,10 +109,11 @@ mod tests {
             Err(PortError::InstanceOutOfRange { instance: 0 })
         );
         assert_eq!(
-            php_pool_port(slot(8, 4), 11),
-            Err(PortError::InstanceOutOfRange { instance: 11 })
+            php_pool_port(slot(8, 4), 10),
+            Err(PortError::InstanceOutOfRange { instance: 10 })
         );
         assert!(php_pool_port(slot(8, 10), 1).is_err());
+        assert!(php_dispatcher_port(slot(8, 10)).is_err());
         assert!(php_pool_port(slot(10, 0), 1).is_err());
         assert!(php_pool_port(slot(4, 4), 1).is_err());
     }
