@@ -34,6 +34,8 @@ use crate::{hosts, nginx_config, ports, setup};
 pub const ALL: &str = "all";
 
 const SETTLE_TIMEOUT: Duration = READY_TIMEOUT.saturating_add(Duration::from_secs(1));
+const RELOAD_WAIT: Duration = Duration::from_secs(2);
+const RELOAD_POLL: Duration = Duration::from_millis(20);
 
 type Entry = (ServiceKind, ServiceHandle);
 
@@ -589,7 +591,7 @@ impl Supervisor {
             inputs.member_ports,
             inputs.served,
         ) {
-            Ok(files) => write_nginx_config(&self.layout, self.ctx.spawner, &dir, &files, false)
+            Ok(files) => write_nginx_config(&self.layout, self.ctx.spawner, &dir, &files, None)
                 .await
                 .map(|()| files),
             Err(err) => Err(err),
@@ -654,9 +656,12 @@ impl Supervisor {
             && run.https_preferred == inputs.config.nginx.https_port
             && run.https_port.is_some() == wants_https(inputs.served)
         {
-            let nginx_running = self
+            let master = self
                 .nginx_handle()
-                .is_some_and(|nginx| nginx.snapshot().state == ServiceState::Running);
+                .map(|nginx| nginx.snapshot())
+                .filter(|snapshot| snapshot.state == ServiceState::Running)
+                .and_then(|snapshot| snapshot.pid);
+            let nginx_running = master.is_some();
             let files = nginx_files(
                 &self.layout,
                 &run.dir,
@@ -667,14 +672,8 @@ impl Supervisor {
             )?;
             // Skips `nginx -t` and the reload, which are most of a reload's time.
             if !(nginx_running && files == run.files && !inputs.certs_changed) {
-                write_nginx_config(
-                    &self.layout,
-                    self.ctx.spawner,
-                    &run.dir,
-                    &files,
-                    nginx_running,
-                )
-                .await?;
+                write_nginx_config(&self.layout, self.ctx.spawner, &run.dir, &files, master)
+                    .await?;
                 run.files = files;
             }
             return Ok(());
@@ -1026,16 +1025,60 @@ fn nginx_files(
     Ok(renderer.render(&upstreams, &served)?)
 }
 
+/// Writes nginx's config; with the running nginx's `master`, reloads it and
+/// waits until its new workers serve.
 async fn write_nginx_config(
     layout: &Layout,
     spawner: Spawner,
     nginx_dir: &Path,
     files: &[ConfFile],
-    reload: bool,
+    master: Option<u32>,
 ) -> anyhow::Result<()> {
     let exe = plan::nginx_exe(nginx_dir);
-    nginx_config::apply(layout, spawner, &exe, files, reload).await?;
+    let before = master.map(|master| nginx_workers(spawner, master, &exe));
+    nginx_config::apply(layout, spawner, &exe, files, master.is_some()).await?;
+    if let (Some(master), Some(before)) = (master, before)
+        && !before.is_empty()
+    {
+        wait_for_new_workers(spawner, master, &exe, &before).await;
+    }
     Ok(())
+}
+
+/// The worker processes of the nginx whose master is `master`: the other
+/// processes in the job running the same nginx.exe.
+fn nginx_workers(spawner: Spawner, master: u32, exe: &Path) -> HashSet<u32> {
+    spawner
+        .platform
+        .contained_processes()
+        .into_iter()
+        .filter(|&pid| pid != master)
+        .filter(|&pid| {
+            ochre_platform::ports::process_path(pid).is_some_and(|path| {
+                path.to_string_lossy()
+                    .eq_ignore_ascii_case(&exe.to_string_lossy())
+            })
+        })
+        .collect()
+}
+
+/// A reload has taken effect once a new worker runs and the old ones are gone.
+/// Old workers finishing a long request may outlive the wait: the reload
+/// returns anyway after `RELOAD_WAIT`.
+async fn wait_for_new_workers(spawner: Spawner, master: u32, exe: &Path, before: &HashSet<u32>) {
+    let started = std::time::Instant::now();
+    loop {
+        let now = nginx_workers(spawner, master, exe);
+        if now.iter().any(|pid| !before.contains(pid)) && now.is_disjoint(before) {
+            tracing::info!(ms = started.elapsed().as_millis(), "nginx workers replaced");
+            return;
+        }
+        if started.elapsed() >= RELOAD_WAIT {
+            tracing::warn!(old = ?before.intersection(&now).collect::<Vec<_>>(), "nginx workers not replaced in time");
+            return;
+        }
+        tokio::time::sleep(RELOAD_POLL).await;
+    }
 }
 
 /// The projects as nginx serves them: a local port that a program other than

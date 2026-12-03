@@ -2,10 +2,13 @@
 
 use std::os::windows::process::CommandExt;
 
-use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_MORE_DATA, GetLastError, HANDLE,
+};
 use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+    JOBOBJECT_BASIC_PROCESS_ID_LIST, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation, QueryInformationJobObject,
     SetInformationJobObject,
 };
 use windows::Win32::System::Threading::{
@@ -67,6 +70,10 @@ impl Platform for WindowsPlatform {
     fn is_missing_dll_exit(&self, code: i32) -> bool {
         is_missing_dll(code)
     }
+
+    fn contained_processes(&self) -> Vec<u32> {
+        self.job.process_ids()
+    }
 }
 
 fn is_missing_dll(code: i32) -> bool {
@@ -108,6 +115,52 @@ impl Job {
         }
         .map_err(os_error("SetInformationJobObject"))?;
         Ok(job)
+    }
+
+    /// Grows the buffer when the job gained processes since the last try.
+    fn process_ids(&self) -> Vec<u32> {
+        let header = size_of::<JOBOBJECT_BASIC_PROCESS_ID_LIST>() - size_of::<usize>();
+        let mut capacity = 64usize;
+        for _ in 0..4 {
+            // usize-aligned, as the list's ids are.
+            let mut buf = vec![0usize; header.div_ceil(size_of::<usize>()) + capacity];
+            let bytes = (buf.len() * size_of::<usize>()) as u32;
+            // SAFETY: `buf` is writable for `bytes` bytes and aligned for the
+            // struct; the job handle is valid.
+            let queried = unsafe {
+                QueryInformationJobObject(
+                    Some(self.0),
+                    JobObjectBasicProcessIdList,
+                    buf.as_mut_ptr().cast(),
+                    bytes,
+                    None,
+                )
+            };
+            let list = buf.as_ptr().cast::<JOBOBJECT_BASIC_PROCESS_ID_LIST>();
+            match queried {
+                Ok(()) => {
+                    // SAFETY: the call filled the header and `NumberOfProcessIdsInList`
+                    // ids, which fit in `buf`.
+                    let ids: &[usize] = unsafe {
+                        std::slice::from_raw_parts(
+                            std::ptr::addr_of!((*list).ProcessIdList).cast(),
+                            (*list).NumberOfProcessIdsInList as usize,
+                        )
+                    };
+                    return ids
+                        .iter()
+                        .filter_map(|&id| u32::try_from(id).ok())
+                        .collect();
+                }
+                Err(err) if err.code() == ERROR_MORE_DATA.to_hresult() => {
+                    // SAFETY: the header is filled even when the list does not fit.
+                    let assigned = unsafe { (*list).NumberOfAssignedProcesses } as usize;
+                    capacity = assigned.max(capacity * 2);
+                }
+                Err(_) => return Vec::new(),
+            }
+        }
+        Vec::new()
     }
 
     fn assign(&self, process: HANDLE) -> Result<(), PlatformError> {

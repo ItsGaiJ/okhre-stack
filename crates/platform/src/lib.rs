@@ -56,4 +56,8 @@ pub trait Platform: Send + Sync + 'static {
     /// True when an exit code means the program could not load a DLL it
     /// needs, typically a missing Visual C++ runtime.
     fn is_missing_dll_exit(&self, code: i32) -> bool;
+
+    /// The ids of the processes in the container, the agent included; empty
+    /// when they cannot be read.
+    fn contained_processes(&self) -> Vec<u32>;
 }
