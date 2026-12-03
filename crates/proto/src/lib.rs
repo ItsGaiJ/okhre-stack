@@ -55,6 +55,7 @@ pub enum Call {
     HostsStatus,
     TlsStatus,
     TlsImportMkcert(ImportMkcert),
+    PhpSetPool(PhpSetPool),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,6 +126,34 @@ pub struct SlotParams {
     /// `slot.update` only: as for `slot.install`.
     #[serde(default)]
     pub unverified: bool,
+}
+
+/// `php.set_pool`: what to change in a PHP version's pool; a field left out
+/// keeps its value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhpSetPool {
+    pub slot: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<u8>,
+    /// Seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<bool>,
+}
+
+/// A PHP version's pool settings as saved in `app.toml`: `php.set_pool`'s
+/// result, and part of a PHP slot in `slot.list`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PoolSettings {
+    pub min: u8,
+    pub max: u8,
+    /// Seconds an extra member stays idle before it stops.
+    pub idle: u32,
+    /// Runs even when no enabled project uses it.
+    pub run: bool,
 }
 
 /// `nginx.use`: the installed nginx slot that serves every project.
@@ -355,6 +384,7 @@ impl Call {
             Call::HostsStatus => "hosts.status",
             Call::TlsStatus => "tls.status",
             Call::TlsImportMkcert(_) => "tls.import_mkcert",
+            Call::PhpSetPool(_) => "php.set_pool",
         }
     }
 
@@ -381,6 +411,7 @@ impl Call {
             | Call::ProjectEject(p)
             | Call::ProjectUneject(p) => serde_json::to_value(p),
             Call::TlsImportMkcert(p) => serde_json::to_value(p),
+            Call::PhpSetPool(p) => serde_json::to_value(p),
             Call::StatusList
             | Call::ConfigReload
             | Call::AgentShutdown
@@ -432,6 +463,7 @@ impl Call {
             "hosts.status" => Call::HostsStatus,
             "tls.status" => Call::TlsStatus,
             "tls.import_mkcert" => Call::TlsImportMkcert(typed(params)?),
+            "php.set_pool" => Call::PhpSetPool(typed(params)?),
             other => {
                 return Err(ErrorBody::new(ErrorCode::UnknownMethod).with("method", other));
             }
@@ -695,6 +727,9 @@ pub struct SlotInfo {
     /// nginx only: the slot that runs, or would run once a project needs it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub selected: bool,
+    /// PHP only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pool: Option<PoolSettings>,
     pub warnings: Vec<Warning>,
 }
 
@@ -1452,6 +1487,26 @@ mod tests {
         );
         let plain = Request::parse(r#"{"id":1,"method":"tls.import_mkcert"}"#).unwrap();
         assert_eq!(plain.call, Call::TlsImportMkcert(ImportMkcert::default()));
+        round_trip(
+            Call::PhpSetPool(PhpSetPool {
+                slot: "8.4".into(),
+                min: Some(2),
+                max: Some(4),
+                idle: None,
+                run: Some(true),
+            }),
+            r#"{"id":7,"method":"php.set_pool","params":{"slot":"8.4","min":2,"max":4,"run":true}}"#,
+        );
+        assert_eq!(
+            serde_json::to_value(PoolSettings {
+                min: 1,
+                max: 8,
+                idle: 300,
+                run: false
+            })
+            .unwrap(),
+            json!({"min": 1, "max": 8, "idle": 300, "run": false})
+        );
         let hosts = HostsStatus {
             in_sync: false,
             missing: vec!["shop.test".into()],

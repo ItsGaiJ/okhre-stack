@@ -321,6 +321,15 @@ pub struct PhpPool {
     pub max_requests: u32,
 }
 
+/// A change to a PHP version's pool settings; None keeps the current value.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PoolChange {
+    pub min: Option<u8>,
+    pub max: Option<u8>,
+    pub idle: Option<u32>,
+    pub run: Option<bool>,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawConfig {
@@ -441,18 +450,95 @@ pub fn with_nginx_slot(text: &str, slot: Option<Slot>) -> Result<String, ConfigE
         .or_insert_with(toml_edit::table)
         .as_table_like_mut()
         .ok_or_else(|| ConfigError::invalid_at(&[key("nginx")], "nginx is not a table"))?;
-    let value = toml_edit::Value::from(slot.to_string());
-    match nginx.get_mut("slot").and_then(Item::as_value_mut) {
+    set_value(nginx, "slot", slot.to_string());
+    Ok(doc.to_string())
+}
+
+/// Replaces a key's value and keeps its comment, or adds the key.
+fn set_value(table: &mut dyn toml_edit::TableLike, name: &str, value: impl Into<toml_edit::Value>) {
+    let value = value.into();
+    match table.get_mut(name).and_then(Item::as_value_mut) {
         Some(current) => {
             let decor = current.decor().clone();
             *current = value;
             *current.decor_mut() = decor;
         }
         None => {
-            nginx.insert("slot", toml_edit::value(value));
+            table.insert(name, toml_edit::value(value));
         }
     }
-    Ok(doc.to_string())
+}
+
+/// The text of `app.toml` with `change` written into `[php."X.Y"]`, and the
+/// settings that result. A section that still has `instances` gets `min` and
+/// `max` in its place; the rest of the file, comments included, stays.
+pub fn with_php_pool(
+    text: &str,
+    slot: Slot,
+    change: PoolChange,
+) -> Result<(String, PhpSettings), ConfigError> {
+    let current = AppConfig::parse(text)?.php_settings(slot);
+    let wanted = PhpSettings {
+        min: change.min.unwrap_or(current.min),
+        max: change.max.unwrap_or(current.max),
+        idle: change.idle.unwrap_or(current.idle),
+        run: change.run.unwrap_or(current.run),
+        ..current
+    };
+    let at = [key("php"), key(&slot.to_string())];
+    check_pool(wanted.min, wanted.max, wanted.idle, |name, explanation| {
+        let mut path = at.to_vec();
+        path.push(key(name));
+        ConfigError::invalid_at(&path, explanation)
+    })?;
+    let mut doc: DocumentMut = text.parse().map_err(|err: toml_edit::TomlError| {
+        ConfigError::new(ConfigReason::Syntax, err.to_string())
+    })?;
+    let exists = doc
+        .get("php")
+        .and_then(Item::as_table_like)
+        .is_some_and(|php| php.contains_key(&slot.to_string()));
+    // Comments at the end of the file stay above a new section.
+    let trailing = if exists {
+        String::new()
+    } else {
+        let trailing = doc.trailing().as_str().unwrap_or_default().to_owned();
+        doc.set_trailing("");
+        trailing
+    };
+    let php = doc
+        .entry("php")
+        .or_insert_with(|| {
+            let mut table = Table::new();
+            table.set_implicit(true);
+            Item::Table(table)
+        })
+        .as_table_like_mut()
+        .ok_or_else(|| ConfigError::invalid_at(&at[..1], "php is not a table"))?;
+    let section = php
+        .entry(&slot.to_string())
+        .or_insert_with(|| {
+            let mut table = Table::new();
+            table.set_position(Some(isize::MAX));
+            table.decor_mut().set_prefix(trailing);
+            Item::Table(table)
+        })
+        .as_table_like_mut()
+        .ok_or_else(|| ConfigError::invalid_at(&at, "not a table"))?;
+    let had_instances = section.remove("instances").is_some();
+    if change.min.is_some() || had_instances {
+        set_value(section, "min", i64::from(wanted.min));
+    }
+    if change.max.is_some() || had_instances {
+        set_value(section, "max", i64::from(wanted.max));
+    }
+    if change.idle.is_some() {
+        set_value(section, "idle", i64::from(wanted.idle));
+    }
+    if change.run.is_some() {
+        set_value(section, "run", wanted.run);
+    }
+    Ok((doc.to_string(), wanted))
 }
 
 /// `min` ≤ `max`, both 1–9; `idle` at least a second.
@@ -635,6 +721,54 @@ mod tests {
         let config = AppConfig::parse("[php.\"8.4\"]\ninstances = 3\nmax = 5\n").unwrap();
         let settings = config.php_settings(slot("8.4"));
         assert_eq!((settings.min, settings.max), (3, 5));
+    }
+
+    #[test]
+    fn setting_a_pool_keeps_the_rest_of_the_file() {
+        let change = PoolChange {
+            min: Some(2),
+            max: Some(4),
+            ..PoolChange::default()
+        };
+        let (text, settings) = with_php_pool(DEFAULT_APP_TOML, slot("8.4"), change).unwrap();
+        assert_eq!((settings.min, settings.max, settings.idle), (2, 4, 300));
+        assert!(text.contains("# min = 1"), "{text}");
+        assert!(
+            text.ends_with("[php.\"8.4\"]\nmin = 2\nmax = 4\n"),
+            "{text}"
+        );
+        assert_eq!(
+            AppConfig::parse(&text).unwrap().php_settings(slot("8.4")),
+            settings
+        );
+
+        let text = "[php.\"8.4\"]\ninstances = 3 # old\nmax_requests = 100\nidle = 60 # short\n";
+        let change = PoolChange {
+            idle: Some(120),
+            run: Some(true),
+            ..PoolChange::default()
+        };
+        let (text, settings) = with_php_pool(text, slot("8.4"), change).unwrap();
+        assert_eq!(
+            text,
+            "[php.\"8.4\"]\nmax_requests = 100\nidle = 120 # short\nmin = 3\nmax = 3\nrun = true\n"
+        );
+        assert!(settings.run);
+        assert_eq!(
+            AppConfig::parse(&text)
+                .unwrap()
+                .php_run_slots()
+                .collect::<Vec<_>>(),
+            [slot("8.4")]
+        );
+
+        let too_many = PoolChange {
+            min: Some(5),
+            ..PoolChange::default()
+        };
+        let err = with_php_pool(&text, slot("8.4"), too_many).unwrap_err();
+        assert_eq!(err.reason, ConfigReason::InvalidValue);
+        assert_eq!(err.key.as_deref(), Some("php.\"8.4\".min"));
     }
 
     #[test]

@@ -252,6 +252,9 @@ impl Api {
             }
             Call::SlotRemove(params) => serde_json::to_value(self.installer.remove(params).await?),
             Call::SlotRescan => serde_json::to_value(self.installer.rescan().await?),
+            Call::PhpSetPool(params) => {
+                serde_json::to_value(self.installer.set_pool(params).await?)
+            }
             Call::NginxUse(params) => {
                 serde_json::to_value(self.installer.use_nginx(&params.slot).await?)
             }

@@ -771,13 +771,40 @@ impl Installer {
         })
     }
 
-    /// Sets or removes `[nginx] slot` in app.toml and applies it. The file and
-    /// the running config are put back when that fails.
+    /// Sets or removes `[nginx] slot` in app.toml and applies it.
     async fn write_nginx_slot(&self, slot: Option<Slot>) -> anyhow::Result<()> {
+        self.edit_config(|text| config::with_nginx_slot(text, slot))
+            .await
+    }
+
+    /// `php.set_pool`: writes the settings into `[php."X.Y"]` and applies
+    /// them without restarting the version.
+    pub async fn set_pool(&self, params: proto::PhpSetPool) -> anyhow::Result<proto::PoolSettings> {
+        let _busy = self.busy.lock().await;
+        let slot = parse_key(proto::Tool::Php, &params.slot)?.slot;
+        let change = config::PoolChange {
+            min: params.min,
+            max: params.max,
+            idle: params.idle,
+            run: params.run,
+        };
+        self.edit_config(|text| config::with_php_pool(text, slot, change).map(|(text, _)| text))
+            .await?;
+        let settings = self.supervisor.config().await.php_settings(slot);
+        tracing::info!(%slot, min = settings.min, max = settings.max, idle = settings.idle, run = settings.run, "pool_set");
+        Ok(pool_settings(settings))
+    }
+
+    /// Changes app.toml's text with `change` and applies it. The file and the
+    /// running config are put back when that fails.
+    async fn edit_config(
+        &self,
+        change: impl FnOnce(&str) -> Result<String, config::ConfigError>,
+    ) -> anyhow::Result<()> {
         let before = self.supervisor.config().await;
         let invalid = |problem| setup::config_invalid(&self.layout, problem);
         let text = setup::read_config(&self.layout)?;
-        let changed = config::with_nginx_slot(&text, slot).map_err(invalid)?;
+        let changed = change(&text).map_err(invalid)?;
         let after = AppConfig::parse(&changed).map_err(invalid)?;
         let path = self.layout.app_toml();
         setup::write_atomically(&path, changed.as_bytes())?;
@@ -981,6 +1008,15 @@ impl Installer {
     }
 }
 
+fn pool_settings(settings: config::PhpSettings) -> proto::PoolSettings {
+    proto::PoolSettings {
+        min: settings.min,
+        max: settings.max,
+        idle: settings.idle,
+        run: settings.run,
+    }
+}
+
 fn slot_info(
     key: SlotKey,
     record: &SlotRecord,
@@ -1020,6 +1056,7 @@ fn slot_info(
         hold: key.tool == Tool::Php && config.php_settings(key.slot).hold,
         used_by: projects_using(config, projects, slots, key),
         selected: key.tool == Tool::Nginx && plan::nginx_slot(config, slots) == Some(key.slot),
+        pool: (key.tool == Tool::Php).then(|| pool_settings(config.php_settings(key.slot))),
         warnings: support_warning(key.slot, support).into_iter().collect(),
     }
 }

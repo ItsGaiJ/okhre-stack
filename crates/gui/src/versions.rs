@@ -173,6 +173,7 @@ mod tests {
                 hold: false,
                 used_by: vec!["shop".to_owned()],
                 selected: false,
+                pool: None,
                 warnings: Vec::new(),
             }],
             unidentified: Vec::new(),
