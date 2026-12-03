@@ -595,6 +595,17 @@ pub struct ServiceStatus {
     /// The enabled projects that need the service.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub used_by: Vec<String>,
+    /// A php-cgi member serving a request now.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub busy: bool,
+    /// On each member of a PHP version: the connections its dispatcher holds
+    /// until a member is free.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub queued: u32,
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 /// A notice that never blocks anything, such as an old PHP branch.
@@ -1237,7 +1248,7 @@ mod tests {
             (Response::ok(11, Empty {}), r#"{"id":11,"result":{}}"#),
             (
                 Response::ok(12, vec![status()]),
-                r#"{"id":12,"result":[{"service":"php84-2","group":"php84","state":"running","pid":4120,"port":15841,"restarts":0,"since":"2026-11-30T00:00:00.000Z"}]}"#,
+                r#"{"id":12,"result":[{"service":"php84-2","group":"php84","state":"running","pid":4120,"port":15841,"restarts":0,"since":"2026-11-30T00:00:00.000Z","busy":true,"queued":1}]}"#,
             ),
             (
                 Response::error(
@@ -1276,6 +1287,8 @@ mod tests {
             error: None,
             warnings: Vec::new(),
             used_by: Vec::new(),
+            busy: true,
+            queued: 1,
         }
     }
 
@@ -1284,7 +1297,7 @@ mod tests {
         let cases = [
             (
                 Event::StatusChanged(status()),
-                r#"{"event":"status_changed","params":{"service":"php84-2","group":"php84","state":"running","pid":4120,"port":15841,"restarts":0,"since":"2026-11-30T00:00:00.000Z"}}"#,
+                r#"{"event":"status_changed","params":{"service":"php84-2","group":"php84","state":"running","pid":4120,"port":15841,"restarts":0,"since":"2026-11-30T00:00:00.000Z","busy":true,"queued":1}}"#,
             ),
             (
                 Event::LogLine {

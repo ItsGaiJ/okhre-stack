@@ -86,11 +86,12 @@ impl RenderError {
     }
 }
 
-/// A PHP pool as nginx sees it: an upstream named after its group.
+/// A PHP version as nginx sees it: an upstream named after its group, served
+/// by the agent's dispatcher on one port.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Upstream {
     pub name: String,
-    pub ports: Vec<u16>,
+    pub port: u16,
 }
 
 /// One file of the rendered config folder.
@@ -217,7 +218,7 @@ impl<'a> Renderer<'a> {
                 rel: format!("upstreams/{}.conf", upstream.name),
                 text: self.render_one(
                     "upstream.conf",
-                    context! { name => &upstream.name, ports => &upstream.ports },
+                    context! { name => &upstream.name, port => upstream.port },
                 )?,
             });
         }
@@ -354,7 +355,7 @@ mod tests {
     fn upstream() -> Upstream {
         Upstream {
             name: "php84".to_owned(),
-            ports: vec![15840, 15841, 25842],
+            port: 25840,
         }
     }
 
@@ -503,16 +504,11 @@ mod tests {
     }
 
     #[test]
-    fn upstream_lists_every_member_on_loopback() {
+    fn upstream_is_the_dispatcher_on_loopback() {
         let layout = layout();
         let files = renderer(&layout, &[]).render(&[upstream()], &[]).unwrap();
         let conf = file(&files, "upstreams/php84.conf");
-        assert!(conf.contains("upstream php84 {\n    least_conn;\n"));
-        for port in [15840, 15841, 25842] {
-            assert!(conf.contains(&format!(
-                "    server  127.0.0.1:{port}  max_fails=1  fail_timeout=2s;\n"
-            )));
-        }
+        assert!(conf.contains("upstream php84 {\n    server  127.0.0.1:25840;\n}"));
     }
 
     #[test]

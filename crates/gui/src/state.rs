@@ -469,6 +469,8 @@ mod tests {
             error: None,
             warnings: Vec::new(),
             used_by: Vec::new(),
+            busy: false,
+            queued: 0,
         }
     }
 

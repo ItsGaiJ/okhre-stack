@@ -82,10 +82,9 @@ pub fn php_member_spec(layout: &Layout, pool: &PhpPool, instance: u8, port: u16)
             layout.php_ini(pool.slot).to_string_lossy().into_owned(),
         ],
         env: vec![
-            (
-                "PHP_FCGI_MAX_REQUESTS".to_owned(),
-                pool.max_requests.to_string(),
-            ),
+            // The dispatcher replaces members at `max_requests`; php-cgi's own
+            // limit (500 when unset) would exit while a connection waits.
+            ("PHP_FCGI_MAX_REQUESTS".to_owned(), "0".to_owned()),
             (
                 "PHPRC".to_owned(),
                 layout.php_etc_dir(pool.slot).to_string_lossy().into_owned(),
@@ -100,7 +99,6 @@ pub fn php_member_spec(layout: &Layout, pool: &PhpPool, instance: u8, port: u16)
         port,
         log_file: layout.php_log_file(pool.slot, instance),
         followed_logs: Vec::new(),
-        recycles: pool.max_requests > 0,
     }
 }
 
@@ -169,7 +167,6 @@ pub fn nginx_spec(layout: &Layout, nginx_dir: &Path, port: u16) -> ServiceSpec {
         port,
         log_file: layout.nginx_log_file(),
         followed_logs: vec![layout.nginx_error_log(), layout.nginx_access_log()],
-        recycles: false,
     }
 }
 
@@ -211,7 +208,7 @@ mod tests {
         );
         assert!(
             spec.env
-                .contains(&("PHP_FCGI_MAX_REQUESTS".into(), "500".into()))
+                .contains(&("PHP_FCGI_MAX_REQUESTS".into(), "0".into()))
         );
         assert!(
             spec.env
@@ -221,7 +218,6 @@ mod tests {
         assert!(spec.env.iter().any(|(k, v)| k == "PHP_INI_SCAN_DIR"
             && forward_slashes(Path::new(v)) == "D:/ochre dev/etc/php/8.4/conf.d"));
         assert_eq!(spec.port, 15841);
-        assert!(spec.recycles);
         assert_eq!(
             forward_slashes(&spec.log_file),
             "D:/ochre dev/logs/php84/2.log"

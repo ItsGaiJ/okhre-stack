@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod dispatcher;
 mod download;
 mod error;
 mod events;
@@ -134,7 +135,6 @@ async fn run(layout: Layout) -> anyhow::Result<()> {
             config,
             valid,
             desired,
-            &loaded.ports,
             spawner,
             state,
             preflight,

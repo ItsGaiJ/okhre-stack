@@ -3,7 +3,7 @@
 //! `run/state.json`: what the agent decided (ports, PIDs, restart counts)
 //! and the installed slots. Rewritten atomically after every change.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use ochre_core::slots::Slots;
@@ -24,8 +24,6 @@ struct StateFile {
 /// What a previous run left in `run/state.json`.
 #[derive(Debug, Default)]
 pub struct Loaded {
-    /// Ports by service name.
-    pub ports: HashMap<String, u16>,
     /// None when the file is missing, unreadable or has no slots yet.
     pub slots: Option<Slots>,
 }
@@ -35,14 +33,7 @@ pub fn load(path: &Path) -> Loaded {
         return Loaded::default();
     };
     match serde_json::from_str::<StateFile>(&text) {
-        Ok(state) => Loaded {
-            ports: state
-                .services
-                .into_iter()
-                .map(|(name, snapshot)| (name, snapshot.port))
-                .collect(),
-            slots: state.slots,
-        },
+        Ok(state) => Loaded { slots: state.slots },
         Err(err) => {
             tracing::warn!(path = %path.display(), %err, "ignoring unreadable state file");
             Loaded::default()
@@ -115,11 +106,13 @@ mod tests {
             error: None,
             warnings: Vec::new(),
             used_by: Vec::new(),
+            busy: false,
+            queued: 0,
         }
     }
 
     #[test]
-    fn round_trips_ports() {
+    fn round_trips_slots() {
         let dir = std::env::temp_dir().join(format!("ochre-state-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("state.json");
@@ -131,10 +124,7 @@ mod tests {
         // A second write must replace the file, not fail.
         write_atomically(&path, &state).unwrap();
 
-        let loaded = load(&path);
-        assert_eq!(loaded.ports.get("php84-2"), Some(&25841));
-        assert_eq!(loaded.ports.get("nginx"), Some(&80));
-        assert_eq!(loaded.slots, None, "a file without slots");
+        assert_eq!(load(&path).slots, None, "a file without slots");
 
         state.apply(StateUpdate::Slots(Slots::default()));
         write_atomically(&path, &state).unwrap();
@@ -143,15 +133,13 @@ mod tests {
     }
 
     #[test]
-    fn missing_or_broken_file_yields_no_ports() {
+    fn missing_or_broken_file_yields_no_slots() {
         let dir = std::env::temp_dir().join(format!("ochre-state-bad-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        assert!(load(&dir.join("absent.json")).ports.is_empty());
+        assert!(load(&dir.join("absent.json")).slots.is_none());
         let broken = dir.join("broken.json");
         std::fs::write(&broken, "{ not json").unwrap();
-        let loaded = load(&broken);
-        assert!(loaded.ports.is_empty());
-        assert!(loaded.slots.is_none());
+        assert!(load(&broken).slots.is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

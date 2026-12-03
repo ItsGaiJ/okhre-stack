@@ -28,7 +28,4 @@ pub struct ServiceSpec {
     /// Files the service writes itself (nginx's error and access logs); their
     /// new lines join the service's log as they appear.
     pub followed_logs: Vec<PathBuf>,
-    /// Exit code 0 while running is a planned recycle (php-cgi with a request
-    /// limit), restarted at once rather than treated as a crash.
-    pub recycles: bool,
 }

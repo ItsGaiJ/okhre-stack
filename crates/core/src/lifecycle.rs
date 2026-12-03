@@ -40,9 +40,6 @@ pub enum Input {
     StartTimedOut,
     /// The process exited, for any reason.
     Exited,
-    /// The process exited on purpose to be replaced, e.g. php-cgi after
-    /// `PHP_FCGI_MAX_REQUESTS`. Only a recycle while running is not a crash.
-    Recycled,
     HealthPassed,
     HealthFailed,
     BackoffElapsed,
@@ -133,13 +130,6 @@ impl Lifecycle {
             }
             (Starting, StartTimedOut) => self.crash(now, true),
             (Starting | Running, Exited) => self.crash(now, false),
-            (Running, Recycled) => self.start(),
-            (Starting, Recycled) => self.crash(now, false),
-            (Stopping, Recycled) => {
-                self.state = Stopped;
-                self.running_since = None;
-                Effect::None
-            }
 
             (Running, HealthPassed) => {
                 self.health_failures = 0;
@@ -373,26 +363,6 @@ mod tests {
         let mut f = Fake::new();
         f.send(StartRequested);
         assert_eq!(f.send(Exited), Effect::Backoff(Duration::from_secs(1)));
-    }
-
-    #[test]
-    fn recycling_restarts_at_once_without_counting_a_crash() {
-        let mut fake = Fake::new();
-        fake.running();
-        for _ in 0..CRASHES_BEFORE_FAILED * 2 {
-            assert_eq!(fake.send(Recycled), Effect::Spawn);
-            assert_eq!(fake.life.state(), Starting);
-            assert_eq!(fake.send(Ready), Effect::None);
-        }
-        assert_eq!(fake.life.restarts(), 0);
-        assert_eq!(fake.send(Exited), Effect::Backoff(Duration::from_secs(1)));
-    }
-
-    #[test]
-    fn recycling_before_ready_is_a_crash() {
-        let mut fake = Fake::new();
-        fake.send(StartRequested);
-        assert_eq!(fake.send(Recycled), Effect::Backoff(Duration::from_secs(1)));
     }
 
     #[test]

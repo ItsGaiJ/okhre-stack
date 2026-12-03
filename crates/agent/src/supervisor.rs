@@ -12,15 +12,18 @@ use ochre_core::layout::Layout;
 use ochre_core::lifecycle::READY_TIMEOUT;
 use ochre_core::nginx::{ConfFile, Ports, Renderer, Served, Upstream};
 use ochre_core::plan;
-use ochre_core::ports::{band_candidates, http_candidates, https_candidates, php_pool_port};
+use ochre_core::ports::{
+    band_candidates, http_candidates, https_candidates, php_dispatcher_port, php_pool_port,
+};
 use ochre_core::project::Project;
 use ochre_core::service::ServiceKind;
 use ochre_core::slots::{Slots, Tool};
 use ochre_core::time::rfc3339;
 use ochre_core::version::Slot;
 use ochre_proto::{HostsStatus, TlsImported, TlsStatus, Warning, WarningCode};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
+use crate::dispatcher::{Dispatcher, Factory, Member};
 use crate::error::AgentError;
 use crate::events::{Event, EventSender, ServiceState, Snapshot};
 use crate::installer::SlotStore;
@@ -39,11 +42,15 @@ const RELOAD_POLL: Duration = Duration::from_millis(20);
 
 type Entry = (ServiceKind, ServiceHandle);
 
+/// A PHP version: its dispatcher and php-cgi members.
+type Pool = Dispatcher<PhpMembers>;
+
 pub struct Supervisor {
     layout: Layout,
     ctx: ServiceContext,
-    /// PHP pool members first, nginx last: the start order.
+    /// nginx; the PHP versions are in `pools`.
     services: Mutex<Vec<Entry>>,
+    pools: Mutex<BTreeMap<Slot, Pool>>,
     /// Held for the whole of a reload, so reloads never interleave.
     current: tokio::sync::Mutex<Current>,
     preflight: Preflight,
@@ -66,7 +73,6 @@ struct Current {
     blocked: BTreeMap<String, Warning>,
     /// None when no nginx slot is installed.
     nginx: Option<NginxRun>,
-    member_ports: BTreeMap<String, u16>,
 }
 
 struct NginxRun {
@@ -84,8 +90,9 @@ struct NginxRun {
 /// What nginx's config is rendered from.
 struct NginxInputs<'a> {
     config: &'a AppConfig,
-    pools: &'a [PhpPool],
-    member_ports: &'a BTreeMap<String, u16>,
+    upstreams: &'a [Upstream],
+    /// The ports of the PHP versions, which nginx must not take.
+    taken: HashSet<u16>,
     served: &'a [Project],
     /// A project is enabled, so nginx should run.
     wanted: bool,
@@ -147,7 +154,6 @@ impl Supervisor {
         config: AppConfig,
         projects: Vec<Project>,
         desired: Desired,
-        stored: &HashMap<String, u16>,
         spawner: Spawner,
         state: StateSender,
         preflight: Preflight,
@@ -159,24 +165,12 @@ impl Supervisor {
             events,
             state,
         };
-        let mut taken = HashSet::new();
-        let mut member_ports = BTreeMap::new();
-        let mut services = Vec::new();
         let supervisor_layout = layout.clone();
-
-        for pool in &desired.pools {
-            for instance in 1..=pool.max {
-                let (name, port) =
-                    assign_member_port(pool, instance, stored, &mut taken, &ctx.events).await?;
-                member_ports.insert(name, port);
-                services.push(spawn_member(&layout, pool, instance, port, &ctx));
-            }
-        }
-
         let supervisor = Supervisor {
             layout,
             ctx,
-            services: Mutex::new(services),
+            services: Mutex::new(Vec::new()),
+            pools: Mutex::new(BTreeMap::new()),
             current: tokio::sync::Mutex::new(Current {
                 config,
                 projects,
@@ -184,7 +178,6 @@ impl Supervisor {
                 served: Vec::new(),
                 blocked: BTreeMap::new(),
                 nginx: None,
-                member_ports,
             }),
             preflight,
             slots,
@@ -196,13 +189,17 @@ impl Supervisor {
         if let Err(err) = supervisor.certs.prepare(&desired.served) {
             tracing::error!("cannot issue certificates: {err:#}");
         }
+        for pool in &desired.pools {
+            supervisor.add_pool(pool).await?;
+        }
         {
             let mut current = supervisor.current.lock().await;
             let (served, blocked) = leave_out_taken_local_ports(&supervisor.layout, desired.served);
+            let upstreams = supervisor.upstreams(&desired.pools);
             let inputs = NginxInputs {
                 config: &current.config,
-                pools: &desired.pools,
-                member_ports: &current.member_ports,
+                upstreams: &upstreams,
+                taken: supervisor.php_ports(),
                 served: &served,
                 wanted: desired.wanted,
                 certs_changed: false,
@@ -228,6 +225,64 @@ impl Supervisor {
         self.services.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn pools(&self) -> MutexGuard<'_, BTreeMap<Slot, Pool>> {
+        self.pools.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn pool_list(&self) -> Vec<Pool> {
+        self.pools().values().cloned().collect()
+    }
+
+    fn pool_of_group(&self, group: &str) -> Option<Pool> {
+        self.pools()
+            .values()
+            .find(|pool| pool.group() == group)
+            .cloned()
+    }
+
+    /// Creates a PHP version's dispatcher and members; nothing is started.
+    async fn add_pool(&self, pool: &PhpPool) -> anyhow::Result<Pool> {
+        let group = pool.slot.php_group();
+        let preferred = php_dispatcher_port(pool.slot)?;
+        let mut taken = self.php_ports();
+        if let Some(nginx) = self.nginx_handle() {
+            taken.insert(nginx.port);
+        }
+        let port = assign_port(
+            &group,
+            preferred,
+            &band_candidates(preferred),
+            &mut taken,
+            &self.ctx.events,
+        )
+        .await?;
+        let members = PhpMembers {
+            layout: self.layout.clone(),
+            ctx: self.ctx.clone(),
+        };
+        let created = Pool::new(members, pool.clone(), port).await?;
+        self.pools().insert(pool.slot, created.clone());
+        Ok(created)
+    }
+
+    /// The ports of every PHP version's dispatcher and members.
+    fn php_ports(&self) -> HashSet<u16> {
+        self.pools().values().flat_map(Pool::ports).collect()
+    }
+
+    /// nginx's upstream for each pool: its dispatcher's port.
+    fn upstreams(&self, pools: &[PhpPool]) -> Vec<Upstream> {
+        let running = self.pools();
+        pools
+            .iter()
+            .filter_map(|pool| running.get(&pool.slot))
+            .map(|pool| Upstream {
+                name: pool.group().to_owned(),
+                port: pool.port(),
+            })
+            .collect()
+    }
+
     pub fn events(&self) -> EventSender {
         self.ctx.events.clone()
     }
@@ -249,8 +304,10 @@ impl Supervisor {
             .map(|(_, s)| s.clone())
     }
 
+    /// The PHP versions' members first, then nginx.
     pub fn status(&self) -> Vec<Snapshot> {
-        let mut status: Vec<Snapshot> = self.services().iter().map(|(_, s)| s.snapshot()).collect();
+        let mut status: Vec<Snapshot> = self.pool_list().iter().flat_map(Pool::status).collect();
+        status.extend(self.services().iter().map(|(_, s)| s.snapshot()));
         status.extend(self.missing_nginx().clone());
         status
     }
@@ -351,24 +408,14 @@ impl Supervisor {
 
     /// Shows on each pool member the enabled projects that need it.
     async fn publish_used_by(&self, used_by: &BTreeMap<Slot, Vec<String>>) {
-        let by_group: HashMap<String, &Vec<String>> = used_by
+        let pools: Vec<(Slot, Pool)> = self
+            .pools()
             .iter()
-            .map(|(slot, ids)| (slot.php_group(), ids))
+            .map(|(slot, pool)| (*slot, pool.clone()))
             .collect();
-        let members: Vec<ServiceHandle> = self
-            .services()
-            .iter()
-            .filter(|(kind, _)| *kind == ServiceKind::PhpCgi)
-            .map(|(_, s)| s.clone())
-            .collect();
-        for member in members {
-            let ids = member
-                .group
-                .as_ref()
-                .and_then(|group| by_group.get(group))
-                .map(|ids| (*ids).clone())
-                .unwrap_or_default();
-            member.set_used_by(ids).await;
+        for (slot, pool) in pools {
+            pool.set_used_by(used_by.get(&slot).cloned().unwrap_or_default())
+                .await;
         }
     }
 
@@ -382,6 +429,9 @@ impl Supervisor {
     /// The first member of `group` (or the service of that name) that is not
     /// running, if any.
     pub fn group_failure(&self, group: &str) -> Option<String> {
+        if let Some(pool) = self.pool_of_group(group) {
+            return pool.failure();
+        }
         self.services()
             .iter()
             .map(|(_, service)| service.snapshot())
@@ -392,15 +442,31 @@ impl Supervisor {
             .map(|s| s.service)
     }
 
-    /// `name` is a service (`php84-2`), a group (`php84`) or `all`.
-    fn resolve(&self, name: &str) -> Result<Vec<Entry>, AgentError> {
-        let found: Vec<Entry> = self
-            .services()
-            .iter()
-            .filter(|(_, s)| name == ALL || s.name == name || s.group.as_deref() == Some(name))
-            .cloned()
-            .collect();
-        if found.is_empty() {
+    /// `name` is a service (`php84-2`, `nginx`), a PHP version (`php84`) or
+    /// `all`.
+    fn resolve(&self, name: &str) -> Result<Vec<Target>, AgentError> {
+        let found: Vec<Target> = if name == ALL {
+            self.pool_list()
+                .into_iter()
+                .map(Target::Pool)
+                .chain(
+                    self.services()
+                        .iter()
+                        .map(|(_, s)| Target::Service(s.clone())),
+                )
+                .collect()
+        } else if let Some(pool) = self.pool_of_group(name) {
+            vec![Target::Pool(pool)]
+        } else if let Some(member) = self.pool_list().iter().find_map(|pool| pool.member(name)) {
+            vec![Target::Service(member)]
+        } else {
+            self.services()
+                .iter()
+                .filter(|(_, s)| s.name == name)
+                .map(|(_, s)| Target::Service(s.clone()))
+                .collect()
+        };
+        if found.is_empty() && name != ALL {
             if name == plan::NGINX && self.missing_nginx().is_some() {
                 return Err(AgentError::ToolNotInstalled { tool: Tool::Nginx });
             }
@@ -413,76 +479,75 @@ impl Supervisor {
 
     /// The log file of one service (not a group).
     pub fn log_file(&self, service: &str) -> Result<PathBuf, AgentError> {
-        self.services()
+        self.pool_list()
             .iter()
-            .find(|(_, s)| s.name == service)
-            .map(|(_, s)| s.log_file.clone())
+            .find_map(|pool| pool.member(service))
+            .map(|member| member.log_file.clone())
+            .or_else(|| {
+                self.services()
+                    .iter()
+                    .find(|(_, s)| s.name == service)
+                    .map(|(_, s)| s.log_file.clone())
+            })
             .ok_or_else(|| AgentError::ServiceNotFound {
                 name: service.to_owned(),
             })
     }
 
-    /// Starts pools first and waits for them before starting nginx. Returns the
-    /// services that were started; for a group or `all`, members already
-    /// running are skipped rather than reported as errors.
+    /// Starts the PHP versions first (their dispatcher and `min` members) and
+    /// waits for them before starting nginx. Returns the services started;
+    /// for `all`, what already runs is skipped rather than reported as an error.
     pub async fn start(&self, name: &str) -> anyhow::Result<Vec<String>> {
         if name == ALL || name == plan::NGINX {
             self.repick_nginx_port().await?;
         }
-        let targets = match self.resolve(name) {
-            Ok(targets) => targets,
-            Err(AgentError::ServiceNotFound { .. }) if name == ALL => return Ok(Vec::new()),
-            Err(err) => return Err(err.into()),
-        };
-        let single = targets.len() == 1;
-        let (nginx, pools): (Vec<_>, Vec<_>) = targets
-            .into_iter()
-            .partition(|(kind, _)| *kind == ServiceKind::Nginx);
-
+        let targets = self.resolve(name)?;
+        let single = name != ALL;
         let mut started = Vec::new();
-        for (_, service) in &pools {
-            match service.start().await {
-                Ok(()) => started.push(service.clone()),
-                Err(ServiceError::AlreadyRunning) if !single => {}
-                Err(err) => return Err(service_error(service, err)),
+        let mut settle = Vec::new();
+        for target in &targets {
+            if let Target::Pool(pool) = target {
+                if pool.is_running() && single {
+                    return Err(AgentError::ServiceAlreadyRunning {
+                        name: name.to_owned(),
+                    }
+                    .into());
+                }
+                started.extend(pool.start().await?);
+                settle.push(pool.clone());
             }
         }
-        if !nginx.is_empty() {
-            for service in &started {
-                service.settle(SETTLE_TIMEOUT).await;
+        for pool in &settle {
+            pool.settle(SETTLE_TIMEOUT).await;
+        }
+        for target in &targets {
+            if let Target::Service(service) = target {
+                match service.start().await {
+                    Ok(()) => started.push(service.name.clone()),
+                    Err(ServiceError::AlreadyRunning) if !single => {}
+                    Err(err) => return Err(service_error(service, err)),
+                }
             }
         }
-        for (_, service) in &nginx {
-            match service.start().await {
-                Ok(()) => started.push(service.clone()),
-                Err(ServiceError::AlreadyRunning) if !single => {}
-                Err(err) => return Err(service_error(service, err)),
-            }
-        }
-        Ok(started.into_iter().map(|s| s.name).collect())
+        Ok(started)
     }
 
-    /// Stops nginx first, then the pools.
+    /// Stops nginx first, then the PHP versions.
     pub async fn stop(&self, name: &str) -> anyhow::Result<Vec<String>> {
-        let targets = match self.resolve(name) {
-            Ok(targets) => targets,
-            Err(AgentError::ServiceNotFound { .. }) if name == ALL => return Ok(Vec::new()),
-            Err(err) => return Err(err.into()),
-        };
-        let (nginx, pools): (Vec<_>, Vec<_>) = targets
-            .into_iter()
-            .partition(|(kind, _)| *kind == ServiceKind::Nginx);
-        for (_, service) in &nginx {
-            service.stop().await;
+        let targets = self.resolve(name)?;
+        let mut stopped = Vec::new();
+        for target in &targets {
+            if let Target::Service(service) = target {
+                service.stop().await;
+                stopped.push(service.name.clone());
+            }
         }
-        for (_, service) in &pools {
-            service.stop().await;
+        for target in &targets {
+            if let Target::Pool(pool) = target {
+                stopped.extend(pool.stop().await);
+            }
         }
-        Ok(nginx
-            .iter()
-            .chain(pools.iter())
-            .map(|(_, s)| s.name.clone())
-            .collect())
+        Ok(stopped)
     }
 
     pub async fn restart(&self, name: &str) -> anyhow::Result<Vec<String>> {
@@ -506,7 +571,7 @@ impl Supervisor {
         }) {
             return Ok(());
         }
-        let mut taken: HashSet<u16> = current.member_ports.values().copied().collect();
+        let mut taken = self.php_ports();
         let pick = ports::first_free(&http_candidates(run.preferred), &taken).await;
         taken.extend(pick);
         let https_pick = match run.https_port {
@@ -522,10 +587,11 @@ impl Supervisor {
         let dir = run.dir.clone();
         self.remove_nginx().await;
         let pools: Vec<PhpPool> = current.pools.values().cloned().collect();
+        let upstreams = self.upstreams(&pools);
         let inputs = NginxInputs {
             config: &current.config,
-            pools: &pools,
-            member_ports: &current.member_ports,
+            upstreams: &upstreams,
+            taken: self.php_ports(),
             served: &current.served,
             wanted: true,
             certs_changed: false,
@@ -556,7 +622,7 @@ impl Supervisor {
             return Ok(None);
         };
         *self.missing_nginx() = None;
-        let mut taken: HashSet<u16> = inputs.member_ports.values().copied().collect();
+        let mut taken = inputs.taken.clone();
         let http_port = assign_port(
             plan::NGINX,
             preferred,
@@ -584,14 +650,8 @@ impl Supervisor {
             http: http_port,
             https: https_port,
         };
-        let written = match nginx_files(
-            &self.layout,
-            &dir,
-            ports,
-            inputs.pools,
-            inputs.member_ports,
-            inputs.served,
-        ) {
+        let written = match nginx_files(&self.layout, &dir, ports, inputs.upstreams, inputs.served)
+        {
             Ok(files) => write_nginx_config(&self.layout, self.ctx.spawner, &dir, &files, None)
                 .await
                 .map(|()| files),
@@ -667,8 +727,7 @@ impl Supervisor {
                 &self.layout,
                 &run.dir,
                 run.ports(),
-                inputs.pools,
-                inputs.member_ports,
+                inputs.upstreams,
                 inputs.served,
             )?;
             // Skips `nginx -t` and the reload, which are most of a reload's time.
@@ -718,39 +777,6 @@ impl Supervisor {
         Ok(())
     }
 
-    /// A pool whose `max_requests` changed keeps its running members, which
-    /// take the new value when they restart; until then their status shows
-    /// `restart_required`.
-    async fn require_restarts(&self, current: &Current, pools: &[PhpPool], replaced: &[Slot]) {
-        for pool in pools {
-            let changed = current
-                .pools
-                .get(&pool.slot)
-                .is_some_and(|old| old.max_requests != pool.max_requests);
-            if !changed || replaced.contains(&pool.slot) {
-                continue;
-            }
-            tracing::info!(group = %pool.slot.php_group(), "restart_required");
-            for instance in 1..=pool.max {
-                let name = plan::php_member_name(pool.slot, instance);
-                let Some(&port) = current.member_ports.get(&name) else {
-                    continue;
-                };
-                let handle = self
-                    .services()
-                    .iter()
-                    .find(|(_, s)| s.name == name)
-                    .map(|(_, s)| s.clone());
-                if let Some(handle) = handle {
-                    let spec = plan::php_member_spec(&self.layout, pool, instance, port);
-                    let warning =
-                        Warning::new(WarningCode::RestartRequired).with("reason", "max_requests");
-                    handle.respec(spec, warning).await;
-                }
-            }
-        }
-    }
-
     /// Applies a change of the installed slots, with the current app.toml.
     pub async fn reapply(&self) -> anyhow::Result<()> {
         let mut current = self.current.lock().await;
@@ -760,11 +786,11 @@ impl Supervisor {
         Ok(())
     }
 
-    /// Issues missing or expiring certificates, starts new pool members,
-    /// replaces the members of a pool whose active patch changed (same
-    /// ports), re-renders and reloads nginx (or replaces it), then stops
-    /// members that are gone. A change of a pool's `max_requests` takes
-    /// effect when its members restart. The ids of the certificates issued.
+    /// Issues missing or expiring certificates, gives each running PHP
+    /// version its settings (members on an old build are replaced after
+    /// their current request), starts new versions, re-renders
+    /// and reloads nginx (or replaces it), then stops the versions no longer
+    /// needed. The ids of the certificates issued.
     async fn apply(
         &self,
         current: &mut Current,
@@ -782,93 +808,36 @@ impl Supervisor {
             .await?;
         let issued = self.certs.prepare(&desired.served)?;
 
-        // A new active patch means a new php-cgi.exe: its members are stopped
-        // and spawned again from the new folder, on the same ports.
-        let mut replaced = Vec::new();
+        let mut settle = Vec::new();
         for pool in &desired.pools {
-            if current
-                .pools
-                .get(&pool.slot)
-                .is_some_and(|old| old.path != pool.path)
-            {
-                let group = pool.slot.php_group();
-                let old: Vec<ServiceHandle> = self
-                    .services()
-                    .iter()
-                    .filter(|(_, s)| s.group.as_deref() == Some(group.as_str()))
-                    .map(|(_, s)| s.clone())
-                    .collect();
-                for service in &old {
-                    service.stop().await;
-                }
-                self.services()
-                    .retain(|(_, s)| s.group.as_deref() != Some(group.as_str()));
-                // Recorded now: if this apply fails further on, the next one
-                // still sees the members to replace.
-                current.pools.insert(pool.slot, pool.clone());
-                replaced.push(pool.slot);
-            }
-        }
-
-        self.require_restarts(current, &desired.pools, &replaced)
-            .await;
-
-        let mut added = Vec::new();
-        for pool in &desired.pools {
-            for instance in 1..=pool.max {
-                let name = plan::php_member_name(pool.slot, instance);
-                let port = match current.member_ports.get(&name) {
-                    Some(&port) if replaced.contains(&pool.slot) => port,
-                    Some(_) => continue,
-                    None => {
-                        let mut taken: HashSet<u16> =
-                            current.member_ports.values().copied().collect();
-                        if let Some(run) = &current.nginx {
-                            taken.insert(run.http_port);
-                        }
-                        let (name, port) = assign_member_port(
-                            pool,
-                            instance,
-                            &HashMap::new(),
-                            &mut taken,
-                            &self.ctx.events,
-                        )
-                        .await?;
-                        current.member_ports.insert(name, port);
-                        port
+            let existing = self.pools().get(&pool.slot).cloned();
+            match existing {
+                Some(running) => {
+                    if current.pools.get(&pool.slot) != Some(pool) {
+                        running.configure(pool.clone()).await?;
+                        // Recorded now: if this apply fails further on, the
+                        // next one does not configure it again.
+                        current.pools.insert(pool.slot, pool.clone());
+                        settle.push(running);
                     }
-                };
-                let entry = spawn_member(&self.layout, pool, instance, port, &self.ctx);
-                added.push(entry.1.clone());
-                let mut services = self.services();
-                let at = services
-                    .iter()
-                    .position(|(kind, _)| *kind == ServiceKind::Nginx)
-                    .unwrap_or(services.len());
-                services.insert(at, entry);
+                }
+                None => {
+                    let added = self.add_pool(pool).await?;
+                    added.start().await?;
+                    settle.push(added);
+                }
             }
         }
-        for service in &added {
-            service.start().await?;
-        }
-        for service in &added {
-            service.settle(SETTLE_TIMEOUT).await;
+        for pool in &settle {
+            pool.settle(SETTLE_TIMEOUT).await;
         }
 
-        let wanted_names: HashSet<String> = desired
-            .pools
-            .iter()
-            .flat_map(|pool| {
-                (1..=pool.max).map(move |instance| plan::php_member_name(pool.slot, instance))
-            })
-            .collect();
-        let mut next_ports = current.member_ports.clone();
-        next_ports.retain(|name, _| wanted_names.contains(name));
         let (served, blocked) = leave_out_taken_local_ports(&self.layout, desired.served);
+        let upstreams = self.upstreams(&desired.pools);
         let inputs = NginxInputs {
             config: &config,
-            pools: &desired.pools,
-            member_ports: &next_ports,
+            upstreams: &upstreams,
+            taken: self.php_ports(),
             served: &served,
             wanted: desired.wanted,
             certs_changed: !issued.is_empty(),
@@ -876,13 +845,16 @@ impl Supervisor {
         self.apply_nginx(current, desired.nginx_dir, &inputs)
             .await?;
 
-        let removed: Vec<String> = current
-            .member_ports
-            .keys()
-            .filter(|name| !next_ports.contains_key(*name))
-            .cloned()
-            .collect();
-        current.member_ports = next_ports;
+        let wanted: HashSet<Slot> = desired.pools.iter().map(|pool| pool.slot).collect();
+        let removed: Vec<Pool> = {
+            let mut pools = self.pools();
+            let gone: Vec<Slot> = pools
+                .keys()
+                .filter(|slot| !wanted.contains(slot))
+                .copied()
+                .collect();
+            gone.iter().filter_map(|slot| pools.remove(slot)).collect()
+        };
         current.pools = desired
             .pools
             .into_iter()
@@ -893,22 +865,103 @@ impl Supervisor {
         current.config = config;
         self.record_hosts(&projects);
         current.projects = projects;
-        // nginx's old workers may still be finishing requests on these members;
-        // stopping them now fails those requests. Acceptable for Phase 0.
-        for name in removed {
-            let handle = self
-                .services()
-                .iter()
-                .find(|(_, s)| s.name == name)
-                .map(|(_, s)| s.clone());
-            if let Some(handle) = handle {
-                handle.stop().await;
-            }
-            self.services().retain(|(_, s)| s.name != name);
-            let _ = self.ctx.state.send(StateUpdate::Removed(name));
+        // After nginx's reload, so its new workers no longer send them requests.
+        for pool in removed {
+            pool.close().await;
         }
         self.publish_used_by(&desired.used_by).await;
         Ok(issued)
+    }
+}
+
+/// What a start or stop acts on.
+enum Target {
+    Pool(Pool),
+    Service(ServiceHandle),
+}
+
+/// Makes the php-cgi members of a PHP version.
+#[derive(Clone)]
+pub struct PhpMembers {
+    layout: Layout,
+    ctx: ServiceContext,
+}
+
+impl Factory for PhpMembers {
+    type Member = ServiceHandle;
+
+    async fn create(
+        &self,
+        pool: &PhpPool,
+        instance: u8,
+        mut taken: HashSet<u16>,
+    ) -> anyhow::Result<ServiceHandle> {
+        let name = plan::php_member_name(pool.slot, instance);
+        let preferred = php_pool_port(pool.slot, instance)?;
+        let port = assign_port(
+            &name,
+            preferred,
+            &band_candidates(preferred),
+            &mut taken,
+            &self.ctx.events,
+        )
+        .await?;
+        let spec = plan::php_member_spec(&self.layout, pool, instance, port);
+        Ok(spawn_service(
+            spec,
+            GracefulStop::Kill,
+            Vec::new(),
+            &self.ctx,
+        ))
+    }
+
+    async fn respec(&self, member: &ServiceHandle, pool: &PhpPool, instance: u8) {
+        let spec = plan::php_member_spec(&self.layout, pool, instance, member.port);
+        member.respec(spec).await;
+    }
+
+    fn removed(&self, member: &ServiceHandle) {
+        let _ = self
+            .ctx
+            .state
+            .send(StateUpdate::Removed(member.name.clone()));
+    }
+}
+
+impl Member for ServiceHandle {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn port(&self) -> u16 {
+        self.port
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        ServiceHandle::snapshot(self)
+    }
+
+    fn state(&self) -> ServiceState {
+        ServiceHandle::state(self)
+    }
+
+    fn watch(&self) -> watch::Receiver<Snapshot> {
+        ServiceHandle::watch(self)
+    }
+
+    async fn start(&self) -> bool {
+        matches!(
+            ServiceHandle::start(self).await,
+            Ok(()) | Err(ServiceError::AlreadyRunning)
+        )
+    }
+
+    async fn stop(&self) {
+        ServiceHandle::stop(self).await;
+    }
+
+    async fn set_used_by(&self, projects: Vec<String>) {
+        ServiceHandle::set_used_by(self, projects).await;
     }
 }
 
@@ -924,35 +977,6 @@ impl NginxRun {
 /// nginx listens for HTTPS while a served project uses TLS.
 fn wants_https(served: &[Project]) -> bool {
     served.iter().any(certs::wants_certificate)
-}
-
-fn spawn_member(
-    layout: &Layout,
-    pool: &PhpPool,
-    instance: u8,
-    port: u16,
-    ctx: &ServiceContext,
-) -> Entry {
-    let spec = plan::php_member_spec(layout, pool, instance, port);
-    (
-        ServiceKind::PhpCgi,
-        spawn_service(spec, GracefulStop::Kill, Vec::new(), ctx),
-    )
-}
-
-/// Port for a pool member: the one stored by a previous run, else its default.
-async fn assign_member_port(
-    pool: &PhpPool,
-    instance: u8,
-    stored: &HashMap<String, u16>,
-    taken: &mut HashSet<u16>,
-    events: &EventSender,
-) -> anyhow::Result<(String, u16)> {
-    let name = plan::php_member_name(pool.slot, instance);
-    let default = php_pool_port(pool.slot, instance)?;
-    let preferred = stored.get(&name).copied().unwrap_or(default);
-    let port = assign_port(&name, preferred, &band_candidates(preferred), taken, events).await?;
-    Ok((name, port))
 }
 
 /// Picks the first free candidate; announces a move away from `preferred`.
@@ -986,23 +1010,9 @@ fn nginx_files(
     layout: &Layout,
     nginx_dir: &Path,
     ports: Ports,
-    pools: &[PhpPool],
-    member_ports: &BTreeMap<String, u16>,
+    upstreams: &[Upstream],
     served: &[Project],
 ) -> anyhow::Result<Vec<ConfFile>> {
-    let upstreams: Vec<Upstream> = pools
-        .iter()
-        .map(|pool| Upstream {
-            name: pool.slot.php_group(),
-            ports: (1..=pool.max)
-                .filter_map(|i| {
-                    member_ports
-                        .get(&plan::php_member_name(pool.slot, i))
-                        .copied()
-                })
-                .collect(),
-        })
-        .collect();
     let presets = user_presets(layout)?;
     let renderer = Renderer::new(layout, nginx_dir, ports, &presets)?;
     let ejected = served
@@ -1023,7 +1033,7 @@ fn nginx_files(
             ejected: ejected.as_deref(),
         })
         .collect();
-    Ok(renderer.render(&upstreams, &served)?)
+    Ok(renderer.render(upstreams, &served)?)
 }
 
 /// Writes nginx's config; with the running nginx's `master`, reloads it and
@@ -1161,6 +1171,8 @@ fn missing_nginx_row(http_port: u16) -> Snapshot {
         error: Some(AgentError::ToolNotInstalled { tool: Tool::Nginx }.body()),
         warnings: Vec::new(),
         used_by: Vec::new(),
+        busy: false,
+        queued: 0,
     }
 }
 

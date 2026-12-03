@@ -46,13 +46,13 @@ enum Command {
     Start(oneshot::Sender<Result<(), Rejected>>),
     Stop(oneshot::Sender<()>),
     UsedBy(Vec<String>),
-    Respec(Box<ServiceSpec>, ochre_proto::Warning),
+    Respec(Box<ServiceSpec>),
 }
 
 #[derive(Clone)]
 pub struct ServiceHandle {
     pub name: String,
-    pub group: Option<String>,
+    pub port: u16,
     pub log_file: PathBuf,
     commands: mpsc::Sender<Command>,
     status: watch::Receiver<Snapshot>,
@@ -61,6 +61,14 @@ pub struct ServiceHandle {
 impl ServiceHandle {
     pub fn snapshot(&self) -> Snapshot {
         self.status.borrow().clone()
+    }
+
+    pub fn state(&self) -> ServiceState {
+        self.status.borrow().state
+    }
+
+    pub fn watch(&self) -> watch::Receiver<Snapshot> {
+        self.status.clone()
     }
 
     pub async fn start(&self) -> Result<(), ServiceError> {
@@ -89,13 +97,9 @@ impl ServiceHandle {
         let _ = self.commands.send(Command::UsedBy(projects)).await;
     }
 
-    /// A stopped service takes `spec` at once; a running one at its next
-    /// spawn, showing `warning` until then.
-    pub async fn respec(&self, spec: ServiceSpec, warning: ochre_proto::Warning) {
-        let _ = self
-            .commands
-            .send(Command::Respec(Box::new(spec), warning))
-            .await;
+    /// A stopped service takes `spec` at once; a running one at its next spawn.
+    pub async fn respec(&self, spec: ServiceSpec) {
+        let _ = self.commands.send(Command::Respec(Box::new(spec))).await;
     }
 
     /// Waits until the service has left `starting`, or `timeout` passes.
@@ -110,6 +114,7 @@ impl ServiceHandle {
     }
 }
 
+#[derive(Clone)]
 pub struct ServiceContext {
     pub spawner: Spawner,
     pub events: EventSender,
@@ -133,13 +138,15 @@ pub fn spawn_service(
         error: None,
         warnings,
         used_by: Vec::new(),
+        busy: false,
+        queued: 0,
     };
     let (status_tx, status_rx) = watch::channel(initial.clone());
     let _ = ctx.state.send(StateUpdate::Service(initial));
     let (commands, commands_rx) = mpsc::channel(16);
     let handle = ServiceHandle {
         name: spec.name.clone(),
-        group: spec.group.clone(),
+        port: spec.port,
         log_file: spec.log_file.clone(),
         commands,
         status: status_rx,
@@ -253,9 +260,8 @@ impl Actor {
                 Wake::Command(Some(cmd)) => self.on_command(cmd).await,
                 Wake::Exited(status) => {
                     self.child = None;
-                    let input = self.exit_input(&status);
-                    self.log_exit(status, input);
-                    self.apply(input).await;
+                    self.log_exit(status);
+                    self.apply(Input::Exited).await;
                 }
                 Wake::Timer(kind) => {
                     self.timer = None;
@@ -293,21 +299,12 @@ impl Actor {
                 snapshot.used_by = projects;
                 true
             }),
-            Command::Respec(spec, warning) => {
+            Command::Respec(spec) => {
                 if matches!(self.life.state(), LifeState::Stopped | LifeState::Failed) {
                     self.spec = *spec;
                     self.pending = None;
-                    self.modify(|snapshot| without_warning(snapshot, warning.code));
                 } else {
                     self.pending = Some(*spec);
-                    self.modify(|snapshot| {
-                        if snapshot.warnings.contains(&warning) {
-                            return false;
-                        }
-                        without_warning(snapshot, warning.code);
-                        snapshot.warnings.push(warning);
-                        true
-                    });
                 }
             }
         }
@@ -442,14 +439,10 @@ impl Actor {
         None
     }
 
-    /// Before a spawn: a pending spec replaces the current one, and its
-    /// `restart_required` warning goes.
+    /// Before a spawn: a pending spec replaces the current one.
     fn take_pending(&mut self) {
         if let Some(spec) = self.pending.take() {
             self.spec = spec;
-            self.modify(|snapshot| {
-                without_warning(snapshot, ochre_proto::WarningCode::RestartRequired)
-            });
         }
     }
 
@@ -503,21 +496,9 @@ impl Actor {
         self.timer = Some((Instant::now() + after, kind));
     }
 
-    fn exit_input(&self, status: &std::io::Result<std::process::ExitStatus>) -> Input {
-        let clean = matches!(status, Ok(s) if s.code() == Some(0));
-        if self.spec.recycles && clean {
-            Input::Recycled
-        } else {
-            Input::Exited
-        }
-    }
-
-    fn log_exit(&self, status: std::io::Result<std::process::ExitStatus>, input: Input) {
+    fn log_exit(&self, status: std::io::Result<std::process::ExitStatus>) {
         let expected = self.life.state() == LifeState::Stopping;
         match status.map(|s| s.code()) {
-            Ok(Some(_)) if input == Input::Recycled && !expected => {
-                tracing::info!(service = %self.spec.name, "recycled after its request limit");
-            }
             Ok(Some(code)) if expected => {
                 tracing::info!(service = %self.spec.name, code, "exited");
             }
@@ -555,13 +536,6 @@ impl Actor {
             let _ = self.events.send(Event::StatusChanged(snapshot));
         }
     }
-}
-
-/// True when a warning with `code` was there.
-fn without_warning(snapshot: &mut Snapshot, code: ochre_proto::WarningCode) -> bool {
-    let before = snapshot.warnings.len();
-    snapshot.warnings.retain(|warning| warning.code != code);
-    snapshot.warnings.len() != before
 }
 
 async fn wait_child(child: &mut Option<Child>) -> std::io::Result<std::process::ExitStatus> {
