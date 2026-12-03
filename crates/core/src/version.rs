@@ -56,13 +56,16 @@ impl FromStr for Slot {
     }
 }
 
-/// A full release version, `X.Y.Z` with an optional rebuild suffix `-N`
-/// (php.net publishes rebuilds such as `8.4.27-1`).
+/// A full release version, `X.Y.Z` with an optional fourth number `.R`
+/// (MySQL's `8.4.13.1`) and an optional rebuild suffix `-N` (php.net's
+/// `8.4.27-1`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Version {
     pub major: u16,
     pub minor: u16,
     pub patch: u16,
+    /// 0 when the version has three numbers.
+    pub revision: u16,
     pub build: u16,
 }
 
@@ -84,6 +87,9 @@ impl Version {
 impl fmt::Display for Version {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}.{}.{}", self.major, self.minor, self.patch)?;
+        if self.revision > 0 {
+            write!(f, ".{}", self.revision)?;
+        }
         if self.build > 0 {
             write!(f, "-{}", self.build)?;
         }
@@ -97,7 +103,7 @@ impl FromStr for Version {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let err = || VersionError {
             input: s.to_owned(),
-            expected: "X.Y.Z or X.Y.Z-N, e.g. 8.4.27-1",
+            expected: "X.Y.Z, X.Y.Z.R or X.Y.Z-N, e.g. 8.4.27-1",
         };
         let (numbers, build) = match s.split_once('-') {
             Some((numbers, build)) => (numbers, parse_number(build).ok_or_else(err)?),
@@ -109,6 +115,10 @@ impl FromStr for Version {
             major: next()?,
             minor: next()?,
             patch: next()?,
+            revision: match parts.next() {
+                Some(revision) => parse_number(revision).ok_or_else(err)?,
+                None => 0,
+            },
             build,
         };
         if parts.next().is_some() {
@@ -191,6 +201,10 @@ mod tests {
         assert_eq!(rebuilt.to_string(), "8.4.27-1");
         assert_eq!(rebuilt.slot(), Slot { major: 8, minor: 4 });
         assert_eq!("8.10.0".parse::<Version>().unwrap().minor, 10);
+        let mysql: Version = "8.4.13.1".parse().unwrap();
+        assert_eq!((mysql.patch, mysql.revision, mysql.build), (13, 1, 0));
+        assert_eq!(mysql.to_string(), "8.4.13.1");
+        assert_eq!(mysql.slot(), Slot { major: 8, minor: 4 });
     }
 
     #[test]
@@ -199,6 +213,8 @@ mod tests {
         let rebuilt: Version = "8.4.27-1".parse().unwrap();
         let next: Version = "8.4.28".parse().unwrap();
         assert!(base < rebuilt && rebuilt < next);
+        let four: Version = "8.4.27.1".parse().unwrap();
+        assert!(rebuilt < four && four < next);
     }
 
     #[test]
@@ -216,7 +232,8 @@ mod tests {
         for bad in [
             "",
             "8.4",
-            "8.4.27.1",
+            "8.4.27.1.2",
+            "8.4.27.",
             "8.4.27-",
             "8.4.27-rc1",
             "8.4.x",
