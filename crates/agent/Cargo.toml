@@ -26,6 +26,7 @@ reqwest.workspace = true
 zip.workspace = true
 rcgen.workspace = true
 x509-parser.workspace = true
+pgp.workspace = true
 
 [lints]
 workspace = true

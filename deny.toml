@@ -3,6 +3,16 @@
 [graph]
 targets = ["x86_64-pc-windows-msvc"]
 
+# All three come with pgp, which still uses the previous RustCrypto releases
+# (rpgp issue 573). Remove each once pgp moves to the fixed versions; cargo deny
+# warns when an ignored advisory no longer matches anything.
+[advisories]
+ignore = [
+  { id = "RUSTSEC-2023-0071", reason = "rsa 0.9: leaks a private key; Ochre only verifies with a public key (fixed in rsa 0.10)" },
+  { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5: timing on secret values; Ochre only verifies with a public key (fixed in 0.7.6)" },
+  { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1: AVX-512 backend, nightly only; Ochre builds on stable (fixed in 5.1.0)" },
+]
+
 [licenses]
 allow = [
   "MIT", "Apache-2.0", "ISC",
@@ -19,6 +29,7 @@ multiple-versions = "warn"
 skip-tree = [
   { crate = "slint", reason = "duplicates inside Slint's own dependency tree" },
   { crate = "slint-build", reason = "duplicates inside Slint's own dependency tree" },
+  { crate = "pgp", reason = "pgp still uses the previous RustCrypto releases (rpgp issue 573)" },
 ]
 # rcgen's aws_lc_rs feature turns on x509-parser's verify-aws, which takes
 # aws-lc-rs with its default ring-io feature and that feature's old untrusted.
