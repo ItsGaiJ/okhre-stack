@@ -50,6 +50,21 @@ impl Client {
         }
     }
 
+    /// Waits up to `timeout` for an agent that is starting to serve, then
+    /// completes the handshake.
+    pub async fn connect_when_up(client: &str, timeout: Duration) -> Client {
+        let name = pipe_name();
+        let started = std::time::Instant::now();
+        while ClientOptions::new().open(&name).is_err() {
+            assert!(
+                started.elapsed() < timeout,
+                "the agent did not serve {name} in time"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Client::connect(client).await
+    }
+
     /// Opens the pipe and completes the handshake.
     pub async fn connect(client: &str) -> Client {
         let mut this = Client::open().await;
