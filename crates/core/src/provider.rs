@@ -4,8 +4,12 @@
 //! No network or process code: the agent fetches the indexes and runs the
 //! binaries, and hands the results to a [`Provider`].
 
+pub mod mailpit;
+pub mod mysql;
 pub mod nginx;
 pub mod php;
+pub mod redis;
+pub mod rustfs;
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -70,6 +74,47 @@ pub enum ZipLayout {
     FilesAtTop,
     /// nginx: everything in one folder (`nginx-1.30.8/`), stripped on extraction.
     OneTopFolder,
+    /// `OneTopFolder` when every entry is in the same folder, else `FilesAtTop`.
+    Detect,
+}
+
+impl ZipLayout {
+    /// `Detect` settled from the zip's entry names; the others as they are.
+    pub fn settle<'a>(self, names: impl IntoIterator<Item = &'a str>) -> ZipLayout {
+        if self != ZipLayout::Detect {
+            return self;
+        }
+        let mut top: Option<&str> = None;
+        let mut nested = false;
+        for name in names {
+            let name = name.trim_start_matches("./");
+            let (first, rest) = match name.find(['/', '\\']) {
+                Some(at) => (&name[..at], &name[at + 1..]),
+                None => (name, ""),
+            };
+            if rest.is_empty() && !name.ends_with(['/', '\\']) {
+                return ZipLayout::FilesAtTop;
+            }
+            match top {
+                Some(seen) if seen != first => return ZipLayout::FilesAtTop,
+                _ => top = Some(first),
+            }
+            nested |= !rest.is_empty();
+        }
+        if nested {
+            ZipLayout::OneTopFolder
+        } else {
+            ZipLayout::FilesAtTop
+        }
+    }
+}
+
+/// What a zip's file name, as its publisher names it, says about the build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileName {
+    Version(Version),
+    /// The publisher's name carries no version (Mailpit's); the binary says.
+    Unversioned,
 }
 
 /// A command whose output identifies a build: `exe` is relative to the folder.
@@ -124,6 +169,9 @@ pub trait Provider: Send + Sync {
             .map(|artifact| artifact.version.slot())
     }
     fn layout(&self) -> ZipLayout;
+    /// A zip the user downloaded: whether its name is one this publisher
+    /// uses, and the version it names. None: not recognised.
+    fn file_name(&self, name: &str) -> Option<FileName>;
     /// Commands to run in an installed folder; their outputs (stdout then
     /// stderr), in the same order, go to [`Provider::identify`].
     fn probes(&self) -> Vec<Probe>;
@@ -159,11 +207,33 @@ pub fn entry_target(name: &str, layout: ZipLayout) -> Result<Option<PathBuf>, Un
     let parts = match layout {
         ZipLayout::FilesAtTop => &parts[..],
         ZipLayout::OneTopFolder => parts.get(1..).unwrap_or(&[]),
+        ZipLayout::Detect => return Err(unsafe_entry()),
     };
     if parts.is_empty() {
         return Ok(None);
     }
     Ok(Some(parts.iter().collect()))
+}
+
+/// The version in the first word of `text` that follows `marker` and starts
+/// with digits (an optional `v` before them is skipped): `Ver 8.4.13 for…`.
+pub fn version_after(text: &str, marker: &str) -> Option<Version> {
+    text.match_indices(marker).find_map(|(at, _)| {
+        let rest = text[at + marker.len()..].trim_start();
+        let rest = rest.strip_prefix('v').unwrap_or(rest);
+        let end = rest
+            .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .unwrap_or(rest.len());
+        rest[..end].trim_end_matches('.').parse().ok()
+    })
+}
+
+/// `<prefix><version><suffix>`, case as published: `nginx-1.30.8.zip`.
+pub fn version_between(name: &str, prefix: &str, suffix: &str) -> Option<Version> {
+    name.strip_prefix(prefix)?
+        .strip_suffix(suffix)?
+        .parse()
+        .ok()
 }
 
 pub fn parse_sha256(hex: &str) -> Option<[u8; 32]> {
@@ -232,6 +302,47 @@ mod tests {
                 "{bad} should be refused"
             );
         }
+    }
+
+    #[test]
+    fn a_detected_layout_strips_one_shared_folder() {
+        let settle = |names: &[&str]| ZipLayout::Detect.settle(names.iter().copied());
+        assert_eq!(
+            settle(&["redis/", "redis/redis-server.exe", "redis/x/y.dll"]),
+            ZipLayout::OneTopFolder
+        );
+        assert_eq!(settle(&["mailpit.exe", "LICENSE"]), ZipLayout::FilesAtTop);
+        assert_eq!(settle(&["a/x.exe", "b/y.exe"]), ZipLayout::FilesAtTop);
+        assert_eq!(settle(&["a/x.exe", "README"]), ZipLayout::FilesAtTop);
+        assert_eq!(settle(&["only/"]), ZipLayout::FilesAtTop);
+        assert_eq!(
+            ZipLayout::FilesAtTop.settle(["a/x.exe"]),
+            ZipLayout::FilesAtTop
+        );
+        assert!(entry_target("a/x.exe", ZipLayout::Detect).is_err());
+    }
+
+    #[test]
+    fn versions_are_read_after_a_marker() {
+        let v = |text: &str| text.parse::<Version>().unwrap();
+        assert_eq!(
+            version_after("mysqld.exe  Ver 8.4.13 for Win64", "Ver "),
+            Some(v("8.4.13"))
+        );
+        assert_eq!(
+            version_after("Redis server v=8.12.0 sha=0", "v="),
+            Some(v("8.12.0"))
+        );
+        assert_eq!(
+            version_after("mailpit v1.34.1 compiled with go", "mailpit "),
+            Some(v("1.34.1"))
+        );
+        assert_eq!(version_after("Ver x", "Ver "), None);
+        assert_eq!(
+            version_between("nginx-1.30.8.zip", "nginx-", ".zip"),
+            Some(v("1.30.8"))
+        );
+        assert_eq!(version_between("nginx-1.30.zip", "nginx-", ".zip"), None);
     }
 
     #[test]

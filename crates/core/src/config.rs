@@ -11,6 +11,7 @@ use serde::Deserialize;
 use toml_edit::{Document, DocumentMut, Item, Table};
 
 use crate::ports::{self, DYNAMIC_RANGE_START, MAX_POOL_INSTANCES};
+use crate::slots::Tool;
 use crate::version::Slot;
 
 /// What is wrong with a config file, as a stable code for clients.
@@ -244,6 +245,19 @@ pub const DEFAULT_APP_TOML: &str = r#"# Ochre Stack settings. Every key is optio
 # hold = false            # true: `ochre php update` leaves this version alone
 # run = false             # true: runs even when no enabled project uses it
 
+# A section per MySQL and Redis version, written when it is installed:
+# [mysql."8.4"]
+# run = false             # true: runs, also after a restart; `ochre service on mysql-8.4`
+# port = 15306            # chosen at install; edit it to move the service
+# hold = false            # true: `ochre mysql update` leaves this version alone
+
+# One Mailpit and one RustFS run at a time, with the same keys:
+# [mailpit]
+# slot = "1.34"           # the installed version to run; default: the highest
+# run = false
+# port = 11025            # SMTP (RustFS: the S3 API, 15090)
+# web_port = 18025        # the web UI (RustFS: console_port = 15091)
+
 # Projects have a file each in etc/projects/: `ochre project add <folder>`.
 # A PHP version runs while an enabled project uses it, or while its `run` is true.
 "#;
@@ -253,6 +267,42 @@ pub struct AppConfig {
     pub nginx: NginxConfig,
     /// Only the slots with a `[php."X.Y"]` section; see [`AppConfig::php_settings`].
     pub php: BTreeMap<Slot, PhpSettings>,
+    pub mysql: BTreeMap<Slot, ServiceSettings>,
+    pub redis: BTreeMap<Slot, ServiceSettings>,
+    pub mailpit: ServiceSettings,
+    pub rustfs: ServiceSettings,
+}
+
+/// A MySQL, Redis, Mailpit or RustFS section.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ServiceSettings {
+    /// Mailpit and RustFS only: the installed slot to run; None: the highest.
+    pub slot: Option<Slot>,
+    /// The on/off switch: runs, also after an agent restart.
+    pub run: bool,
+    /// Chosen at install; None until then.
+    pub port: Option<u16>,
+    /// Mailpit's `web_port`, RustFS's `console_port`.
+    pub second_port: Option<u16>,
+    /// `update` refuses to change the slot.
+    pub hold: bool,
+}
+
+/// A change to a service's section; None keeps the current value.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ServiceChange {
+    pub run: Option<bool>,
+    pub port: Option<u16>,
+    pub second_port: Option<u16>,
+}
+
+/// The key of a two-port service's second port.
+pub fn second_port_key(tool: Tool) -> Option<&'static str> {
+    match tool {
+        Tool::Mailpit => Some("web_port"),
+        Tool::Rustfs => Some("console_port"),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -337,6 +387,55 @@ struct RawConfig {
     nginx: NginxConfig,
     #[serde(default)]
     php: BTreeMap<String, RawPhpSettings>,
+    #[serde(default)]
+    mysql: BTreeMap<String, RawService>,
+    #[serde(default)]
+    redis: BTreeMap<String, RawService>,
+    #[serde(default)]
+    mailpit: Option<RawMailpit>,
+    #[serde(default)]
+    rustfs: Option<RawRustfs>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawService {
+    #[serde(default)]
+    run: bool,
+    #[serde(default)]
+    port: Option<u16>,
+    #[serde(default)]
+    hold: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawMailpit {
+    #[serde(default)]
+    slot: Option<Slot>,
+    #[serde(default)]
+    run: bool,
+    #[serde(default)]
+    port: Option<u16>,
+    #[serde(default)]
+    web_port: Option<u16>,
+    #[serde(default)]
+    hold: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawRustfs {
+    #[serde(default)]
+    slot: Option<Slot>,
+    #[serde(default)]
+    run: bool,
+    #[serde(default)]
+    port: Option<u16>,
+    #[serde(default)]
+    console_port: Option<u16>,
+    #[serde(default)]
+    hold: bool,
 }
 
 /// `instances` is Phase 1's fixed pool size: it still reads as `min = max`.
@@ -491,40 +590,8 @@ pub fn with_php_pool(
         path.push(key(name));
         ConfigError::invalid_at(&path, explanation)
     })?;
-    let mut doc: DocumentMut = text.parse().map_err(|err: toml_edit::TomlError| {
-        ConfigError::new(ConfigReason::Syntax, err.to_string())
-    })?;
-    let exists = doc
-        .get("php")
-        .and_then(Item::as_table_like)
-        .is_some_and(|php| php.contains_key(&slot.to_string()));
-    // Comments at the end of the file stay above a new section.
-    let trailing = if exists {
-        String::new()
-    } else {
-        let trailing = doc.trailing().as_str().unwrap_or_default().to_owned();
-        doc.set_trailing("");
-        trailing
-    };
-    let php = doc
-        .entry("php")
-        .or_insert_with(|| {
-            let mut table = Table::new();
-            table.set_implicit(true);
-            Item::Table(table)
-        })
-        .as_table_like_mut()
-        .ok_or_else(|| ConfigError::invalid_at(&at[..1], "php is not a table"))?;
-    let section = php
-        .entry(&slot.to_string())
-        .or_insert_with(|| {
-            let mut table = Table::new();
-            table.set_position(Some(isize::MAX));
-            table.decor_mut().set_prefix(trailing);
-            Item::Table(table)
-        })
-        .as_table_like_mut()
-        .ok_or_else(|| ConfigError::invalid_at(&at, "not a table"))?;
+    let mut doc = edit_document(text)?;
+    let section = section(&mut doc, &["php", &slot.to_string()])?;
     let had_instances = section.remove("instances").is_some();
     if change.min.is_some() || had_instances {
         set_value(section, "min", i64::from(wanted.min));
@@ -539,6 +606,91 @@ pub fn with_php_pool(
         set_value(section, "run", wanted.run);
     }
     Ok((doc.to_string(), wanted))
+}
+
+/// The text of `app.toml` with `change` written into the service's section:
+/// `[mysql."8.4"]`, `[redis."8.12"]`, `[mailpit]` or `[rustfs]`.
+pub fn with_service(
+    text: &str,
+    tool: Tool,
+    slot: Slot,
+    change: ServiceChange,
+) -> Result<String, ConfigError> {
+    let slot = slot.to_string();
+    let path: &[&str] = if tool.single() {
+        &[tool.name()]
+    } else {
+        &[tool.name(), &slot]
+    };
+    let mut doc = edit_document(text)?;
+    let section = section(&mut doc, path)?;
+    if let Some(run) = change.run {
+        set_value(section, "run", run);
+    }
+    if let Some(port) = change.port {
+        set_value(section, "port", i64::from(port));
+    }
+    if let (Some(port), Some(name)) = (change.second_port, second_port_key(tool)) {
+        set_value(section, name, i64::from(port));
+    }
+    let text = doc.to_string();
+    AppConfig::parse(&text)?;
+    Ok(text)
+}
+
+fn edit_document(text: &str) -> Result<DocumentMut, ConfigError> {
+    text.parse().map_err(|err: toml_edit::TomlError| {
+        ConfigError::new(ConfigReason::Syntax, err.to_string())
+    })
+}
+
+/// The table at `path` (one key, or a table and a key), added after
+/// everything else when missing, below the comments that close the file.
+fn section<'a>(
+    doc: &'a mut DocumentMut,
+    path: &[&str],
+) -> Result<&'a mut dyn toml_edit::TableLike, ConfigError> {
+    let steps: Vec<Step> = path.iter().map(|name| key(name)).collect();
+    let exists = match path {
+        [only] => doc.contains_key(only),
+        [parent, child] => doc
+            .get(parent)
+            .and_then(Item::as_table_like)
+            .is_some_and(|table| table.contains_key(child)),
+        _ => false,
+    };
+    let trailing = if exists {
+        String::new()
+    } else {
+        let trailing = doc.trailing().as_str().unwrap_or_default().to_owned();
+        doc.set_trailing("");
+        trailing
+    };
+    let new_table = move || {
+        let mut table = Table::new();
+        table.set_position(Some(isize::MAX));
+        table.decor_mut().set_prefix(trailing);
+        Item::Table(table)
+    };
+    let item = match path {
+        [only] => doc.entry(only).or_insert_with(new_table),
+        [parent, child] => doc
+            .entry(parent)
+            .or_insert_with(|| {
+                let mut table = Table::new();
+                table.set_implicit(true);
+                Item::Table(table)
+            })
+            .as_table_like_mut()
+            .ok_or_else(|| {
+                ConfigError::invalid_at(&steps[..1], format!("{parent} is not a table"))
+            })?
+            .entry(child)
+            .or_insert_with(new_table),
+        _ => return Err(ConfigError::invalid_at(&steps, "not a section")),
+    };
+    item.as_table_like_mut()
+        .ok_or_else(|| ConfigError::invalid_at(&steps, "not a table"))
 }
 
 /// `min` ≤ `max`, both 1–9; `idle` at least a second.
@@ -653,17 +805,115 @@ impl AppConfig {
             php.insert(slot, settings);
         }
 
+        let mut services = Vec::new();
+        let mut mysql = BTreeMap::new();
+        let mut redis = BTreeMap::new();
+        for (tool, raws, out) in [
+            (Tool::Mysql, raw.mysql, &mut mysql),
+            (Tool::Redis, raw.redis, &mut redis),
+        ] {
+            for (name, raw) in raws {
+                let slot: Slot = name
+                    .parse()
+                    .map_err(|err| at.invalid(&[key(tool.name()), key(&name)], format!("{err}")))?;
+                let settings = ServiceSettings {
+                    slot: None,
+                    run: raw.run,
+                    port: raw.port,
+                    second_port: None,
+                    hold: raw.hold,
+                };
+                services.push((tool, vec![key(tool.name()), key(&name)], settings));
+                out.insert(slot, settings);
+            }
+        }
+        let mailpit = raw
+            .mailpit
+            .map_or_else(ServiceSettings::default, |raw| ServiceSettings {
+                slot: raw.slot,
+                run: raw.run,
+                port: raw.port,
+                second_port: raw.web_port,
+                hold: raw.hold,
+            });
+        let rustfs = raw
+            .rustfs
+            .map_or_else(ServiceSettings::default, |raw| ServiceSettings {
+                slot: raw.slot,
+                run: raw.run,
+                port: raw.port,
+                second_port: raw.console_port,
+                hold: raw.hold,
+            });
+        services.push((Tool::Mailpit, vec![key("mailpit")], mailpit));
+        services.push((Tool::Rustfs, vec![key("rustfs")], rustfs));
+        check_service_ports(&services, |path, explanation| at.invalid(path, explanation))?;
+
         Ok(AppConfig {
             nginx: raw.nginx,
             php,
+            mysql,
+            redis,
+            mailpit,
+            rustfs,
         })
     }
+}
+
+/// Every service port is allowed and used once. Each entry is a section's
+/// path with its settings.
+fn check_service_ports(
+    services: &[(Tool, Vec<Step>, ServiceSettings)],
+    invalid: impl Fn(&[Step], String) -> ConfigError,
+) -> Result<(), ConfigError> {
+    let mut seen: BTreeMap<u16, String> = BTreeMap::new();
+    for (tool, path, settings) in services {
+        let second = second_port_key(*tool).unwrap_or("second_port");
+        for (name, port) in [("port", settings.port), (second, settings.second_port)] {
+            let Some(port) = port else {
+                continue;
+            };
+            let mut at = path.clone();
+            at.push(key(name));
+            if port == 0 || port >= DYNAMIC_RANGE_START {
+                return Err(invalid(
+                    &at,
+                    format!("{port} is not allowed: use 1..{DYNAMIC_RANGE_START}"),
+                ));
+            }
+            let here = dotted(&at);
+            if let Some(first) = seen.insert(port, here) {
+                return Err(invalid(&at, format!("{port} is already {first}")));
+            }
+        }
+    }
+    Ok(())
 }
 
 impl AppConfig {
     /// A slot's settings: its `[php."X.Y"]` section, else the defaults.
     pub fn php_settings(&self, slot: Slot) -> PhpSettings {
         self.php.get(&slot).copied().unwrap_or_default()
+    }
+
+    /// A service slot's settings; the one section of Mailpit or RustFS
+    /// whatever the slot.
+    pub fn service(&self, tool: Tool, slot: Slot) -> ServiceSettings {
+        match tool {
+            Tool::Mysql => self.mysql.get(&slot).copied().unwrap_or_default(),
+            Tool::Redis => self.redis.get(&slot).copied().unwrap_or_default(),
+            Tool::Mailpit | Tool::Rustfs => self.single(tool),
+            Tool::Php | Tool::Nginx => ServiceSettings::default(),
+        }
+    }
+
+    /// The section of Mailpit or RustFS.
+    pub fn single(&self, tool: Tool) -> ServiceSettings {
+        match tool {
+            Tool::Mailpit => self.mailpit,
+            Tool::Rustfs => self.rustfs,
+            _ => ServiceSettings::default(),
+        }
     }
 
     /// The PHP versions set to run with no project.
@@ -769,6 +1019,90 @@ mod tests {
         let err = with_php_pool(&text, slot("8.4"), too_many).unwrap_err();
         assert_eq!(err.reason, ConfigReason::InvalidValue);
         assert_eq!(err.key.as_deref(), Some("php.\"8.4\".min"));
+    }
+
+    #[test]
+    fn services_have_a_section_each() {
+        let text = "[mysql.\"8.4\"]\nrun = true\nport = 15306\nhold = true\n\n[redis.\"8.12\"]\nport = 15379\n\n[mailpit]\nslot = \"1.34\"\nrun = true\nport = 11025\nweb_port = 18025\n\n[rustfs]\nconsole_port = 15091\n";
+        let config = AppConfig::parse(text).unwrap();
+        let mysql = config.service(Tool::Mysql, slot("8.4"));
+        assert!(mysql.run && mysql.hold);
+        assert_eq!(mysql.port, Some(15306));
+        assert_eq!(
+            config.service(Tool::Mysql, slot("9.7")),
+            ServiceSettings::default()
+        );
+        assert_eq!(config.service(Tool::Redis, slot("8.12")).port, Some(15379));
+        let mailpit = config.service(Tool::Mailpit, slot("1.0"));
+        assert_eq!(mailpit.slot, Some(slot("1.34")));
+        assert_eq!(
+            (mailpit.port, mailpit.second_port),
+            (Some(11025), Some(18025))
+        );
+        assert_eq!(
+            config.service(Tool::Rustfs, slot("1.0")).second_port,
+            Some(15091)
+        );
+
+        for (bad, at) in [
+            (
+                "[mysql.\"8.4\"]\nport = 15306\n[redis.\"8.12\"]\nport = 15306\n",
+                "redis.\"8.12\".port",
+            ),
+            (
+                "[mailpit]\nport = 18025\nweb_port = 18025\n",
+                "mailpit.web_port",
+            ),
+            ("[mysql.\"8.4\"]\nport = 50000\n", "mysql.\"8.4\".port"),
+            ("[mysql.\"8\"]\n", "mysql.8"),
+        ] {
+            let err = AppConfig::parse(bad).unwrap_err();
+            assert_eq!(err.reason, ConfigReason::InvalidValue, "{bad}");
+            assert_eq!(err.key.as_deref(), Some(at), "{bad}");
+        }
+        let err = AppConfig::parse("[rustfs]\nweb_port = 1\n").unwrap_err();
+        assert_eq!(err.reason, ConfigReason::UnknownKey);
+    }
+
+    #[test]
+    fn a_service_section_is_written_after_the_rest() {
+        let change = ServiceChange {
+            run: Some(true),
+            port: Some(15306),
+            ..ServiceChange::default()
+        };
+        let text = with_service(DEFAULT_APP_TOML, Tool::Mysql, slot("8.4"), change).unwrap();
+        assert!(text.contains("# [mysql.\"8.4\"]"), "{text}");
+        assert!(
+            text.ends_with("[mysql.\"8.4\"]\nrun = true\nport = 15306\n"),
+            "{text}"
+        );
+        let change = ServiceChange {
+            port: Some(11025),
+            second_port: Some(18025),
+            ..ServiceChange::default()
+        };
+        let text = with_service(&text, Tool::Mailpit, slot("1.34"), change).unwrap();
+        assert!(
+            text.ends_with("[mailpit]\nport = 11025\nweb_port = 18025\n"),
+            "{text}"
+        );
+        let off = ServiceChange {
+            run: Some(false),
+            ..ServiceChange::default()
+        };
+        let text = with_service(&text, Tool::Mysql, slot("8.4"), off).unwrap();
+        assert!(
+            !AppConfig::parse(&text)
+                .unwrap()
+                .service(Tool::Mysql, slot("8.4"))
+                .run
+        );
+        let taken = ServiceChange {
+            port: Some(15306),
+            ..ServiceChange::default()
+        };
+        assert!(with_service(&text, Tool::Redis, slot("8.12"), taken).is_err());
     }
 
     #[test]

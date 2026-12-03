@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, HashMap};
 use serde::Deserialize;
 
 use super::{
-    Artifact, Catalog, Fetched, Identified, Index, Probe, Provider, ProviderError, Support,
-    ZipLayout, parse_sha256,
+    Artifact, Catalog, Fetched, FileName, Identified, Index, Probe, Provider, ProviderError,
+    Support, ZipLayout, parse_sha256,
 };
 use crate::slots::Tool;
 use crate::version::{Slot, Version};
@@ -243,6 +243,14 @@ impl Provider for PhpProvider {
         ZipLayout::FilesAtTop
     }
 
+    /// `php-8.4.28-nts-Win32-vs17-x64.zip`; a thread-safe build's name
+    /// (`php-8.4.28-Win32-…`) is recognised too and refused once identified.
+    fn file_name(&self, name: &str) -> Option<FileName> {
+        let rest = name.strip_prefix("php-")?.strip_suffix("-x64.zip")?;
+        let end = rest.find("-nts-").or_else(|| rest.find("-Win32-"))?;
+        rest[..end].parse().ok().map(FileName::Version)
+    }
+
     /// `-n`: no php.ini, so a broken extension line cannot fail the probe.
     fn probes(&self) -> Vec<Probe> {
         vec![
@@ -455,5 +463,20 @@ mod tests {
             PhpProvider.identify(&["nope".to_owned(), info.to_owned()]),
             Err(ProviderError::NotIdentified { .. })
         ));
+    }
+
+    #[test]
+    fn zip_names_give_the_version() {
+        let name = |text| PhpProvider.file_name(text);
+        assert_eq!(
+            name("php-8.4.28-nts-Win32-vs17-x64.zip"),
+            Some(FileName::Version("8.4.28".parse().unwrap()))
+        );
+        assert_eq!(
+            name("php-8.4.28-Win32-vs17-x64.zip"),
+            Some(FileName::Version("8.4.28".parse().unwrap()))
+        );
+        assert_eq!(name("php-8.4.28-nts-Win32-vs17-x86.zip"), None);
+        assert_eq!(name("php-debug-pack-8.4.28-nts-Win32-vs17-x64.zip"), None);
     }
 }

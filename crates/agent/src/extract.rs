@@ -59,12 +59,19 @@ fn unpack(zip: &Path, into: &Path, layout: ZipLayout) -> Result<(), ExtractError
     let mut archive = zip::ZipArchive::new(file).map_err(zip_error)?;
     std::fs::create_dir_all(into).map_err(|err| io_error(into, err))?;
     // Every name is checked before anything is written.
-    let mut targets: Vec<(usize, PathBuf, bool)> = Vec::with_capacity(archive.len());
+    let mut names = Vec::with_capacity(archive.len());
     for index in 0..archive.len() {
         let entry = archive.by_index_raw(index).map_err(zip_error)?;
-        let name = entry.name().map_err(zip_error)?;
-        if let Some(rel) = entry_target(&name, layout)? {
-            targets.push((index, into.join(rel), entry.is_dir()));
+        names.push((
+            entry.name().map_err(zip_error)?.into_owned(),
+            entry.is_dir(),
+        ));
+    }
+    let layout = layout.settle(names.iter().map(|(name, _)| name.as_str()));
+    let mut targets: Vec<(usize, PathBuf, bool)> = Vec::with_capacity(names.len());
+    for (index, (name, is_dir)) in names.iter().enumerate() {
+        if let Some(rel) = entry_target(name, layout)? {
+            targets.push((index, into.join(rel), *is_dir));
         }
     }
     for (index, path, is_dir) in targets {

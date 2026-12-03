@@ -67,6 +67,10 @@ pub fn tool_title(tool: Tool, version: &str) -> String {
     match tool {
         Tool::Php => format!("PHP {version}"),
         Tool::Nginx => format!("nginx {version}"),
+        Tool::Mysql => format!("MySQL {version}"),
+        Tool::Redis => format!("Redis {version}"),
+        Tool::Mailpit => format!("Mailpit {version}"),
+        Tool::Rustfs => format!("RustFS {version}"),
     }
 }
 
@@ -74,6 +78,10 @@ pub fn tool_name(tool: Tool) -> &'static str {
     match tool {
         Tool::Php => "php",
         Tool::Nginx => "nginx",
+        Tool::Mysql => "mysql",
+        Tool::Redis => "redis",
+        Tool::Mailpit => "mailpit",
+        Tool::Rustfs => "rustfs",
     }
 }
 

@@ -22,15 +22,42 @@ pub const KEEP_PREVIOUS: Duration = Duration::from_secs(7 * 24 * 3600);
 pub enum Tool {
     Php,
     Nginx,
+    Mysql,
+    Redis,
+    Mailpit,
+    Rustfs,
 }
 
 impl Tool {
-    /// Also the folder under `bin/`.
+    pub const ALL: [Tool; 6] = [
+        Tool::Php,
+        Tool::Nginx,
+        Tool::Mysql,
+        Tool::Redis,
+        Tool::Mailpit,
+        Tool::Rustfs,
+    ];
+
+    /// Also the folder under `bin/`, `etc/` and `data/`.
     pub fn name(self) -> &'static str {
         match self {
             Tool::Php => "php",
             Tool::Nginx => "nginx",
+            Tool::Mysql => "mysql",
+            Tool::Redis => "redis",
+            Tool::Mailpit => "mailpit",
+            Tool::Rustfs => "rustfs",
         }
+    }
+
+    /// Runs on its own switch (`run` in `app.toml`) rather than for projects.
+    pub fn is_service(self) -> bool {
+        !matches!(self, Tool::Php | Tool::Nginx)
+    }
+
+    /// One slot runs at a time, like nginx; every MySQL and Redis slot can run.
+    pub fn single(self) -> bool {
+        matches!(self, Tool::Nginx | Tool::Mailpit | Tool::Rustfs)
     }
 }
 
@@ -44,11 +71,10 @@ impl FromStr for Tool {
     type Err = VersionError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "php" => Ok(Tool::Php),
-            "nginx" => Ok(Tool::Nginx),
-            _ => Err(VersionError::new(s, "php or nginx")),
-        }
+        Tool::ALL
+            .into_iter()
+            .find(|tool| tool.name() == s)
+            .ok_or_else(|| VersionError::new(s, "php, nginx, mysql, redis, mailpit or rustfs"))
     }
 }
 

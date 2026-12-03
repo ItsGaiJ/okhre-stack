@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 use super::{
-    Artifact, Catalog, Fetched, Identified, Index, Probe, Provider, ProviderError, Support,
-    ZipLayout, parse_sha256,
+    Artifact, Catalog, Fetched, FileName, Identified, Index, Probe, Provider, ProviderError,
+    Support, ZipLayout, parse_sha256, version_between,
 };
 use crate::slots::Tool;
 use crate::version::{Slot, Version};
@@ -151,6 +151,11 @@ impl Provider for NginxProvider {
         ZipLayout::OneTopFolder
     }
 
+    /// `nginx-1.30.8.zip`.
+    fn file_name(&self, name: &str) -> Option<FileName> {
+        version_between(name, "nginx-", ".zip").map(FileName::Version)
+    }
+
     fn probes(&self) -> Vec<Probe> {
         vec![Probe {
             exe: "nginx.exe",
@@ -273,5 +278,14 @@ mod tests {
             .unwrap();
         assert_eq!(found.version, v("1.30.8"));
         assert!(NginxProvider.identify(&["nope".to_owned()]).is_err());
+    }
+
+    #[test]
+    fn zip_names_give_the_version() {
+        assert_eq!(
+            NginxProvider.file_name("nginx-1.30.8.zip"),
+            Some(FileName::Version(v("1.30.8")))
+        );
+        assert_eq!(NginxProvider.file_name("nginx-1.30.8.tar.gz"), None);
     }
 }

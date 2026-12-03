@@ -14,8 +14,12 @@ use ochre_core::config::{self, AppConfig};
 use ochre_core::layout::Layout;
 use ochre_core::plan;
 use ochre_core::project::Project;
+use ochre_core::provider::mailpit::MailpitProvider;
+use ochre_core::provider::mysql::MysqlProvider;
 use ochre_core::provider::nginx::NginxProvider;
 use ochre_core::provider::php::PhpProvider;
+use ochre_core::provider::redis::RedisProvider;
+use ochre_core::provider::rustfs::RustfsProvider;
 use ochre_core::provider::{
     Artifact, Catalog, Fetched, Identified, Provider, ProviderError, Support, sha256_hex,
 };
@@ -73,6 +77,10 @@ fn core_tool(tool: proto::Tool) -> Tool {
     match tool {
         proto::Tool::Php => Tool::Php,
         proto::Tool::Nginx => Tool::Nginx,
+        proto::Tool::Mysql => Tool::Mysql,
+        proto::Tool::Redis => Tool::Redis,
+        proto::Tool::Mailpit => Tool::Mailpit,
+        proto::Tool::Rustfs => Tool::Rustfs,
     }
 }
 
@@ -80,15 +88,21 @@ fn wire_tool(tool: Tool) -> proto::Tool {
     match tool {
         Tool::Php => proto::Tool::Php,
         Tool::Nginx => proto::Tool::Nginx,
+        Tool::Mysql => proto::Tool::Mysql,
+        Tool::Redis => proto::Tool::Redis,
+        Tool::Mailpit => proto::Tool::Mailpit,
+        Tool::Rustfs => proto::Tool::Rustfs,
     }
 }
-
-const TOOLS: [Tool; 2] = [Tool::Php, Tool::Nginx];
 
 fn provider(tool: Tool) -> &'static dyn Provider {
     match tool {
         Tool::Php => &PhpProvider,
         Tool::Nginx => &NginxProvider,
+        Tool::Mysql => &MysqlProvider,
+        Tool::Redis => &RedisProvider,
+        Tool::Mailpit => &MailpitProvider,
+        Tool::Rustfs => &RustfsProvider,
     }
 }
 
@@ -97,6 +111,8 @@ fn service_group(key: SlotKey) -> String {
     match key.tool {
         Tool::Php => key.slot.php_group(),
         Tool::Nginx => plan::NGINX.to_owned(),
+        Tool::Mysql | Tool::Redis => format!("{}-{}", key.tool, key.slot),
+        Tool::Mailpit | Tool::Rustfs => key.tool.name().to_owned(),
     }
 }
 
@@ -136,6 +152,7 @@ fn projects_using(
         .filter(|project| match key.tool {
             Tool::Php => project.php == Some(key.slot),
             Tool::Nginx => plan::nginx_slot(config, slots) == Some(key.slot),
+            Tool::Mysql | Tool::Redis | Tool::Mailpit | Tool::Rustfs => false,
         })
         .map(|project| project.id.clone())
         .collect()
@@ -149,6 +166,7 @@ fn runs(config: &AppConfig, projects: &[Project], slots: &Slots, key: SlotKey) -
                 || !projects_using(config, projects, slots, key).is_empty()
         }
         Tool::Nginx => plan::nginx_slot(config, slots) == Some(key.slot),
+        Tool::Mysql | Tool::Redis | Tool::Mailpit | Tool::Rustfs => false,
     }
 }
 
@@ -197,11 +215,11 @@ pub fn clean_up(layout: &Layout, store: &SlotStore) {
             Err(err) => tracing::warn!(%err, "cannot delete an old patch"),
         }
     }
-    for dir in [
-        layout.bin_dir(Tool::Php),
-        layout.bin_dir(Tool::Nginx),
-        layout.downloads_dir(),
-    ] {
+    let dirs = Tool::ALL
+        .into_iter()
+        .map(|tool| layout.bin_dir(tool))
+        .chain([layout.downloads_dir()]);
+    for dir in dirs {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
@@ -279,7 +297,7 @@ pub async fn rescan(layout: &Layout, spawner: Spawner, store: &SlotStore) -> pro
         added: Vec::new(),
         unidentified: Vec::new(),
     };
-    for tool in TOOLS {
+    for tool in Tool::ALL {
         rescan_tool(layout, spawner, store, tool, &mut result).await;
     }
     result
@@ -848,7 +866,7 @@ impl Installer {
         if update && std::env::var_os("OCHRE_TEST_FAIL_UPDATE").is_some() {
             return Some(match key.tool {
                 Tool::Php => plan::php_member_name(key.slot, 1),
-                Tool::Nginx => group,
+                _ => group,
             });
         }
         #[cfg(not(debug_assertions))]

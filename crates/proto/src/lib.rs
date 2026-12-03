@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 /// Bumped by any breaking change to a message.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// `\\.\pipe\ochre-agent-<SID>`: one agent per Windows user, so two users on
 /// one PC neither clash nor see each other's pipe.
@@ -100,6 +100,10 @@ pub enum Topic {
 pub enum Tool {
     Php,
     Nginx,
+    Mysql,
+    Redis,
+    Mailpit,
+    Rustfs,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -695,6 +699,9 @@ pub enum WarningCode {
     /// `port`, `pid` and `process` when they could be read: another program
     /// holds the project's local port, so nginx serves it on its domains only.
     LocalPortInUse,
+    /// A code from a newer agent.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1008,6 +1015,9 @@ pub enum ErrorCode {
     /// issues them again from the imported CA.
     CaInUse,
     InternalError,
+    /// A code from a newer agent.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1395,6 +1405,16 @@ mod tests {
         for (code, name) in codes {
             assert_eq!(serde_json::to_value(code).unwrap(), name);
         }
+    }
+
+    #[test]
+    fn codes_from_a_newer_agent_are_read_as_unknown() {
+        let error: ErrorBody =
+            serde_json::from_str(r#"{"code":"db_exists","params":{"name":"shop"}}"#).unwrap();
+        assert_eq!(error.code, ErrorCode::Unknown);
+        let warning: Warning =
+            serde_json::from_str(r#"{"code":"mysql_innovation","params":{}}"#).unwrap();
+        assert_eq!(warning.code, WarningCode::Unknown);
     }
 
     #[test]

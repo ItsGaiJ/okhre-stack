@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::ops::RangeInclusive;
+
+use crate::slots::Tool;
 use crate::version::Slot;
 
 /// Windows' dynamic (ephemeral) range starts here; no Ochre port may reach it.
@@ -17,6 +20,32 @@ pub const HTTP_FALLBACK_PORT: u16 = 15080;
 pub const HTTPS_FALLBACK_PORT: u16 = 15443;
 
 const BAND: u16 = 10000;
+
+/// Where a service's port is picked at install, the first free one: MySQL
+/// 15306–15349, Redis 15379–15389, Mailpit's SMTP 11025, RustFS's S3 API 15090.
+pub fn service_range(tool: Tool) -> Option<RangeInclusive<u16>> {
+    match tool {
+        Tool::Mysql => Some(15306..=15349),
+        Tool::Redis => Some(15379..=15389),
+        Tool::Mailpit => Some(11025..=11025),
+        Tool::Rustfs => Some(15090..=15090),
+        Tool::Php | Tool::Nginx => None,
+    }
+}
+
+/// The second port of a two-port service: Mailpit's web UI, RustFS's console.
+pub fn service_second_port(tool: Tool) -> Option<u16> {
+    match tool {
+        Tool::Mailpit => Some(18025),
+        Tool::Rustfs => Some(15091),
+        _ => None,
+    }
+}
+
+/// The first port of `range` that `taken` does not hold.
+pub fn first_free(range: RangeInclusive<u16>, taken: impl Fn(u16) -> bool) -> Option<u16> {
+    range.into_iter().find(|&port| !taken(port))
+}
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum PortError {
@@ -87,6 +116,16 @@ fn candidates_with_fallback(configured: u16, fallback: u16) -> Vec<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn service_ports_follow_phase_0s_plan() {
+        assert_eq!(service_range(Tool::Mysql), Some(15306..=15349));
+        assert_eq!(service_range(Tool::Php), None);
+        assert_eq!(service_second_port(Tool::Mailpit), Some(18025));
+        assert_eq!(service_second_port(Tool::Mysql), None);
+        assert_eq!(first_free(15306..=15349, |port| port < 15308), Some(15308));
+        assert_eq!(first_free(11025..=11025, |_| true), None);
+    }
 
     fn slot(major: u16, minor: u16) -> Slot {
         Slot { major, minor }

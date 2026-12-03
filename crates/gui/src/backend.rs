@@ -758,6 +758,7 @@ impl Backend {
                 Ok(list) => match tool {
                     Tool::Php => self.agent.php = Some(list),
                     Tool::Nginx => self.agent.nginx = Some(list),
+                    Tool::Mysql | Tool::Redis | Tool::Mailpit | Tool::Rustfs => {}
                 },
                 Err(err) => self.ui.notice(notice(&err)),
             }
@@ -814,6 +815,7 @@ impl Backend {
             let list = match tool {
                 Tool::Php => &self.agent.php,
                 Tool::Nginx => &self.agent.nginx,
+                Tool::Mysql | Tool::Redis | Tool::Mailpit | Tool::Rustfs => return,
             };
             self.ui
                 .offers(versions::offers(available, list.as_ref().unwrap_or(&empty)));
@@ -1163,6 +1165,7 @@ pub fn warning_notice(warning: &Warning) -> NoticeView {
             param("reason"),
             String::new(),
         ),
+        WarningCode::Unknown => ("agent_unknown".to_owned(), String::new(), String::new()),
     };
     NoticeView::new(&code, &first, &second)
 }
@@ -1245,6 +1248,10 @@ pub fn agent_notice(body: &ErrorBody) -> NoticeView {
             format!("{code} {}", Value::Object(body.params.clone())),
             String::new(),
         ),
+        ErrorCode::Unknown => {
+            code = "agent_unknown".to_owned();
+            (String::new(), String::new())
+        }
     };
     NoticeView::new(&code, &first, &second)
 }

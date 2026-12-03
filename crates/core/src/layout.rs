@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::slots::Tool;
+use crate::slots::{SlotKey, Tool};
 use crate::version::Slot;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +74,22 @@ impl Layout {
     /// `bin/php`, `bin/nginx`: one folder per installed patch.
     pub fn bin_dir(&self, tool: Tool) -> PathBuf {
         self.root.join("bin").join(tool.name())
+    }
+
+    /// A service's data: `data/mysql/8.4/`, or `data/mailpit/` for a tool
+    /// that runs one slot at a time. Never touched by an install or update.
+    pub fn data_dir(&self, key: SlotKey) -> PathBuf {
+        let dir = self.root.join("data").join(key.tool.name());
+        if key.tool.single() {
+            dir
+        } else {
+            dir.join(key.slot.to_string())
+        }
+    }
+
+    /// The log of a MySQL, Redis, Mailpit or RustFS service: `logs/mysql-8.4.log`.
+    pub fn service_log_file(&self, service: &str) -> PathBuf {
+        self.root.join("logs").join(format!("{service}.log"))
     }
 
     /// Download cache, safe to delete.

@@ -32,6 +32,10 @@ fn param_text(params: &Map<String, Value>, key: &str) -> String {
 fn tool_label(name: &str) -> &str {
     match name {
         "php" => "PHP",
+        "mysql" => "MySQL",
+        "redis" => "Redis",
+        "mailpit" => "Mailpit",
+        "rustfs" => "RustFS",
         other => other,
     }
 }
@@ -40,6 +44,10 @@ fn tool_name(tool: Tool) -> &'static str {
     match tool {
         Tool::Php => "PHP",
         Tool::Nginx => "nginx",
+        Tool::Mysql => "MySQL",
+        Tool::Redis => "Redis",
+        Tool::Mailpit => "Mailpit",
+        Tool::Rustfs => "RustFS",
     }
 }
 
@@ -48,6 +56,10 @@ fn tool_command(tool: Tool) -> &'static str {
     match tool {
         Tool::Php => "php",
         Tool::Nginx => "nginx",
+        Tool::Mysql => "mysql",
+        Tool::Redis => "redis",
+        Tool::Mailpit => "mailpit",
+        Tool::Rustfs => "rustfs",
     }
 }
 
@@ -222,6 +234,9 @@ pub fn describe(error: &ErrorBody) -> String {
             param("projects")
         ),
         ErrorCode::InternalError => format!("the agent failed: {}", param("detail")),
+        ErrorCode::Unknown => {
+            "the agent sent an error this version of ochre does not know; update ochre".to_owned()
+        }
     }
 }
 
@@ -487,6 +502,9 @@ pub fn describe_warning(warning: &Warning) -> String {
         WarningCode::FolderInUse => {
             format!("the folder is already served by {} too", param("projects"))
         }
+        WarningCode::Unknown => {
+            "the agent sent a warning this version of ochre does not know; update ochre".to_owned()
+        }
     }
 }
 
@@ -696,9 +714,15 @@ fn date(rfc3339: &str) -> &str {
 pub fn slot_list(tool: Tool, list: &SlotList) -> String {
     let mut out = String::new();
     if list.slots.is_empty() {
-        out.push_str(match tool {
-            Tool::Php => "No PHP version is installed. Install one with: ochre php install 8.4\n",
-            Tool::Nginx => "No nginx version is installed. Install one with: ochre nginx install\n",
+        out.push_str(&match tool {
+            Tool::Php => {
+                "No PHP version is installed. Install one with: ochre php install 8.4\n".to_owned()
+            }
+            other => format!(
+                "No {} version is installed. Install one with: ochre {} install\n",
+                tool_name(other),
+                tool_command(other)
+            ),
         });
     } else {
         let mut columns = vec!["VERSION", "ACTIVE", "PATCHES", "PREVIOUS", "USED BY"];
