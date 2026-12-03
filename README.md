@@ -4,15 +4,16 @@ A native, open-source local development environment for Windows (PHP, nginx, MyS
 Redis, Mailpit, RustFS), written in Rust with a Slint GUI. No Electron, no Windows
 services, no admin rights for daily use.
 
-Status: **Phase 2** in progress (the FastCGI dispatcher for PHP is done; MySQL, Redis,
-Mailpit, RustFS and Xdebug come next). Phases 0 (technical spikes) and 1 (downloads, projects, local domains
+Status: **Phase 2** in progress (the FastCGI dispatcher for PHP and the framework the
+other services run in are done; MySQL, Redis, Mailpit, RustFS and Xdebug come next). Phases 0 (technical spikes) and 1 (downloads, projects, local domains
 with HTTPS) are done. Not ready for others to use yet.
 
 What works today:
 
 - An agent that supervises nginx and a pool of `php-cgi` processes: restarts on crash
   with backoff, picks another port when one is busy, and takes every child down with
-  it when it dies (Windows Job Object).
+  it when it dies (Windows Job Object). A service counts as running only while the
+  process Ochre started is the one listening on its port.
 - A dispatcher in front of each PHP version's `php-cgi` processes: a request goes to a
   free process, more start while all are busy (up to `max`), and extra ones stop after
   being idle. A PHP script that calls its own site no longer hangs as long as a process
@@ -199,10 +200,11 @@ cargo build --workspace
 | `ochre php set <8.4> [--min N] [--max N] [--idle SECONDS] [--run \| --no-run] [--json]` | Changes a version's `php-cgi` processes in `etc\app.toml` (comments kept) and applies them at once, without a restart. `--run` keeps the version running with no project. |
 | `ochre php available [--all] [--json]` | What php.net offers, with each version's support state. |
 | `ochre php install <8.4\|8.4.29> [--unverified]` | Downloads, verifies and registers PHP. Old patches have no published checksum and need `--unverified`. |
+| `ochre php install --file <zip> [--unverified]` | Installs a zip downloaded from php.net, named as php.net names it; it is checked against the published SHA-256 like a download, and left where it is. |
 | `ochre php update <8.4> [--unverified]` | Installs the newest patch and switches to it; rolls back when it does not start. The old patch stays 7 days. |
 | `ochre php rollback <8.4>` | Switches back to the patch active before the last update. |
 | `ochre php remove <8.4>` | Uninstalls a version no enabled project uses; folders placed by hand are left on disk. |
-| `ochre nginx list \| available \| install \| update \| rollback \| remove` | The same for nginx, from its GitHub releases. Slots are nginx's branches: 1.30 stable (even), 1.31 mainline (odd). `install` without a version takes the newest stable; older branches get a warning. `list` marks the version that runs as `(in use)`. |
+| `ochre nginx list \| available \| install [--file <zip>] \| update \| rollback \| remove` | The same for nginx, from its GitHub releases. Slots are nginx's branches: 1.30 stable (even), 1.31 mainline (odd). `install` without a version takes the newest stable; older branches get a warning. `list` marks the version that runs as `(in use)`. |
 | `ochre nginx use <slot> [--json]` | One nginx serves every project: this sets `[nginx] slot` in `etc\app.toml` (comments kept) and restarts nginx from that version. Removing that version clears the setting. |
 | `ochre rescan [--json]` | Registers builds copied into `bin\php\` or `bin\nginx\` by hand. |
 | `ochre gui reset` | Deletes the window's settings (`%APPDATA%\Ochre Stack\gui.toml`); the window opens with the defaults. Works without the agent. |
@@ -264,6 +266,14 @@ Tests marked `#[ignore]` need a running agent serving the fixture folder
 ```powershell
 $env:OCHRE_ROOT = 'D:\ochre-dev'
 cargo test -p ochre-agent --test pipe -- --ignored --test-threads 1
+```
+
+The service framework's test starts its own agent on a temporary root with a fake
+Mailpit, so no other agent may be running:
+
+```powershell
+cargo build -p ochre-agent --example fake_mailpit
+cargo test -p ochre-agent --test services -- --ignored
 ```
 
 | Crate | Role |
