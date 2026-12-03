@@ -353,9 +353,13 @@ pub fn status_table(services: &[ServiceStatus], now: SystemTime) -> String {
         "SERVICE", "STATE", "PID", "PORT", "RESTARTS", "UPTIME",
     ])];
     for status in services {
+        let mut state = state_name(status.state).to_owned();
+        if status.busy {
+            state.push_str(", busy");
+        }
         rows.push(vec![
             status.service.clone(),
-            state_name(status.state).to_owned(),
+            state,
             status
                 .pid
                 .map_or_else(|| "-".to_owned(), |pid| pid.to_string()),
@@ -365,6 +369,18 @@ pub fn status_table(services: &[ServiceStatus], now: SystemTime) -> String {
         ]);
     }
     let mut out = table(&rows);
+    let mut queued_shown = std::collections::HashSet::new();
+    for status in services {
+        if status.queued > 0
+            && let Some(group) = &status.group
+            && queued_shown.insert(group)
+        {
+            out.push_str(&format!(
+                "{group}: {} request(s) waiting for a free php-cgi process\n",
+                status.queued
+            ));
+        }
+    }
     for status in services {
         if status.state != ServiceState::Running && !status.used_by.is_empty() {
             out.push_str(&format!(
