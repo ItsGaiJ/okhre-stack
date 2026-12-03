@@ -4,8 +4,9 @@ A native, open-source local development environment for Windows (PHP, nginx, MyS
 Redis, Mailpit, RustFS), written in Rust with a Slint GUI. No Electron, no Windows
 services, no admin rights for daily use.
 
-Status: **Phase 1** in progress (downloads, projects, local domains with HTTPS). Phase 0,
-the technical spikes, is done. Not usable for real work yet.
+Status: **Phase 2** in progress (a FastCGI dispatcher for PHP, then MySQL, Redis, Mailpit,
+RustFS and Xdebug). Phases 0 (technical spikes) and 1 (downloads, projects, local domains
+with HTTPS) are done. Not ready for others to use yet.
 
 What works today:
 
@@ -112,6 +113,11 @@ local_port = 15101         # http://localhost:15101, given by Ochre from 15100-1
 `proxy` preset) are optional. Paths containing `$ ; { } " ' #` are refused, since nginx
 would read them as syntax: rename the folder. A file that does not validate makes only
 that project invalid; `ochre project list` says why.
+
+When another program listens on a project's `local_port`, the project is served on its
+domains only and `ochre project list` names the program; Ochre never moves that port for
+you, and takes it back at the next `ochre reload` once it is free. Removing a project
+deletes its certificate; its folder is left as it is.
 
 Presets: `laravel`, `symfony` (`public` as docroot, every unknown path to `index.php`),
 `wordpress`, `php`, `static` (no PHP), `proxy` (forwards to `127.0.0.1:<proxy_port>`) and
