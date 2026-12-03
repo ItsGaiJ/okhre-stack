@@ -4,8 +4,8 @@ A native, open-source local development environment for Windows (PHP, nginx, MyS
 Redis, Mailpit, RustFS), written in Rust with a Slint GUI. No Electron, no Windows
 services, no admin rights for daily use.
 
-Status: **Phase 2** in progress (a FastCGI dispatcher for PHP, then MySQL, Redis, Mailpit,
-RustFS and Xdebug). Phases 0 (technical spikes) and 1 (downloads, projects, local domains
+Status: **Phase 2** in progress (the FastCGI dispatcher for PHP is done; MySQL, Redis,
+Mailpit, RustFS and Xdebug come next). Phases 0 (technical spikes) and 1 (downloads, projects, local domains
 with HTTPS) are done. Not ready for others to use yet.
 
 What works today:
@@ -13,6 +13,10 @@ What works today:
 - An agent that supervises nginx and a pool of `php-cgi` processes: restarts on crash
   with backoff, picks another port when one is busy, and takes every child down with
   it when it dies (Windows Job Object).
+- A dispatcher in front of each PHP version's `php-cgi` processes: a request goes to a
+  free process, more start while all are busy (up to `max`), and extra ones stop after
+  being idle. A PHP script that calls its own site no longer hangs as long as a process
+  is free, and settings or a new build apply after the current requests, without dropping one.
 - nginx config generated from templates, checked with `nginx -t` before it replaces
   the running one.
 - PHP versions downloaded from php.net (`ochre php install 8.4`) and nginx from its
@@ -76,10 +80,13 @@ slot = "1.30"             # optional; default: the highest installed nginx. `och
 http_port = 80            # falls back to 15080 when 80 is taken
 https_port = 443          # falls back to 15443 when 443 is taken; used by projects with tls
 
-[php."8.4"]               # optional, only to change the defaults
-instances = 3             # php-cgi processes behind nginx
-max_requests = 0          # 0: never recycle; a change applies when the pool restarts
+[php."8.4"]               # optional, only to change the defaults; `ochre php set` writes it
+min = 1                   # php-cgi processes always running while 8.4 runs
+max = 8                   # at most 9; more start while all are busy
+idle = 300                # seconds before an extra process stops
+max_requests = 0          # requests before a process is replaced; 0: never
 hold = false              # true: `ochre php update` leaves 8.4 alone
+run = false               # true: runs even when no enabled project uses it
 ```
 
 With an enabled project and no nginx installed, `ochre status`
@@ -173,7 +180,7 @@ cargo build --workspace
 | `ochre agent run [--root DIR]` | Runs the agent in this console; Ctrl+C stops everything. |
 | `ochre agent start [--root DIR]` | Starts the agent in the background. |
 | `ochre agent stop` | Stops every service, then the agent. |
-| `ochre status [--json]` | Service, state, PID, port, restarts, uptime; then what keeps a service from running or from its port. |
+| `ochre status [--json]` | Service, state (`running, busy` for a PHP process serving a request), PID, port, restarts, uptime; then requests waiting for a PHP process, and what keeps a service from running or from its port. |
 | `ochre start \| stop \| restart <name>` | A service (`php84-2`), a group (`php84`) or `all`. |
 | `ochre reload` | Re-reads `etc\app.toml` and the project files and applies them without a full restart. |
 | `ochre project add <folder> [--id] [--preset] [--php] [--domain]...` | Adds a folder as a project and prints its addresses; whatever is not given is guessed. |
@@ -188,7 +195,8 @@ cargo build --workspace
 | `ochre tls trust \| untrust` | Trusts Ochre's CA for the current Windows user, or removes it; Windows asks to confirm. |
 | `ochre tls import-mkcert [--replace]` | Uses mkcert's CA instead of Ochre's own. |
 | `ochre logs <service> [-n 100] [-f] [--json]` | Last lines of a service's log; `-f` keeps following. nginx's log includes its `error.log` and `access.log` lines. |
-| `ochre php list [--json]` | Installed PHP versions: active patch, other patches, previous, used by. |
+| `ochre php list [--json]` | Installed PHP versions: active patch, other patches, previous, used by, processes (`1-8`); `(always on)` when `run` is set. |
+| `ochre php set <8.4> [--min N] [--max N] [--idle SECONDS] [--run \| --no-run] [--json]` | Changes a version's `php-cgi` processes in `etc\app.toml` (comments kept) and applies them at once, without a restart. `--run` keeps the version running with no project. |
 | `ochre php available [--all] [--json]` | What php.net offers, with each version's support state. |
 | `ochre php install <8.4\|8.4.29> [--unverified]` | Downloads, verifies and registers PHP. Old patches have no published checksum and need `--unverified`. |
 | `ochre php update <8.4> [--unverified]` | Installs the newest patch and switches to it; rolls back when it does not start. The old patch stays 7 days. |
@@ -251,7 +259,7 @@ built into the exe. After changing strings in `crates/gui/ui`, list them with
 (`cargo install slint-tr-extractor`) and update the `.po` files.
 
 Tests marked `#[ignore]` need a running agent serving the fixture folder
-(`tests/fixtures/www`) as the project `spike` (PHP 8.4) and are run by hand, for example:
+(`tests/fixtures/www`) as the project `spike` and are run by hand, for example:
 
 ```powershell
 $env:OCHRE_ROOT = 'D:\ochre-dev'
