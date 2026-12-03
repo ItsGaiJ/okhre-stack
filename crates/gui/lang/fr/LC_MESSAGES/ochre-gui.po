@@ -756,8 +756,14 @@ msgstr "Le port {} est occupé par {}, le service ne démarre donc pas."
 msgid "Port {} is held by another program, so the service does not start."
 msgstr "Le port {} est occupé par un autre programme, le service ne démarre donc pas."
 
+msgid "{} is not a zip this tool's publisher makes."
+msgstr "{} n'est pas un zip publié pour cet outil."
+
 msgid "{} is not installed."
 msgstr "{} n'est pas installé."
+
+msgid "Its data stays in {}."
+msgstr "Ses données restent dans {}."
 
 msgid "The agent sent a message this version of Ochre does not know. Update Ochre."
 msgstr "L'agent a envoyé un message que cette version d'Ochre ne connaît pas. Mettez Ochre à jour."

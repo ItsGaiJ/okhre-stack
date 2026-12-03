@@ -22,7 +22,7 @@ use ochre_core::provider::php::PhpProvider;
 use ochre_core::provider::redis::RedisProvider;
 use ochre_core::provider::rustfs::RustfsProvider;
 use ochre_core::provider::{
-    Artifact, Catalog, Fetched, Identified, Provider, ProviderError, Support, sha256_hex,
+    Artifact, Catalog, Fetched, FileName, Identified, Provider, ProviderError, Support, sha256_hex,
 };
 use ochre_core::slots::{Patch, SlotError, SlotKey, SlotRecord, Slots, Source, Tool};
 use ochre_core::time::rfc3339;
@@ -30,7 +30,7 @@ use ochre_core::version::{Slot, Version};
 use ochre_proto as proto;
 use ochre_proto::{Warning, WarningCode};
 
-use crate::download::{Http, hash_file};
+use crate::download::{DownloadError, Http, hash_file, partial_path};
 use crate::error::{AgentError, error_body};
 use crate::events::{Event, Snapshot};
 use crate::extract::{extract, remove_if_present};
@@ -560,6 +560,11 @@ impl Installer {
         &self,
         params: proto::SlotInstall,
     ) -> anyhow::Result<proto::SlotInstalled> {
+        if let Some(file) = &params.file {
+            return self
+                .install_file(params.tool, Path::new(file), params.unverified)
+                .await;
+        }
         let tool = core_tool(params.tool);
         let provider = provider(tool);
         let target = params.version.as_deref().map(parse_target).transpose()?;
@@ -624,6 +629,103 @@ impl Installer {
             active,
             warnings,
         })
+    }
+
+    /// `slot.install { file }`: a zip the user downloaded, named as its
+    /// publisher names it. It is copied into `downloads/` and checked against
+    /// the index like a download; the user's file is left where it is.
+    async fn install_file(
+        &self,
+        tool: proto::Tool,
+        file: &Path,
+        unverified: bool,
+    ) -> anyhow::Result<proto::SlotInstalled> {
+        let tool = core_tool(tool);
+        let provider = provider(tool);
+        let not_recognized = || AgentError::FileNotRecognized {
+            tool,
+            file: file.display().to_string(),
+        };
+        let name = file
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(not_recognized)?;
+        let named = provider.file_name(name).ok_or_else(not_recognized)?;
+        if !file.is_file() {
+            return Err(anyhow::anyhow!("{} is not a file", file.display()));
+        }
+        let _busy = self.busy.lock().await;
+        let downloads = self.layout.downloads_dir();
+        std::fs::create_dir_all(&downloads)
+            .with_context(|| format!("cannot create {}", downloads.display()))?;
+        let zip = downloads.join(safe_file_name(name)?);
+        let partial = partial_path(&zip);
+        tokio::fs::copy(file, &partial)
+            .await
+            .with_context(|| format!("cannot copy {} to {}", file.display(), partial.display()))?;
+        std::fs::rename(&partial, &zip)
+            .with_context(|| format!("cannot write {}", zip.display()))?;
+        let sha256 = hash_file(&zip)
+            .await
+            .with_context(|| format!("cannot read {}", zip.display()))?;
+
+        let catalog = match self.catalog(provider).await {
+            Ok(catalog) => catalog,
+            Err(err) => {
+                tracing::warn!("{err:#}; the file is checked against nothing");
+                Catalog::default()
+            }
+        };
+        let named_version = match named {
+            FileName::Version(version) => Some(version),
+            FileName::Unversioned => None,
+        };
+        let listed = catalog
+            .artifacts
+            .iter()
+            .find(|artifact| artifact.sha256 == Some(sha256))
+            .map(|artifact| artifact.version);
+        let expected = match (listed, named_version) {
+            (Some(version), _) => Some(version),
+            (None, Some(version)) => {
+                if let Some(published) = catalog
+                    .artifacts
+                    .iter()
+                    .find(|artifact| artifact.version == version)
+                    .and_then(|artifact| artifact.sha256)
+                {
+                    let _ = std::fs::remove_file(&zip);
+                    return Err(DownloadError::ChecksumMismatch {
+                        file: name.to_owned(),
+                        expected: sha256_hex(&published),
+                        actual: sha256_hex(&sha256),
+                    }
+                    .into());
+                }
+                Some(version)
+            }
+            (None, None) => None,
+        };
+        let verified = listed.is_some();
+        if !verified && !unverified {
+            let _ = std::fs::remove_file(&zip);
+            return Err(AgentError::ChecksumUnavailable {
+                tool,
+                version: expected.map_or_else(|| name.to_owned(), |v| v.to_string()),
+            }
+            .into());
+        }
+        let (version, mut patch) = self.unpack(provider, &zip, expected).await?;
+        patch.sha256 = Some(sha256_hex(&sha256));
+        patch.verified = verified;
+        let key = SlotKey {
+            tool,
+            slot: version.slot(),
+        };
+        let warnings = support_warning(key.slot, catalog.support.get(&key.slot))
+            .into_iter()
+            .collect();
+        self.register(key, version, patch, warnings).await
     }
 
     /// Installs the newest patch next to the active one and switches to it.
@@ -797,6 +899,21 @@ impl Installer {
                 .map(|folder| bin.join(folder).display().to_string())
                 .collect();
             warnings.push(Warning::new(WarningCode::ManualFoldersKept).with("paths", paths));
+        }
+        // Mailpit's and RustFS's data is shared by their slots.
+        let shared =
+            key.tool.single() && self.store.snapshot().installed(key.tool).next().is_some();
+        let data = self.layout.data_dir(key);
+        if key.tool.is_service() && !shared && data.exists() {
+            if params.delete_data {
+                remove_if_present(&data)?;
+                tracing::info!(data = %data.display(), "deleted the data folder");
+                deleted.push(data.display().to_string());
+            } else {
+                warnings.push(
+                    Warning::new(WarningCode::DataKept).with("path", data.display().to_string()),
+                );
+            }
         }
         self.changed(key);
         tracing::info!(slot = %key, ?deleted, "removed");
@@ -1106,13 +1223,8 @@ impl Installer {
             }
             .into());
         }
-        let target = self.layout.bin_dir(tool).join(version.to_string());
-        if target.exists() {
-            let key = SlotKey {
-                tool,
-                slot: version.slot(),
-            };
-            return Err(SlotError::VersionAlreadyInstalled { key, version }.into());
+        if self.layout.bin_dir(tool).join(version.to_string()).exists() {
+            return Err(already_installed(tool, version).into());
         }
         let downloads = self.layout.downloads_dir();
         std::fs::create_dir_all(&downloads)
@@ -1121,34 +1233,86 @@ impl Installer {
         let started = Instant::now();
         let sha256 = self.download(tool, artifact, &zip).await?;
         tracing::info!(%version, ms = started.elapsed().as_millis(), "downloaded");
+        let (_, mut patch) = self.unpack(provider, &zip, Some(version)).await?;
+        patch.sha256 = Some(sha256_hex(&sha256));
+        patch.verified = artifact.sha256.is_some();
+        Ok(patch)
+    }
 
+    /// Extracts and identifies `zip` into `bin/<tool>/<version>/`. A zip
+    /// whose version is not known yet goes into a `.partial` folder first,
+    /// renamed once its binary names its version. The zip is deleted once
+    /// the build is in place.
+    async fn unpack(
+        &self,
+        provider: &dyn Provider,
+        zip: &Path,
+        expected: Option<Version>,
+    ) -> anyhow::Result<(Version, Patch)> {
+        let tool = provider.tool();
+        let bin = self.layout.bin_dir(tool);
+        let target = match expected {
+            Some(version) => {
+                let target = bin.join(version.to_string());
+                if target.exists() {
+                    return Err(already_installed(tool, version).into());
+                }
+                target
+            }
+            None => {
+                let target = bin.join("unidentified.partial");
+                remove_if_present(&target)?;
+                target
+            }
+        };
         let layout = provider.layout();
-        let (from, into) = (zip.clone(), target.clone());
+        let (from, into) = (zip.to_path_buf(), target.clone());
         let started = Instant::now();
         tokio::task::spawn_blocking(move || extract(&from, &into, layout)).await??;
-        tracing::info!(%version, ms = started.elapsed().as_millis(), "extracted");
+        tracing::info!(zip = %zip.display(), ms = started.elapsed().as_millis(), "extracted");
         let started = Instant::now();
-        self.emit(Event::BuildCheck {
-            tool: wire_tool(tool),
-            version: version.to_string(),
-        });
-        let identified = match self.check_build(provider, &target, version).await {
-            Ok(identified) => identified,
+        if let Some(version) = expected {
+            self.emit(Event::BuildCheck {
+                tool: wire_tool(tool),
+                version: version.to_string(),
+            });
+        }
+        let placed = match self.check_build(provider, &target, expected).await {
+            Ok(identified) => {
+                let version = expected.unwrap_or(identified.version);
+                let folder = bin.join(version.to_string());
+                if target == folder {
+                    Ok((version, identified))
+                } else if folder.exists() {
+                    Err(already_installed(tool, version).into())
+                } else {
+                    std::fs::rename(&target, &folder)
+                        .with_context(|| format!("cannot write {}", folder.display()))
+                        .map(|()| (version, identified))
+                }
+            }
+            Err(err) => Err(err),
+        };
+        let (version, identified) = match placed {
+            Ok(placed) => placed,
             Err(err) => {
                 let _ = std::fs::remove_dir_all(&target);
                 return Err(err);
             }
         };
         tracing::info!(%version, ms = started.elapsed().as_millis(), "build checked");
-        let _ = std::fs::remove_file(&zip);
-        Ok(Patch {
-            source: Source::Download,
-            folder: None,
-            sha256: Some(sha256_hex(&sha256)),
-            verified: artifact.sha256.is_some(),
-            installed: Some(rfc3339(SystemTime::now())),
-            compiler: identified.compiler,
-        })
+        let _ = std::fs::remove_file(zip);
+        Ok((
+            version,
+            Patch {
+                source: Source::Download,
+                folder: None,
+                sha256: None,
+                verified: false,
+                installed: Some(rfc3339(SystemTime::now())),
+                compiler: identified.compiler,
+            },
+        ))
     }
 
     async fn download(
@@ -1182,16 +1346,18 @@ impl Installer {
             .await?)
     }
 
-    /// The folder must hold the version the index promised, and a PHP
-    /// build's php-cgi must load its DLLs.
+    /// The folder must hold the version the index or the file name
+    /// promised, and a PHP build's php-cgi must load its DLLs.
     async fn check_build(
         &self,
         provider: &dyn Provider,
         folder: &Path,
-        expected: Version,
+        expected: Option<Version>,
     ) -> anyhow::Result<Identified> {
         let identified = identify(provider, folder, self.spawner).await?;
-        if !expected.reports_as(identified.version) {
+        if let Some(expected) = expected
+            && !expected.reports_as(identified.version)
+        {
             return Err(AgentError::BinaryNotIdentified {
                 folder: folder.display().to_string(),
                 detail: format!("found {}, expected {expected}", identified.version),
@@ -1202,6 +1368,16 @@ impl Installer {
             self.supervisor.check_php_cgi(folder).await?;
         }
         Ok(identified)
+    }
+}
+
+fn already_installed(tool: Tool, version: Version) -> SlotError {
+    SlotError::VersionAlreadyInstalled {
+        key: SlotKey {
+            tool,
+            slot: version.slot(),
+        },
+        version,
     }
 }
 

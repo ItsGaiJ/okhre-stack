@@ -78,6 +78,8 @@ pub enum AgentError {
         pid: Option<u32>,
         process: Option<String>,
     },
+    #[error("file_not_recognized: {file}")]
+    FileNotRecognized { tool: Tool, file: String },
     #[error("service_not_installed: {tool} {slot:?}")]
     ServiceNotInstalled { tool: Tool, slot: Option<Slot> },
 }
@@ -192,6 +194,11 @@ impl AgentError {
                     body = body.with("process", process.as_str());
                 }
                 body
+            }
+            AgentError::FileNotRecognized { tool, file } => {
+                ErrorBody::new(ErrorCode::FileNotRecognized)
+                    .with("tool", tool.name())
+                    .with("file", file.as_str())
             }
             AgentError::ServiceNotInstalled { tool, slot } => {
                 let body = ErrorBody::new(ErrorCode::ServiceNotInstalled).with("tool", tool.name());

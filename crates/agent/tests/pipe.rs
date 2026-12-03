@@ -113,6 +113,7 @@ async fn every_method_answers() {
         tool: Tool::Php,
         slot: slot.to_owned(),
         unverified: false,
+        delete_data: false,
     };
     let outcome = client.call(Call::SlotRemove(php("8.4"))).await;
     assert_eq!(error_code(&outcome), ErrorCode::SlotInUse);
@@ -171,6 +172,7 @@ async fn every_method_answers() {
             tool: Tool::Nginx,
             slot: running["slot"].as_str().unwrap().to_owned(),
             unverified: false,
+            delete_data: false,
         }))
         .await;
     assert_eq!(error_code(&outcome), ErrorCode::SlotInUse);

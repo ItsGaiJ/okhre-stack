@@ -119,6 +119,9 @@ pub struct SlotInstall {
     pub tool: Tool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    /// A zip the user downloaded, instead of `version`: an absolute path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
     /// The user accepted a build without a published checksum.
     #[serde(default)]
     pub unverified: bool,
@@ -131,6 +134,10 @@ pub struct SlotParams {
     /// `slot.update` only: as for `slot.install`.
     #[serde(default)]
     pub unverified: bool,
+    /// `slot.remove` only: also delete the service's data folder, which the
+    /// user confirmed by typing its name.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub delete_data: bool,
 }
 
 /// `service.set_run`: the on/off switch of a MySQL, Redis, Mailpit or RustFS
@@ -714,6 +721,8 @@ pub enum WarningCode {
     /// `port`, `pid` and `process` when they could be read: another program
     /// holds the project's local port, so nginx serves it on its domains only.
     LocalPortInUse,
+    /// `path`: a removed service's data folder, left on disk.
+    DataKept,
     /// A code from a newer agent.
     #[serde(other)]
     Unknown,
@@ -1032,6 +1041,8 @@ pub enum ErrorCode {
     /// `port`, and `pid` and `process` when they could be read: another
     /// program holds a port the service needs; it does not start.
     PortInUse,
+    /// `file`: not a zip name the tool's publisher uses.
+    FileNotRecognized,
     /// `tool`, and `slot` when given: nothing of it is installed.
     ServiceNotInstalled,
     InternalError,
@@ -1097,6 +1108,7 @@ mod tests {
             Call::SlotInstall(SlotInstall {
                 tool: Tool::Php,
                 version: Some("8.4".into()),
+                file: None,
                 unverified: false,
             }),
             r#"{"id":7,"method":"slot.install","params":{"tool":"php","version":"8.4","unverified":false}}"#,
@@ -1105,9 +1117,28 @@ mod tests {
             Call::SlotInstall(SlotInstall {
                 tool: Tool::Nginx,
                 version: None,
+                file: None,
                 unverified: false,
             }),
             r#"{"id":7,"method":"slot.install","params":{"tool":"nginx","unverified":false}}"#,
+        );
+        round_trip(
+            Call::SlotInstall(SlotInstall {
+                tool: Tool::Mailpit,
+                version: None,
+                file: Some("C:/Users/me/Downloads/mailpit-windows-amd64.zip".into()),
+                unverified: true,
+            }),
+            r#"{"id":7,"method":"slot.install","params":{"tool":"mailpit","file":"C:/Users/me/Downloads/mailpit-windows-amd64.zip","unverified":true}}"#,
+        );
+        round_trip(
+            Call::SlotRemove(SlotParams {
+                tool: Tool::Mysql,
+                slot: "8.4".into(),
+                unverified: false,
+                delete_data: true,
+            }),
+            r#"{"id":7,"method":"slot.remove","params":{"tool":"mysql","slot":"8.4","unverified":false,"delete_data":true}}"#,
         );
         round_trip(
             Call::ServiceSetRun(ServiceSetRun {
@@ -1122,6 +1153,7 @@ mod tests {
                 tool: Tool::Php,
                 slot: "8.4".into(),
                 unverified: true,
+                delete_data: false,
             }),
             r#"{"id":7,"method":"slot.update","params":{"tool":"php","slot":"8.4","unverified":true}}"#,
         );

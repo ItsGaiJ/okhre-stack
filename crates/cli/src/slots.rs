@@ -3,6 +3,7 @@
 //! `ochre php …`, `ochre nginx …` and `ochre rescan`.
 
 use std::io::IsTerminal;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Subcommand;
@@ -34,7 +35,11 @@ pub enum SlotCommand {
     /// Download and install a version: 8.4 or 1.30 (its newest patch), an
     /// exact 8.4.29, or none for the newest stable
     Install {
+        #[arg(conflicts_with = "file")]
         version: Option<String>,
+        /// Install a zip downloaded from the publisher instead
+        #[arg(long, value_name = "ZIP")]
+        file: Option<PathBuf>,
         /// Accept a build published without a checksum
         #[arg(long)]
         unverified: bool,
@@ -62,6 +67,10 @@ pub enum SlotCommand {
     /// Uninstall a version; downloaded builds are deleted
     Remove {
         slot: String,
+        /// Also delete the data folder (MySQL, Redis, Mailpit, RustFS), after
+        /// typing its name
+        #[arg(long)]
+        delete_data: bool,
         /// Print the agent's raw result as JSON
         #[arg(long)]
         json: bool,
@@ -156,6 +165,7 @@ pub async fn run(tool: Tool, command: SlotCommand) -> Result<ExitCode, Failure> 
         tool,
         slot,
         unverified,
+        delete_data: false,
     };
     match command {
         SlotCommand::List { json } => {
@@ -174,12 +184,18 @@ pub async fn run(tool: Tool, command: SlotCommand) -> Result<ExitCode, Failure> 
         }
         SlotCommand::Install {
             version,
+            file,
             unverified,
             json,
         } => {
+            let file = match file {
+                Some(file) => Some(absolute(&file)?),
+                None => None,
+            };
             let call = Call::SlotInstall(SlotInstall {
                 tool,
                 version,
+                file,
                 unverified,
             });
             let value = with_progress(call, json).await?;
@@ -199,13 +215,49 @@ pub async fn run(tool: Tool, command: SlotCommand) -> Result<ExitCode, Failure> 
             let value = client::connect().await?.call(call).await?;
             show(json, value, |value| Ok(output::rolled_back(&parse(value)?)))?;
         }
-        SlotCommand::Remove { slot, json } => {
-            let call = Call::SlotRemove(slot_params(slot, false));
+        SlotCommand::Remove {
+            slot,
+            delete_data,
+            json,
+        } => {
+            if delete_data && !confirm_data_deletion(tool, &slot)? {
+                return Ok(ExitCode::FAILURE);
+            }
+            let call = Call::SlotRemove(SlotParams {
+                delete_data,
+                ..slot_params(slot, false)
+            });
             let value = client::connect().await?.call(call).await?;
             show(json, value, |value| Ok(output::removed(&parse(value)?)))?;
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn absolute(file: &Path) -> Result<String, Failure> {
+    std::path::absolute(file)
+        .map(|path| path.display().to_string())
+        .map_err(|err| Failure::Local(format!("{}: {err}", file.display())))
+}
+
+/// Asks for the data folder's name to be typed, as the GUI does.
+fn confirm_data_deletion(tool: Tool, slot: &str) -> Result<bool, Failure> {
+    let Some((folder, name)) = output::data_folder(tool, slot) else {
+        return Err(Failure::Local(format!(
+            "{} keeps no data folder; --delete-data is for MySQL, Redis, Mailpit and RustFS",
+            output::tool_name(tool)
+        )));
+    };
+    eprint!("This deletes {folder} and everything in it. Type {name} to confirm: ");
+    let mut line = String::new();
+    std::io::stdin()
+        .read_line(&mut line)
+        .map_err(|err| Failure::Local(err.to_string()))?;
+    if line.trim() == name {
+        return Ok(true);
+    }
+    eprintln!("Nothing was removed.");
+    Ok(false)
 }
 
 pub async fn rescan(json: bool) -> Result<ExitCode, Failure> {

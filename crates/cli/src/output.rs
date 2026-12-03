@@ -40,7 +40,7 @@ fn tool_label(name: &str) -> &str {
     }
 }
 
-fn tool_name(tool: Tool) -> &'static str {
+pub fn tool_name(tool: Tool) -> &'static str {
     match tool {
         Tool::Php => "PHP",
         Tool::Nginx => "nginx",
@@ -60,6 +60,18 @@ fn tool_command(tool: Tool) -> &'static str {
         Tool::Redis => "redis",
         Tool::Mailpit => "mailpit",
         Tool::Rustfs => "rustfs",
+    }
+}
+
+/// A service's data folder under the root, and the name the user types to
+/// delete it: `data\mysql\8.4` and `8.4`, or `data\mailpit` and `mailpit`.
+/// None for PHP and nginx, which keep no data.
+pub fn data_folder(tool: Tool, slot: &str) -> Option<(String, String)> {
+    let name = tool_command(tool);
+    match tool {
+        Tool::Php | Tool::Nginx => None,
+        Tool::Mailpit | Tool::Rustfs => Some((format!("data\\{name}"), name.to_owned())),
+        Tool::Mysql | Tool::Redis => Some((format!("data\\{name}\\{slot}"), slot.to_owned())),
     }
 }
 
@@ -238,6 +250,11 @@ pub fn describe(error: &ErrorBody) -> String {
             "port {} is held by {}, so the service does not start; free the port, or change it in etc\\app.toml",
             param("port"),
             holder(&error.params)
+        ),
+        ErrorCode::FileNotRecognized => format!(
+            "{} is not the name of a zip {}'s publisher makes",
+            param("file"),
+            tool()
         ),
         ErrorCode::ServiceNotInstalled if has("slot") => {
             format!("{} {} is not installed", tool(), param("slot"))
@@ -516,6 +533,10 @@ pub fn describe_warning(warning: &Warning) -> String {
         WarningCode::FolderInUse => {
             format!("the folder is already served by {} too", param("projects"))
         }
+        WarningCode::DataKept => format!(
+            "its data stays in {}; add --delete-data to delete it",
+            param("path")
+        ),
         WarningCode::Unknown => {
             "the agent sent a warning this version of ochre does not know; update ochre".to_owned()
         }

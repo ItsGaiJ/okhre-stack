@@ -390,6 +390,7 @@ impl Backend {
                 let call = Call::SlotInstall(SlotInstall {
                     tool,
                     version: Some(version),
+                    file: None,
                     unverified,
                 });
                 self.spawn_task(caller, call, installed_result);
@@ -400,6 +401,7 @@ impl Backend {
                     tool,
                     slot,
                     unverified: false,
+                    delete_data: false,
                 });
                 self.spawn_task(caller, call, updated_result);
             }
@@ -409,6 +411,7 @@ impl Backend {
                     tool,
                     slot,
                     unverified: false,
+                    delete_data: false,
                 });
                 self.spawn_task(caller, call, rolled_back_result);
             }
@@ -419,6 +422,7 @@ impl Backend {
                     tool,
                     slot,
                     unverified: false,
+                    delete_data: false,
                 });
                 self.spawn_task(caller, call, move |_| {
                     Some(NoticeView::new("slot_removed", &title, ""))
@@ -1165,6 +1169,7 @@ pub fn warning_notice(warning: &Warning) -> NoticeView {
             param("reason"),
             String::new(),
         ),
+        WarningCode::DataKept => (code_name(warning.code), param("path"), String::new()),
         WarningCode::Unknown => ("agent_unknown".to_owned(), String::new(), String::new()),
     };
     NoticeView::new(&code, &first, &second)
@@ -1254,6 +1259,7 @@ pub fn agent_notice(body: &ErrorBody) -> NoticeView {
             }
             (param("port"), param("process"))
         }
+        ErrorCode::FileNotRecognized => (param("file"), String::new()),
         ErrorCode::ServiceNotInstalled => (titled("slot"), String::new()),
         ErrorCode::Unknown => {
             code = "agent_unknown".to_owned();

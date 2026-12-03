@@ -331,8 +331,14 @@ export global Texts {
         if notice.code == "port_in_use_unknown" {
             return @tr("Port {} is held by another program, so the service does not start.", notice.first);
         }
+        if notice.code == "file_not_recognized" {
+            return @tr("{} is not a zip this tool's publisher makes.", notice.first);
+        }
         if notice.code == "service_not_installed" {
             return @tr("{} is not installed.", notice.first);
+        }
+        if notice.code == "data_kept" {
+            return @tr("Its data stays in {}.", notice.first);
         }
         if notice.code == "agent_unknown" {
             return @tr("The agent sent a message this version of Ochre does not know. Update Ochre.");
