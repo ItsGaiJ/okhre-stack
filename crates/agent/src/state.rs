@@ -85,6 +85,10 @@ impl StateFile {
 fn write_atomically(path: &Path, state: &StateFile) -> std::io::Result<()> {
     let tmp = path.with_extension("json.tmp");
     let json = serde_json::to_vec_pretty(state).map_err(std::io::Error::other)?;
+    // A new root has no run/ yet when the first slots are recorded.
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
     std::fs::write(&tmp, json)?;
     std::fs::rename(&tmp, path)
 }
