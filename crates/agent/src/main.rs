@@ -5,6 +5,7 @@ mod download;
 mod error;
 mod events;
 mod extract;
+mod health;
 mod hosts;
 mod installer;
 mod logs;
@@ -155,6 +156,7 @@ async fn run(layout: Layout) -> anyhow::Result<()> {
         store,
         entries,
     ));
+    installer.assign_missing_ports().await;
     let shutdown = Arc::new(Notify::new());
     let api = Arc::new(Api {
         supervisor: supervisor.clone(),

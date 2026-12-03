@@ -456,6 +456,9 @@ msgstr "Un site avec l'identifiant {} existe déjà."
 msgid "Enter the port your app listens on, from 1 to 65535."
 msgstr "Saisissez le port sur lequel votre app écoute, de 1 à 65535."
 
+msgid "{} is not installed."
+msgstr "{} n'est pas installé."
+
 msgid "{} is used by {}: move those sites to another version first."
 msgstr "{} est utilisé par {} : passez d'abord ces sites à une autre version."
 
@@ -746,6 +749,12 @@ msgstr "Réinitialiser les réglages de la fenêtre"
 
 msgid "Put the window's settings back to their defaults? Sites, versions and services are not changed."
 msgstr "Remettre les réglages de la fenêtre à leurs valeurs par défaut ? Les sites, les versions et les services ne changent pas."
+
+msgid "Port {} is held by {}, so the service does not start."
+msgstr "Le port {} est occupé par {}, le service ne démarre donc pas."
+
+msgid "Port {} is held by another program, so the service does not start."
+msgstr "Le port {} est occupé par un autre programme, le service ne démarre donc pas."
 
 msgid "{} is not installed."
 msgstr "{} n'est pas installé."

@@ -56,6 +56,7 @@ pub enum Call {
     TlsStatus,
     TlsImportMkcert(ImportMkcert),
     PhpSetPool(PhpSetPool),
+    ServiceSetRun(ServiceSetRun),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,6 +131,17 @@ pub struct SlotParams {
     /// `slot.update` only: as for `slot.install`.
     #[serde(default)]
     pub unverified: bool,
+}
+
+/// `service.set_run`: the on/off switch of a MySQL, Redis, Mailpit or RustFS
+/// slot, stored as `run` in app.toml. `slot` is optional for Mailpit and
+/// RustFS, which run one slot at a time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServiceSetRun {
+    pub tool: Tool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<String>,
+    pub run: bool,
 }
 
 /// `php.set_pool`: what to change in a PHP version's pool; a field left out
@@ -389,6 +401,7 @@ impl Call {
             Call::TlsStatus => "tls.status",
             Call::TlsImportMkcert(_) => "tls.import_mkcert",
             Call::PhpSetPool(_) => "php.set_pool",
+            Call::ServiceSetRun(_) => "service.set_run",
         }
     }
 
@@ -416,6 +429,7 @@ impl Call {
             | Call::ProjectUneject(p) => serde_json::to_value(p),
             Call::TlsImportMkcert(p) => serde_json::to_value(p),
             Call::PhpSetPool(p) => serde_json::to_value(p),
+            Call::ServiceSetRun(p) => serde_json::to_value(p),
             Call::StatusList
             | Call::ConfigReload
             | Call::AgentShutdown
@@ -468,6 +482,7 @@ impl Call {
             "tls.status" => Call::TlsStatus,
             "tls.import_mkcert" => Call::TlsImportMkcert(typed(params)?),
             "php.set_pool" => Call::PhpSetPool(typed(params)?),
+            "service.set_run" => Call::ServiceSetRun(typed(params)?),
             other => {
                 return Err(ErrorBody::new(ErrorCode::UnknownMethod).with("method", other));
             }
@@ -1014,6 +1029,11 @@ pub enum ErrorCode {
     /// `projects`: Ochre's CA already signed their certificates; `replace`
     /// issues them again from the imported CA.
     CaInUse,
+    /// `port`, and `pid` and `process` when they could be read: another
+    /// program holds a port the service needs; it does not start.
+    PortInUse,
+    /// `tool`, and `slot` when given: nothing of it is installed.
+    ServiceNotInstalled,
     InternalError,
     /// A code from a newer agent.
     #[serde(other)]
@@ -1088,6 +1108,14 @@ mod tests {
                 unverified: false,
             }),
             r#"{"id":7,"method":"slot.install","params":{"tool":"nginx","unverified":false}}"#,
+        );
+        round_trip(
+            Call::ServiceSetRun(ServiceSetRun {
+                tool: Tool::Redis,
+                slot: Some("8.12".into()),
+                run: true,
+            }),
+            r#"{"id":7,"method":"service.set_run","params":{"tool":"redis","slot":"8.12","run":true}}"#,
         );
         round_trip(
             Call::SlotUpdate(SlotParams {

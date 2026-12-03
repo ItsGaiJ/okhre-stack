@@ -35,6 +35,8 @@ pub enum AgentError {
     ConfigInvalid { file: String, problem: ConfigError },
     #[error("invalid_params: {input} is not a version")]
     InvalidVersion { input: String },
+    #[error("invalid_params: {reason}")]
+    InvalidParams { reason: &'static str },
     #[error("slot_in_use: {tool} {slot} by {projects:?}")]
     SlotInUse {
         tool: Tool,
@@ -70,6 +72,14 @@ pub enum AgentError {
         to: String,
         service: String,
     },
+    #[error("port_in_use: {port} held by {process:?} (pid {pid:?})")]
+    PortInUse {
+        port: u16,
+        pid: Option<u32>,
+        process: Option<String>,
+    },
+    #[error("service_not_installed: {tool} {slot:?}")]
+    ServiceNotInstalled { tool: Tool, slot: Option<Slot> },
 }
 
 impl AgentError {
@@ -129,6 +139,9 @@ impl AgentError {
                 ErrorBody::new(ErrorCode::CaInUse).with("projects", projects.clone())
             }
             AgentError::ProjectInvalid { error, .. } => error.clone(),
+            AgentError::InvalidParams { reason } => {
+                ErrorBody::new(ErrorCode::InvalidParams).with("reason", *reason)
+            }
             AgentError::InvalidVersion { input } => ErrorBody::new(ErrorCode::InvalidParams)
                 .with("reason", "invalid_version")
                 .with("version", input.as_str()),
@@ -170,6 +183,23 @@ impl AgentError {
                 .with("from", from.as_str())
                 .with("to", to.as_str())
                 .with("service", service.as_str()),
+            AgentError::PortInUse { port, pid, process } => {
+                let mut body = ErrorBody::new(ErrorCode::PortInUse).with("port", *port);
+                if let Some(pid) = pid {
+                    body = body.with("pid", *pid);
+                }
+                if let Some(process) = process {
+                    body = body.with("process", process.as_str());
+                }
+                body
+            }
+            AgentError::ServiceNotInstalled { tool, slot } => {
+                let body = ErrorBody::new(ErrorCode::ServiceNotInstalled).with("tool", tool.name());
+                match slot {
+                    Some(slot) => body.with("slot", slot.to_string()),
+                    None => body,
+                }
+            }
         }
     }
 }

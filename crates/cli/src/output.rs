@@ -234,6 +234,15 @@ pub fn describe(error: &ErrorBody) -> String {
             param("projects")
         ),
         ErrorCode::InternalError => format!("the agent failed: {}", param("detail")),
+        ErrorCode::PortInUse => format!(
+            "port {} is held by {}, so the service does not start; free the port, or change it in etc\\app.toml",
+            param("port"),
+            holder(&error.params)
+        ),
+        ErrorCode::ServiceNotInstalled if has("slot") => {
+            format!("{} {} is not installed", tool(), param("slot"))
+        }
+        ErrorCode::ServiceNotInstalled => format!("{} is not installed", tool()),
         ErrorCode::Unknown => {
             "the agent sent an error this version of ochre does not know; update ochre".to_owned()
         }
@@ -436,8 +445,13 @@ pub fn status_table(services: &[ServiceStatus], now: SystemTime) -> String {
 
 /// Who holds a port, from a warning's `process` and `pid`.
 fn port_holder(warning: &Warning) -> String {
-    let param = |key: &str| param_text(&warning.params, key);
-    match (warning.params.get("process"), warning.params.get("pid")) {
+    holder(&warning.params)
+}
+
+/// Who holds a port, from `process` and `pid`.
+fn holder(params: &Map<String, Value>) -> String {
+    let param = |key: &str| param_text(params, key);
+    match (params.get("process"), params.get("pid")) {
         (Some(_), _) if param("process") == "System" => {
             "Windows' http.sys (used by IIS and some Windows services)".to_owned()
         }

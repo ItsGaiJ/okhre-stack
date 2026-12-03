@@ -40,6 +40,9 @@ pub enum Input {
     StartTimedOut,
     /// The process exited, for any reason.
     Exited,
+    /// Not spawned: something it needs is missing or taken (a port another
+    /// program holds). Not a crash: no retry until the next start.
+    CannotStart,
     HealthPassed,
     HealthFailed,
     BackoffElapsed,
@@ -129,6 +132,11 @@ impl Lifecycle {
                 Effect::None
             }
             (Starting, StartTimedOut) => self.crash(now, true),
+            (Starting, CannotStart) => {
+                self.state = Failed;
+                self.running_since = None;
+                Effect::None
+            }
             (Starting | Running, Exited) => self.crash(now, false),
 
             (Running, HealthPassed) => {
@@ -356,6 +364,16 @@ mod tests {
             Effect::KillThenBackoff(Duration::from_secs(1))
         );
         assert_eq!(f.life.state(), Backoff);
+    }
+
+    #[test]
+    fn a_start_that_cannot_happen_fails_at_once() {
+        let mut f = Fake::new();
+        assert_eq!(f.send(StartRequested), Effect::Spawn);
+        assert_eq!(f.send(CannotStart), Effect::None);
+        assert_eq!(f.life.state(), Failed);
+        assert_eq!(f.life.restarts(), 0);
+        assert_eq!(f.send(StartRequested), Effect::Spawn);
     }
 
     #[test]

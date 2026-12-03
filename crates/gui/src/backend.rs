@@ -1248,6 +1248,13 @@ pub fn agent_notice(body: &ErrorBody) -> NoticeView {
             format!("{code} {}", Value::Object(body.params.clone())),
             String::new(),
         ),
+        ErrorCode::PortInUse => {
+            if param("process").is_empty() {
+                code.push_str("_unknown");
+            }
+            (param("port"), param("process"))
+        }
+        ErrorCode::ServiceNotInstalled => (titled("slot"), String::new()),
         ErrorCode::Unknown => {
             code = "agent_unknown".to_owned();
             (String::new(), String::new())

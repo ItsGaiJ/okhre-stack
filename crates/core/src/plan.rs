@@ -4,10 +4,10 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::config::{AppConfig, PhpPool};
+use crate::config::{AppConfig, PhpPool, ServiceSettings};
 use crate::layout::{Layout, forward_slashes};
 use crate::project::Project;
-use crate::service::{ServiceKind, ServiceSpec};
+use crate::service::{Health, ServiceKind, ServiceSpec};
 use crate::slots::{SlotKey, Slots, Tool};
 use crate::version::Slot;
 
@@ -15,6 +15,109 @@ pub const NGINX: &str = "nginx";
 
 pub fn php_member_name(slot: Slot, instance: u8) -> String {
     format!("{}-{instance}", slot.php_group())
+}
+
+/// What a slot runs as: `php84` (the pool), `nginx`, `mysql-8.4`,
+/// `redis-8.12`, `mailpit`, `rustfs`.
+pub fn service_name(key: SlotKey) -> String {
+    match key.tool {
+        Tool::Php => key.slot.php_group(),
+        Tool::Nginx => NGINX.to_owned(),
+        Tool::Mysql | Tool::Redis => format!("{}-{}", key.tool, key.slot),
+        Tool::Mailpit | Tool::Rustfs => key.tool.name().to_owned(),
+    }
+}
+
+/// The Mailpit or RustFS slot to run: `slot` in its section, else the
+/// highest installed one.
+pub fn single_slot(config: &AppConfig, slots: &Slots, tool: Tool) -> Option<Slot> {
+    config
+        .single(tool)
+        .slot
+        .or_else(|| slots.installed(tool).map(|(key, _)| key.slot).max())
+}
+
+/// How a MySQL, Redis, Mailpit or RustFS slot runs from `dir`, its active
+/// patch; None until its ports are chosen, or for a tool whose spec comes
+/// with its own task (MySQL in Task 4; Redis and RustFS in Task 5).
+pub fn service_spec(
+    layout: &Layout,
+    key: SlotKey,
+    dir: &Path,
+    settings: &ServiceSettings,
+) -> Option<ServiceSpec> {
+    let name = service_name(key);
+    let data = layout.data_dir(key);
+    match key.tool {
+        Tool::Mailpit => {
+            let (smtp, web) = (settings.port?, settings.second_port?);
+            Some(ServiceSpec {
+                exe: dir.join("mailpit.exe"),
+                args: vec![
+                    "--smtp".to_owned(),
+                    format!("127.0.0.1:{smtp}"),
+                    "--listen".to_owned(),
+                    format!("127.0.0.1:{web}"),
+                    "--database".to_owned(),
+                    data.join("mailpit.db").to_string_lossy().into_owned(),
+                ],
+                env: Vec::new(),
+                cwd: data,
+                port: smtp,
+                log_file: layout.service_log_file(&name),
+                followed_logs: Vec::new(),
+                health: Health::Http {
+                    port: web,
+                    path: "/livez".to_owned(),
+                },
+                held_ports: vec![smtp, web],
+                group: None,
+                kind: ServiceKind::Mailpit,
+                name,
+            })
+        }
+        Tool::Mysql | Tool::Redis | Tool::Rustfs | Tool::Php | Tool::Nginx => None,
+    }
+}
+
+/// A MySQL, Redis, Mailpit or RustFS service the installed slots give, and
+/// whether it is set to run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolService {
+    pub key: SlotKey,
+    pub spec: ServiceSpec,
+    pub run: bool,
+}
+
+/// Every MySQL and Redis slot, and the one Mailpit and RustFS slot that
+/// runs; a slot whose spec cannot be built yet is left out.
+pub fn tool_services(layout: &Layout, config: &AppConfig, slots: &Slots) -> Vec<ToolService> {
+    let mut services = Vec::new();
+    for tool in Tool::ALL.into_iter().filter(|tool| tool.is_service()) {
+        let keys: Vec<SlotKey> = if tool.single() {
+            single_slot(config, slots, tool)
+                .map(|slot| SlotKey { tool, slot })
+                .into_iter()
+                .collect()
+        } else {
+            slots.installed(tool).map(|(key, _)| key).collect()
+        };
+        for key in keys {
+            let Some(folder) = slots.active_folder(key) else {
+                continue;
+            };
+            let settings = config.service(tool, key.slot);
+            let dir = layout.bin_dir(tool).join(folder);
+            if let Some(spec) = service_spec(layout, key, &dir, &settings) {
+                services.push(ToolService {
+                    key,
+                    spec,
+                    run: settings.run,
+                });
+            }
+        }
+    }
+    services
 }
 
 /// The PHP slots that run: those the enabled projects use and those set to
@@ -99,6 +202,8 @@ pub fn php_member_spec(layout: &Layout, pool: &PhpPool, instance: u8, port: u16)
         port,
         log_file: layout.php_log_file(pool.slot, instance),
         followed_logs: Vec::new(),
+        health: Health::Tcp,
+        held_ports: Vec::new(),
     }
 }
 
@@ -167,6 +272,8 @@ pub fn nginx_spec(layout: &Layout, nginx_dir: &Path, port: u16) -> ServiceSpec {
         port,
         log_file: layout.nginx_log_file(),
         followed_logs: vec![layout.nginx_error_log(), layout.nginx_access_log()],
+        health: Health::Tcp,
+        held_ports: Vec::new(),
     }
 }
 
@@ -342,5 +449,83 @@ mod tests {
             "D:/ochre dev/bin/nginx/1.28.0/nginx.exe"
         );
         assert_eq!(spec.port, 15080);
+    }
+
+    #[test]
+    fn services_are_named_by_tool_and_slot() {
+        let key = |text: &str| text.parse::<SlotKey>().unwrap();
+        assert_eq!(service_name(key("php 8.4")), "php84");
+        assert_eq!(service_name(key("nginx 1.30")), "nginx");
+        assert_eq!(service_name(key("mysql 8.4")), "mysql-8.4");
+        assert_eq!(service_name(key("redis 8.12")), "redis-8.12");
+        assert_eq!(service_name(key("mailpit 1.29")), "mailpit");
+        assert_eq!(service_name(key("rustfs 1.0")), "rustfs");
+    }
+
+    #[test]
+    fn mailpit_runs_from_its_data_folder_once_its_ports_are_set() {
+        let mut slots = Slots::default();
+        for text in ["1.28.4", "1.29.1"] {
+            let version = text.parse().unwrap();
+            slots
+                .register(Tool::Mailpit, version, Patch::manual(text, version))
+                .unwrap();
+        }
+        let config = AppConfig::default();
+        assert_eq!(tool_services(&layout(), &config, &slots), Vec::new());
+
+        let config = AppConfig::parse(
+            "[mailpit]
+run = true
+port = 11025
+web_port = 18025
+",
+        )
+        .unwrap();
+        let services = tool_services(&layout(), &config, &slots);
+        assert_eq!(services.len(), 1);
+        let ToolService { key, spec, run } = &services[0];
+        assert_eq!(key.slot.to_string(), "1.29");
+        assert!(run);
+        assert_eq!(spec.name, "mailpit");
+        assert_eq!(spec.kind, ServiceKind::Mailpit);
+        assert_eq!(
+            forward_slashes(&spec.exe),
+            "D:/ochre dev/bin/mailpit/1.29.1/mailpit.exe"
+        );
+        assert_eq!(
+            spec.args[..4],
+            ["--smtp", "127.0.0.1:11025", "--listen", "127.0.0.1:18025"]
+        );
+        assert_eq!(
+            forward_slashes(Path::new(&spec.args[5])),
+            "D:/ochre dev/data/mailpit/mailpit.db"
+        );
+        assert_eq!(forward_slashes(&spec.cwd), "D:/ochre dev/data/mailpit");
+        assert_eq!(
+            forward_slashes(&spec.log_file),
+            "D:/ochre dev/logs/mailpit.log"
+        );
+        assert_eq!(spec.port, 11025);
+        assert_eq!(spec.held_ports, [11025, 18025]);
+        assert_eq!(
+            spec.health,
+            Health::Http {
+                port: 18025,
+                path: "/livez".to_owned()
+            }
+        );
+
+        let pinned = AppConfig::parse(
+            "[mailpit]
+slot = \"1.28\"
+port = 11025
+web_port = 18025
+",
+        )
+        .unwrap();
+        let services = tool_services(&layout(), &pinned, &slots);
+        assert_eq!(services[0].key.slot.to_string(), "1.28");
+        assert!(!services[0].run);
     }
 }

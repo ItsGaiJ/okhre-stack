@@ -16,8 +16,8 @@ use ochre_core::ports::{
     band_candidates, http_candidates, https_candidates, php_dispatcher_port, php_pool_port,
 };
 use ochre_core::project::Project;
-use ochre_core::service::ServiceKind;
-use ochre_core::slots::{Slots, Tool};
+use ochre_core::service::{ServiceKind, ServiceSpec};
+use ochre_core::slots::{SlotKey, Slots, Tool};
 use ochre_core::time::rfc3339;
 use ochre_core::version::Slot;
 use ochre_proto::{HostsStatus, TlsImported, TlsStatus, Warning, WarningCode};
@@ -39,6 +39,8 @@ pub const ALL: &str = "all";
 const SETTLE_TIMEOUT: Duration = READY_TIMEOUT.saturating_add(Duration::from_secs(1));
 const RELOAD_WAIT: Duration = Duration::from_secs(2);
 const RELOAD_POLL: Duration = Duration::from_millis(20);
+const MYSQL_STOP_WAIT: Duration = Duration::from_secs(60);
+const REDIS_STOP_WAIT: Duration = Duration::from_secs(30);
 
 type Entry = (ServiceKind, ServiceHandle);
 
@@ -51,6 +53,8 @@ pub struct Supervisor {
     /// nginx; the PHP versions are in `pools`.
     services: Mutex<Vec<Entry>>,
     pools: Mutex<BTreeMap<Slot, Pool>>,
+    /// MySQL, Redis, Mailpit and RustFS.
+    tools: Mutex<BTreeMap<SlotKey, ToolRun>>,
     /// Held for the whole of a reload, so reloads never interleave.
     current: tokio::sync::Mutex<Current>,
     preflight: Preflight,
@@ -73,6 +77,14 @@ struct Current {
     blocked: BTreeMap<String, Warning>,
     /// None when no nginx slot is installed.
     nginx: Option<NginxRun>,
+}
+
+/// A MySQL, Redis, Mailpit or RustFS service, the spec it was made from and
+/// its `run` switch.
+struct ToolRun {
+    handle: ServiceHandle,
+    spec: ServiceSpec,
+    run: bool,
 }
 
 struct NginxRun {
@@ -171,6 +183,7 @@ impl Supervisor {
             ctx,
             services: Mutex::new(Vec::new()),
             pools: Mutex::new(BTreeMap::new()),
+            tools: Mutex::new(BTreeMap::new()),
             current: tokio::sync::Mutex::new(Current {
                 config,
                 projects,
@@ -216,6 +229,7 @@ impl Supervisor {
             current.served = served;
             current.blocked = blocked;
             supervisor.record_hosts(&current.projects);
+            supervisor.apply_tools(&current.config, false).await?;
         }
         supervisor.publish_used_by(&desired.used_by).await;
         Ok(supervisor)
@@ -227,6 +241,28 @@ impl Supervisor {
 
     fn pools(&self) -> MutexGuard<'_, BTreeMap<Slot, Pool>> {
         self.pools.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn tools(&self) -> MutexGuard<'_, BTreeMap<SlotKey, ToolRun>> {
+        self.tools.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn tool_handles(&self) -> Vec<ServiceHandle> {
+        self.tools()
+            .values()
+            .map(|tool| tool.handle.clone())
+            .collect()
+    }
+
+    /// Whether the service of a MySQL, Redis, Mailpit or RustFS slot is
+    /// started (running, starting or restarting).
+    pub fn tool_is_up(&self, key: SlotKey) -> bool {
+        self.tools().get(&key).is_some_and(|tool| {
+            !matches!(
+                tool.handle.state(),
+                ServiceState::Stopped | ServiceState::Failed
+            )
+        })
     }
 
     fn pool_list(&self) -> Vec<Pool> {
@@ -304,11 +340,12 @@ impl Supervisor {
             .map(|(_, s)| s.clone())
     }
 
-    /// The PHP versions' members first, then nginx.
+    /// The PHP versions' members first, then nginx, then the other tools.
     pub fn status(&self) -> Vec<Snapshot> {
         let mut status: Vec<Snapshot> = self.pool_list().iter().flat_map(Pool::status).collect();
         status.extend(self.services().iter().map(|(_, s)| s.snapshot()));
         status.extend(self.missing_nginx().clone());
+        status.extend(self.tool_handles().iter().map(ServiceHandle::snapshot));
         status
     }
 
@@ -435,6 +472,7 @@ impl Supervisor {
         self.services()
             .iter()
             .map(|(_, service)| service.snapshot())
+            .chain(self.tool_handles().iter().map(ServiceHandle::snapshot))
             .find(|s| {
                 (s.service == group || s.group.as_deref() == Some(group))
                     && s.state != ServiceState::Running
@@ -442,10 +480,17 @@ impl Supervisor {
             .map(|s| s.service)
     }
 
-    /// `name` is a service (`php84-2`, `nginx`), a PHP version (`php84`) or
-    /// `all`.
-    fn resolve(&self, name: &str) -> Result<Vec<Target>, AgentError> {
+    /// `name` is a service (`php84-2`, `nginx`, `mysql-8.4`), a PHP version
+    /// (`php84`) or `all`. With `starting`, `all` leaves out the tools whose
+    /// `run` is off.
+    fn resolve(&self, name: &str, starting: bool) -> Result<Vec<Target>, AgentError> {
         let found: Vec<Target> = if name == ALL {
+            let tools: Vec<ServiceHandle> = self
+                .tools()
+                .values()
+                .filter(|tool| tool.run || !starting)
+                .map(|tool| tool.handle.clone())
+                .collect();
             self.pool_list()
                 .into_iter()
                 .map(Target::Pool)
@@ -454,6 +499,7 @@ impl Supervisor {
                         .iter()
                         .map(|(_, s)| Target::Service(s.clone())),
                 )
+                .chain(tools.into_iter().map(Target::Service))
                 .collect()
         } else if let Some(pool) = self.pool_of_group(name) {
             vec![Target::Pool(pool)]
@@ -462,8 +508,10 @@ impl Supervisor {
         } else {
             self.services()
                 .iter()
-                .filter(|(_, s)| s.name == name)
-                .map(|(_, s)| Target::Service(s.clone()))
+                .map(|(_, s)| s.clone())
+                .chain(self.tool_handles())
+                .filter(|s| s.name == name)
+                .map(Target::Service)
                 .collect()
         };
         if found.is_empty() && name != ALL {
@@ -486,8 +534,10 @@ impl Supervisor {
             .or_else(|| {
                 self.services()
                     .iter()
-                    .find(|(_, s)| s.name == service)
-                    .map(|(_, s)| s.log_file.clone())
+                    .map(|(_, s)| s.clone())
+                    .chain(self.tool_handles())
+                    .find(|s| s.name == service)
+                    .map(|s| s.log_file.clone())
             })
             .ok_or_else(|| AgentError::ServiceNotFound {
                 name: service.to_owned(),
@@ -501,7 +551,7 @@ impl Supervisor {
         if name == ALL || name == plan::NGINX {
             self.repick_nginx_port().await?;
         }
-        let targets = self.resolve(name)?;
+        let targets = self.resolve(name, true)?;
         let single = name != ALL;
         let mut started = Vec::new();
         let mut settle = Vec::new();
@@ -534,7 +584,7 @@ impl Supervisor {
 
     /// Stops nginx first, then the PHP versions.
     pub async fn stop(&self, name: &str) -> anyhow::Result<Vec<String>> {
-        let targets = self.resolve(name)?;
+        let targets = self.resolve(name, false)?;
         let mut stopped = Vec::new();
         for target in &targets {
             if let Target::Service(service) = target {
@@ -667,10 +717,10 @@ impl Supervisor {
             Err(err) => return Err(err),
         };
         let spec = plan::nginx_spec(&self.layout, &dir, http_port);
-        let graceful = GracefulStop::Command {
-            exe: spec.exe.clone(),
-            args: plan::nginx_signal_args(&self.layout, "quit"),
-        };
+        let graceful = GracefulStop::command(
+            spec.exe.clone(),
+            plan::nginx_signal_args(&self.layout, "quit"),
+        );
         let warnings = port_warning(preferred, http_port)
             .into_iter()
             .chain(https_port.and_then(|port| port_warning(https_preferred, port)))
@@ -862,6 +912,7 @@ impl Supervisor {
             .collect();
         current.served = served;
         current.blocked = blocked;
+        self.apply_tools(&config, true).await?;
         current.config = config;
         self.record_hosts(&projects);
         current.projects = projects;
@@ -871,6 +922,169 @@ impl Supervisor {
         }
         self.publish_used_by(&desired.used_by).await;
         Ok(issued)
+    }
+}
+
+impl Supervisor {
+    /// Creates, replaces and removes the services of the MySQL, Redis, Mailpit
+    /// and RustFS slots. Once created (`started`), a service is started or
+    /// stopped only when its `run` switch changes; one replaced by a new spec
+    /// (an update, a new port) keeps running if it ran.
+    async fn apply_tools(&self, config: &AppConfig, started: bool) -> anyhow::Result<()> {
+        let desired = plan::tool_services(&self.layout, config, &self.slots.snapshot());
+        let gone: Vec<ToolRun> = {
+            let mut tools = self.tools();
+            let keys: Vec<SlotKey> = tools
+                .keys()
+                .filter(|key| !desired.iter().any(|wanted| wanted.key == **key))
+                .copied()
+                .collect();
+            keys.iter().filter_map(|key| tools.remove(key)).collect()
+        };
+        for tool in gone {
+            self.forget_tool(tool).await;
+        }
+        let mut settle = Vec::new();
+        for wanted in desired {
+            let data = self.layout.data_dir(wanted.key);
+            std::fs::create_dir_all(&data)
+                .with_context(|| format!("cannot create {}", data.display()))?;
+            let existing = self
+                .tools()
+                .get(&wanted.key)
+                .map(|tool| (tool.handle.clone(), tool.spec.clone(), tool.run));
+            let start = match existing {
+                Some((handle, spec, run)) if spec == wanted.spec => {
+                    if run != wanted.run {
+                        if let Some(tool) = self.tools().get_mut(&wanted.key) {
+                            tool.run = wanted.run;
+                        }
+                        if !wanted.run {
+                            handle.stop().await;
+                        }
+                    }
+                    run != wanted.run && wanted.run
+                }
+                Some((handle, _, run)) => {
+                    let was_up =
+                        !matches!(handle.state(), ServiceState::Stopped | ServiceState::Failed);
+                    let replaced = self.tools().remove(&wanted.key);
+                    if let Some(tool) = replaced {
+                        self.forget_tool(tool).await;
+                    }
+                    self.add_tool(wanted.spec.clone(), wanted.key, wanted.run);
+                    if run == wanted.run {
+                        was_up
+                    } else {
+                        wanted.run
+                    }
+                }
+                None => {
+                    self.add_tool(wanted.spec.clone(), wanted.key, wanted.run);
+                    started && wanted.run
+                }
+            };
+            let handle = self.tools().get(&wanted.key).map(|t| t.handle.clone());
+            if start && let Some(handle) = handle {
+                match handle.start().await {
+                    Ok(()) | Err(ServiceError::AlreadyRunning) => settle.push(handle),
+                    Err(err) => return Err(service_error(&handle, err)),
+                }
+            }
+        }
+        for handle in settle {
+            handle.settle(SETTLE_TIMEOUT).await;
+        }
+        Ok(())
+    }
+
+    /// After `run` was written: starts or stops the slot's service (a PHP
+    /// version's pool) and returns its status once it settled.
+    pub async fn set_running(&self, key: SlotKey, run: bool) -> anyhow::Result<Snapshot> {
+        let name = plan::service_name(key);
+        let handle = self.tools().get(&key).map(|tool| tool.handle.clone());
+        let Some(handle) = handle else {
+            if key.tool == Tool::Php
+                && let Some(pool) = self.pool_of_group(&name)
+            {
+                if run {
+                    pool.settle(SETTLE_TIMEOUT).await;
+                }
+                return pool
+                    .status()
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| AgentError::ServiceNotFound { name }.into());
+            }
+            // No project uses the version: its pool is gone.
+            if key.tool == Tool::Php && !run {
+                return Ok(Snapshot {
+                    service: name,
+                    group: None,
+                    state: ServiceState::Stopped,
+                    pid: None,
+                    port: php_dispatcher_port(key.slot)?,
+                    restarts: 0,
+                    since: rfc3339(SystemTime::now()),
+                    error: None,
+                    warnings: Vec::new(),
+                    used_by: Vec::new(),
+                    busy: false,
+                    queued: 0,
+                });
+            }
+            return Err(AgentError::ServiceNotInstalled {
+                tool: key.tool,
+                slot: Some(key.slot),
+            }
+            .into());
+        };
+        if run {
+            match handle.start().await {
+                Ok(()) | Err(ServiceError::AlreadyRunning) => {}
+                Err(err) => return Err(service_error(&handle, err)),
+            }
+            handle.settle(SETTLE_TIMEOUT).await;
+        } else {
+            handle.stop().await;
+        }
+        Ok(handle.snapshot())
+    }
+
+    fn add_tool(&self, spec: ServiceSpec, key: SlotKey, run: bool) {
+        let graceful = graceful_stop(&spec);
+        let handle = spawn_service(spec.clone(), graceful, Vec::new(), &self.ctx);
+        self.tools().insert(key, ToolRun { handle, spec, run });
+    }
+
+    async fn forget_tool(&self, tool: ToolRun) {
+        tool.handle.stop().await;
+        let _ = self
+            .ctx
+            .state
+            .send(StateUpdate::Removed(tool.handle.name.clone()));
+    }
+}
+
+/// MySQL with `mysqladmin shutdown`, Redis with `SHUTDOWN`; Mailpit and
+/// RustFS hold nothing that a kill loses.
+fn graceful_stop(spec: &ServiceSpec) -> GracefulStop {
+    match spec.kind {
+        ServiceKind::Mysql => GracefulStop::Command {
+            exe: spec.exe.with_file_name("mysqladmin.exe"),
+            args: vec![
+                "--user=root".to_owned(),
+                "--host=127.0.0.1".to_owned(),
+                format!("--port={}", spec.port),
+                "shutdown".to_owned(),
+            ],
+            wait: MYSQL_STOP_WAIT,
+        },
+        ServiceKind::Redis => GracefulStop::RedisShutdown {
+            port: spec.port,
+            wait: REDIS_STOP_WAIT,
+        },
+        _ => GracefulStop::Kill,
     }
 }
 

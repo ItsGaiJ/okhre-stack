@@ -80,8 +80,14 @@ export global Texts {
         if notice.code == "binary_not_found_tool" {
             return @tr("{0} is not installed. Install it with: ochre {0} install", notice.first);
         }
+        if notice.code == "port_in_use" {
+            return @tr("Port {} is held by {}, so nginx uses a fallback port.", notice.first, notice.second);
+        }
         if notice.code == "port_in_use_http_sys" {
             return @tr("Port {} is held by Windows' http.sys (IIS or a Windows service), so nginx uses a fallback port.", notice.first);
+        }
+        if notice.code == "port_in_use_unknown" {
+            return @tr("Port {} is held by another program, so nginx uses a fallback port.", notice.first);
         }
         if notice.code == "local_port_in_use" {
             return @tr("Port {} is held by {}, so this site answers on its domains only until it is free.", notice.first, notice.second);
@@ -324,6 +330,9 @@ export global Texts {
         }
         if notice.code == "port_in_use_unknown" {
             return @tr("Port {} is held by another program, so the service does not start.", notice.first);
+        }
+        if notice.code == "service_not_installed" {
+            return @tr("{} is not installed.", notice.first);
         }
         if notice.code == "agent_unknown" {
             return @tr("The agent sent a message this version of Ochre does not know. Update Ochre.");

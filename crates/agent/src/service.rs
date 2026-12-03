@@ -15,9 +15,10 @@ use tokio::process::Child;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
+use crate::error::AgentError;
 use crate::events::{Event, EventSender, ServiceState, Snapshot, wire_state};
+use crate::health;
 use crate::logs::Follower;
-use crate::ports::{accepts_connection, probe};
 use crate::process::{Spawner, start_log_writer};
 use crate::state::{StateSender, StateUpdate};
 
@@ -28,10 +29,35 @@ const FOLLOW_INTERVAL: Duration = Duration::from_millis(500);
 /// How to ask a service to stop before killing it.
 #[derive(Debug, Clone)]
 pub enum GracefulStop {
-    /// Stateless (php-cgi): terminate right away.
+    /// Stateless (php-cgi, Mailpit, RustFS): terminate right away.
     Kill,
-    /// Run a command, e.g. `nginx -s quit`, then wait up to [`STOP_TIMEOUT`].
-    Command { exe: PathBuf, args: Vec<String> },
+    /// Run a command (`nginx -s quit`, `mysqladmin shutdown`), then wait up
+    /// to `wait` for the service to exit.
+    Command {
+        exe: PathBuf,
+        args: Vec<String>,
+        wait: Duration,
+    },
+    /// Send Redis `SHUTDOWN` on its port, then wait up to `wait`.
+    RedisShutdown { port: u16, wait: Duration },
+}
+
+impl GracefulStop {
+    /// nginx's: `nginx -s quit`, waited for [`STOP_TIMEOUT`].
+    pub fn command(exe: PathBuf, args: Vec<String>) -> Self {
+        GracefulStop::Command {
+            exe,
+            args,
+            wait: STOP_TIMEOUT,
+        }
+    }
+
+    fn wait(&self) -> Duration {
+        match self {
+            GracefulStop::Kill => STOP_TIMEOUT,
+            GracefulStop::Command { wait, .. } | GracefulStop::RedisShutdown { wait, .. } => *wait,
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -332,14 +358,18 @@ impl Actor {
                 if self.ready_deadline.is_some_and(|d| Instant::now() >= d) {
                     tracing::warn!(service = %self.spec.name, port = self.spec.port, "not ready in time");
                     self.apply(Input::StartTimedOut).await;
-                } else if accepts_connection(self.spec.port, READY_POLL_INTERVAL).await {
+                } else if health::check(&self.spec, self.pid(), READY_POLL_INTERVAL)
+                    .await
+                    .is_ok()
+                {
                     self.apply(Input::Ready).await;
                 } else {
                     self.schedule(READY_POLL_INTERVAL, Timer::ReadyPoll);
                 }
             }
             Timer::HealthCheck => {
-                let input = match probe(self.spec.port, HEALTH_PROBE_TIMEOUT).await {
+                let input = match health::check(&self.spec, self.pid(), HEALTH_PROBE_TIMEOUT).await
+                {
                     Ok(()) => Input::HealthPassed,
                     Err(err) => {
                         tracing::warn!(service = %self.spec.name, port = self.spec.port, %err, "health check failed");
@@ -391,10 +421,20 @@ impl Actor {
             Effect::None => {}
             Effect::Spawn => {
                 self.take_pending();
+                if let Err(err) = held_ports_free(&self.spec.held_ports) {
+                    tracing::error!(service = %self.spec.name, "{err}");
+                    let body = err.body();
+                    self.modify(|snapshot| {
+                        snapshot.error = Some(body);
+                        true
+                    });
+                    return Some(Input::CannotStart);
+                }
                 match self.spawner.spawn(&self.spec, &self.log) {
                     Ok(child) => {
                         tracing::info!(service = %self.spec.name, pid = child.id(), port = self.spec.port, "spawned");
                         self.child = Some(child);
+                        self.modify(|snapshot| snapshot.error.take().is_some());
                         self.ready_deadline = Some(Instant::now() + READY_TIMEOUT);
                         self.publish();
                         self.schedule(Duration::ZERO, Timer::ReadyPoll);
@@ -407,7 +447,7 @@ impl Actor {
             }
             Effect::StopGracefully => {
                 self.stop_gracefully().await;
-                self.schedule(STOP_TIMEOUT, Timer::StopDeadline);
+                self.schedule(self.graceful.wait(), Timer::StopDeadline);
             }
             Effect::Kill => {
                 self.timer = None;
@@ -467,22 +507,36 @@ impl Actor {
     }
 
     async fn stop_gracefully(&mut self) {
-        let GracefulStop::Command { exe, args } = &self.graceful else {
-            if let Some(child) = self.child.as_mut() {
-                let _ = child.start_kill();
-            }
-            return;
-        };
-        let mut cmd = self.spawner.command(exe, args, &self.spec.cwd);
-        match tokio::time::timeout(STOP_COMMAND_TIMEOUT, cmd.status()).await {
-            Ok(Ok(status)) if status.success() => {}
-            outcome => {
-                tracing::warn!(service = %self.spec.name, ?outcome, "graceful stop command failed; killing");
-                if let Some(child) = self.child.as_mut() {
-                    let _ = child.start_kill();
+        let asked = match &self.graceful {
+            GracefulStop::Kill => Ok(()),
+            GracefulStop::Command { exe, args, .. } => {
+                let mut cmd = self.spawner.command(exe, args, &self.spec.cwd);
+                match tokio::time::timeout(STOP_COMMAND_TIMEOUT, cmd.status()).await {
+                    Ok(Ok(status)) if status.success() => Ok(()),
+                    outcome => Err(format!("{outcome:?}")),
                 }
             }
+            GracefulStop::RedisShutdown { port, .. } => {
+                tokio::time::timeout(STOP_COMMAND_TIMEOUT, redis_shutdown(*port))
+                    .await
+                    .map_err(|_| "timed out".to_owned())
+                    .and_then(|sent| sent.map_err(|err| err.to_string()))
+            }
+        };
+        let kill = match asked {
+            Ok(()) => matches!(self.graceful, GracefulStop::Kill),
+            Err(outcome) => {
+                tracing::warn!(service = %self.spec.name, %outcome, "graceful stop failed; killing");
+                true
+            }
+        };
+        if kill && let Some(child) = self.child.as_mut() {
+            let _ = child.start_kill();
         }
+    }
+
+    fn pid(&self) -> Option<u32> {
+        self.child.as_ref().and_then(Child::id)
     }
 
     async fn kill_and_reap(&mut self) {
@@ -536,6 +590,27 @@ impl Actor {
             let _ = self.events.send(Event::StatusChanged(snapshot));
         }
     }
+}
+
+/// `port_in_use` for the first of `ports` another program listens on.
+fn held_ports_free(ports: &[u16]) -> Result<(), AgentError> {
+    for &port in ports {
+        if let Some(owner) = ochre_platform::ports::port_owner(port) {
+            return Err(AgentError::PortInUse {
+                port,
+                pid: Some(owner.pid),
+                process: owner.process,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Redis closes the connection as it shuts down, without an answer.
+async fn redis_shutdown(port: u16) -> std::io::Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let mut stream = tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await?;
+    stream.write_all(b"SHUTDOWN\r\n").await
 }
 
 async fn wait_child(child: &mut Option<Child>) -> std::io::Result<std::process::ExitStatus> {

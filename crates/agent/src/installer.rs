@@ -3,7 +3,7 @@
 //! Installs, updates, rolls back and removes slots, and registers the builds
 //! the user placed under `bin/` by hand.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -13,6 +13,7 @@ use anyhow::Context;
 use ochre_core::config::{self, AppConfig};
 use ochre_core::layout::Layout;
 use ochre_core::plan;
+use ochre_core::ports::{first_free, service_range, service_second_port};
 use ochre_core::project::Project;
 use ochre_core::provider::mailpit::MailpitProvider;
 use ochre_core::provider::mysql::MysqlProvider;
@@ -31,12 +32,12 @@ use ochre_proto::{Warning, WarningCode};
 
 use crate::download::{Http, hash_file};
 use crate::error::{AgentError, error_body};
-use crate::events::Event;
+use crate::events::{Event, Snapshot};
 use crate::extract::{extract, remove_if_present};
 use crate::process::Spawner;
-use crate::setup;
 use crate::state::{StateSender, StateUpdate};
 use crate::supervisor::Supervisor;
+use crate::{ports, setup};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -106,16 +107,6 @@ fn provider(tool: Tool) -> &'static dyn Provider {
     }
 }
 
-/// The services a slot runs as, for `slot_update_rolled_back`'s `service`.
-fn service_group(key: SlotKey) -> String {
-    match key.tool {
-        Tool::Php => key.slot.php_group(),
-        Tool::Nginx => plan::NGINX.to_owned(),
-        Tool::Mysql | Tool::Redis => format!("{}-{}", key.tool, key.slot),
-        Tool::Mailpit | Tool::Rustfs => key.tool.name().to_owned(),
-    }
-}
-
 /// `8.4` (the newest patch of the slot) or an exact `8.4.29`.
 fn parse_target(input: &str) -> Result<(Slot, Option<Version>), AgentError> {
     let invalid = || AgentError::InvalidVersion {
@@ -158,7 +149,8 @@ fn projects_using(
         .collect()
 }
 
-/// Whether the slot runs: its pool, or the nginx that runs.
+/// Whether the slot runs: its pool, the nginx that runs, or a service set
+/// to run.
 fn runs(config: &AppConfig, projects: &[Project], slots: &Slots, key: SlotKey) -> bool {
     match key.tool {
         Tool::Php => {
@@ -166,8 +158,44 @@ fn runs(config: &AppConfig, projects: &[Project], slots: &Slots, key: SlotKey) -
                 || !projects_using(config, projects, slots, key).is_empty()
         }
         Tool::Nginx => plan::nginx_slot(config, slots) == Some(key.slot),
-        Tool::Mysql | Tool::Redis | Tool::Mailpit | Tool::Rustfs => false,
+        Tool::Mailpit | Tool::Rustfs => {
+            config.single(key.tool).run
+                && plan::single_slot(config, slots, key.tool) == Some(key.slot)
+        }
+        Tool::Mysql | Tool::Redis => config.service(key.tool, key.slot).run,
     }
+}
+
+/// The slot `update` must leave alone.
+fn held(config: &AppConfig, key: SlotKey) -> bool {
+    match key.tool {
+        Tool::Php => config.php_settings(key.slot).hold,
+        Tool::Nginx => false,
+        _ => config.service(key.tool, key.slot).hold,
+    }
+}
+
+/// The nginx, Mailpit or RustFS slot that runs.
+fn selected(config: &AppConfig, slots: &Slots, key: SlotKey) -> bool {
+    match key.tool {
+        Tool::Nginx => plan::nginx_slot(config, slots) == Some(key.slot),
+        Tool::Mailpit | Tool::Rustfs => {
+            plan::single_slot(config, slots, key.tool) == Some(key.slot)
+        }
+        _ => false,
+    }
+}
+
+/// Every port app.toml gives a MySQL, Redis, Mailpit or RustFS service.
+fn service_ports(config: &AppConfig) -> HashSet<u16> {
+    config
+        .mysql
+        .values()
+        .chain(config.redis.values())
+        .chain([&config.mailpit, &config.rustfs])
+        .flat_map(|settings| [settings.port, settings.second_port])
+        .flatten()
+        .collect()
 }
 
 fn support_warning(slot: Slot, support: Option<&Support>) -> Option<Warning> {
@@ -417,13 +445,14 @@ impl Installer {
         });
     }
 
+    /// The slot runs, or should: a service started by hand counts too.
     async fn used(&self, key: SlotKey) -> bool {
         runs(
             &self.supervisor.config().await,
             &self.supervisor.projects().await,
             &self.store.snapshot(),
             key,
-        )
+        ) || self.supervisor.tool_is_up(key)
     }
 
     pub async fn list(&self, tool: proto::Tool) -> anyhow::Result<proto::SlotList> {
@@ -559,24 +588,41 @@ impl Installer {
             return Err(SlotError::VersionAlreadyInstalled { key, version }.into());
         }
         let patch = self.fetch(provider, &artifact, params.unverified).await?;
+        let warnings = support_warning(key.slot, catalog.support.get(&key.slot))
+            .into_iter()
+            .collect();
+        self.register(key, version, patch, warnings).await
+    }
+
+    /// Records an installed patch, gives a new service its ports and starts
+    /// what now runs from it.
+    async fn register(
+        &self,
+        key: SlotKey,
+        version: Version,
+        patch: Patch,
+        warnings: Vec<Warning>,
+    ) -> anyhow::Result<proto::SlotInstalled> {
+        let verified = patch.verified;
         let active = self.store.change(|slots| -> Result<bool, SlotError> {
-            slots.register(tool, version, patch)?;
+            slots.register(key.tool, version, patch)?;
             Ok(slots.get(key).and_then(|record| record.active) == Some(version))
         })?;
         self.changed(key);
         tracing::info!(slot = %key, %version, active, "installed");
-        if active && self.used(key).await {
+        if key.tool.is_service() {
+            self.assign_ports(key).await?;
+        }
+        if active && (self.used(key).await || key.tool.is_service()) {
             self.supervisor.reapply().await?;
         }
         Ok(proto::SlotInstalled {
-            tool: params.tool,
+            tool: wire_tool(key.tool),
             slot: key.slot.to_string(),
             version: version.to_string(),
-            verified: artifact.sha256.is_some(),
+            verified,
             active,
-            warnings: support_warning(key.slot, catalog.support.get(&key.slot))
-                .into_iter()
-                .collect(),
+            warnings,
         })
     }
 
@@ -595,7 +641,7 @@ impl Installer {
             .cloned()
             .ok_or(SlotError::SlotNotFound { key })?;
         let config = self.supervisor.config().await;
-        if key.tool == Tool::Php && config.php_settings(key.slot).hold {
+        if held(&config, key) {
             return Err(AgentError::SlotOnHold {
                 tool: key.tool,
                 slot: key.slot,
@@ -728,8 +774,11 @@ impl Installer {
             }
         }
         // An nginx that runs without projects is stopped first: its folder
-        // cannot be deleted while nginx.exe runs from it.
-        if running && let Err(err) = self.supervisor.reapply().await {
+        // cannot be deleted while nginx.exe runs from it. A service is
+        // forgotten even when stopped.
+        if (running || key.tool.is_service())
+            && let Err(err) = self.supervisor.reapply().await
+        {
             tracing::warn!(slot = %key, "{err:#}");
         }
         let bin = self.layout.bin_dir(key.tool);
@@ -813,6 +862,132 @@ impl Installer {
         Ok(pool_settings(settings))
     }
 
+    /// `service.set_run`: writes `run` into app.toml, then starts or stops
+    /// the service, also when `run` was already so.
+    pub async fn set_run(&self, params: proto::ServiceSetRun) -> anyhow::Result<Snapshot> {
+        let tool = core_tool(params.tool);
+        if tool == Tool::Nginx {
+            return Err(AgentError::InvalidParams {
+                reason: "no_run_switch",
+            }
+            .into());
+        }
+        let _busy = self.busy.lock().await;
+        let slots = self.store.snapshot();
+        let config = self.supervisor.config().await;
+        let slot = match &params.slot {
+            Some(slot) => parse_key(params.tool, slot)?.slot,
+            None if tool.single() => plan::single_slot(&config, &slots, tool)
+                .ok_or(AgentError::ServiceNotInstalled { tool, slot: None })?,
+            None => {
+                let mut installed = slots.installed(tool).map(|(key, _)| key.slot);
+                match (installed.next(), installed.next()) {
+                    (Some(slot), None) => slot,
+                    (None, _) => {
+                        return Err(AgentError::ServiceNotInstalled { tool, slot: None }.into());
+                    }
+                    (Some(_), Some(_)) => {
+                        return Err(AgentError::InvalidParams {
+                            reason: "slot_required",
+                        }
+                        .into());
+                    }
+                }
+            }
+        };
+        let key = SlotKey { tool, slot };
+        if slots.active_folder(key).is_none() {
+            return Err(AgentError::ServiceNotInstalled {
+                tool,
+                slot: Some(slot),
+            }
+            .into());
+        }
+        let run = Some(params.run);
+        match tool {
+            Tool::Php => {
+                let change = config::PoolChange {
+                    run,
+                    ..config::PoolChange::default()
+                };
+                self.edit_config(|text| {
+                    config::with_php_pool(text, slot, change).map(|(text, _)| text)
+                })
+                .await?;
+            }
+            _ => {
+                self.assign_ports(key).await?;
+                let change = config::ServiceChange {
+                    run,
+                    port: None,
+                    second_port: None,
+                };
+                self.edit_config(|text| config::with_service(text, tool, slot, change))
+                    .await?;
+            }
+        }
+        tracing::info!(slot = %key, run = params.run, "run_set");
+        self.changed(key);
+        self.supervisor.set_running(key, params.run).await
+    }
+
+    /// Gives a MySQL, Redis, Mailpit or RustFS slot the first free port of
+    /// its range (and its second port) when app.toml has none yet. A port
+    /// once written is never moved.
+    async fn assign_ports(&self, key: SlotKey) -> anyhow::Result<()> {
+        let Some(range) = service_range(key.tool) else {
+            return Ok(());
+        };
+        let config = self.supervisor.config().await;
+        let settings = config.service(key.tool, key.slot);
+        let second = service_second_port(key.tool);
+        if settings.port.is_some() && (second.is_none() || settings.second_port.is_some()) {
+            return Ok(());
+        }
+        let taken = service_ports(&config);
+        let mut port = settings.port;
+        if port.is_none() {
+            for candidate in range.clone() {
+                if !taken.contains(&candidate) && ports::is_free(candidate).await {
+                    port = Some(candidate);
+                    break;
+                }
+            }
+        }
+        // Every port is held: the first one Ochre has not given, which fails
+        // the start with port_in_use naming its holder.
+        let port = port.or_else(|| first_free(range.clone(), |port| taken.contains(&port)));
+        let change = config::ServiceChange {
+            run: None,
+            port: port.or(Some(*range.start())),
+            second_port: settings.second_port.or(second),
+        };
+        tracing::info!(slot = %key, port = ?change.port, second_port = ?change.second_port, "ports_assigned");
+        self.edit_config(|text| config::with_service(text, key.tool, key.slot, change))
+            .await
+    }
+
+    /// Agent start: the installed MySQL, Redis, Mailpit and RustFS slots
+    /// without ports (copied by hand into `bin/`) get them.
+    pub async fn assign_missing_ports(&self) {
+        let slots = self.store.snapshot();
+        let keys: Vec<SlotKey> = Tool::ALL
+            .into_iter()
+            .filter(|tool| tool.is_service())
+            .flat_map(|tool| {
+                slots
+                    .installed(tool)
+                    .map(|(key, _)| key)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        for key in keys {
+            if let Err(err) = self.assign_ports(key).await {
+                tracing::warn!(slot = %key, "cannot assign ports: {err:#}");
+            }
+        }
+    }
+
     /// Changes app.toml's text with `change` and applies it. The file and the
     /// running config are put back when that fails.
     async fn edit_config(
@@ -845,6 +1020,10 @@ impl Installer {
                 tool: found.tool,
                 slot: found.slot.clone(),
             });
+            let key = parse_key(found.tool, &found.slot)?;
+            if key.tool.is_service() {
+                self.assign_ports(key).await?;
+            }
         }
         // Cheap when nothing changed; starts the pools of new slots.
         self.supervisor.reapply().await?;
@@ -857,7 +1036,7 @@ impl Installer {
         if !self.used(key).await {
             return None;
         }
-        let group = service_group(key);
+        let group = plan::service_name(key);
         if let Err(err) = self.supervisor.reapply().await {
             tracing::warn!(slot = %key, "{err:#}");
             return Some(group);
@@ -1071,9 +1250,9 @@ fn slot_info(
                 installed: patch.installed.clone(),
             })
             .collect(),
-        hold: key.tool == Tool::Php && config.php_settings(key.slot).hold,
+        hold: held(config, key),
         used_by: projects_using(config, projects, slots, key),
-        selected: key.tool == Tool::Nginx && plan::nginx_slot(config, slots) == Some(key.slot),
+        selected: selected(config, slots, key),
         pool: (key.tool == Tool::Php).then(|| pool_settings(config.php_settings(key.slot))),
         warnings: support_warning(key.slot, support).into_iter().collect(),
     }
