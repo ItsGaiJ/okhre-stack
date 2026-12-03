@@ -89,6 +89,12 @@ export global Texts {
         if notice.code == "port_in_use_unknown" {
             return @tr("Port {} is held by another program, so nginx uses a fallback port.", notice.first);
         }
+        if notice.code == "local_port_in_use" {
+            return @tr("Port {} is held by {}, so this site answers on its domains only until it is free.", notice.first, notice.second);
+        }
+        if notice.code == "local_port_in_use_unknown" {
+            return @tr("Port {} is held by another program, so this site answers on its domains only until it is free.", notice.first);
+        }
         if notice.code == "config_invalid_missing" {
             return @tr("The configuration file {} does not exist.", notice.first);
         }

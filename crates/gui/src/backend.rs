@@ -1125,6 +1125,16 @@ pub fn warning_notice(warning: &Warning) -> NoticeView {
             param("port"),
             param("process"),
         ),
+        WarningCode::LocalPortInUse => (
+            if param("process").is_empty() {
+                "local_port_in_use_unknown"
+            } else {
+                "local_port_in_use"
+            }
+            .to_owned(),
+            param("port"),
+            param("process"),
+        ),
         WarningCode::PhpSecurityOnly => (code_name(warning.code), param("slot"), param("until")),
         WarningCode::PhpEndOfLife => (code_name(warning.code), param("slot"), param("since")),
         WarningCode::ManualFoldersKept => (code_name(warning.code), param("paths"), String::new()),

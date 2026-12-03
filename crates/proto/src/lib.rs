@@ -649,6 +649,9 @@ pub enum WarningCode {
     RestartRequired,
     /// `projects`: other projects already serve this folder.
     FolderInUse,
+    /// `port`, `pid` and `process` when they could be read: another program
+    /// holds the project's local port, so nginx serves it on its domains only.
+    LocalPortInUse,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

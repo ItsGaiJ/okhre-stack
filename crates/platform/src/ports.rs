@@ -2,7 +2,7 @@
 
 //! Which process listens on a TCP port, to name it when nginx cannot get 80.
 
-use std::path::Path;
+use std::path::PathBuf;
 
 use windows::Win32::Foundation::{CloseHandle, ERROR_INSUFFICIENT_BUFFER, NO_ERROR};
 use windows::Win32::NetworkManagement::IpHelper::{
@@ -24,24 +24,47 @@ pub struct PortOwner {
     /// The exe's file name (`httpd.exe`), `System` for http.sys; None when the
     /// process cannot be opened, as for another user's elevated process.
     pub process: Option<String>,
+    /// The exe's full path, when the process can be opened.
+    pub path: Option<PathBuf>,
 }
 
 /// The process listening on `port`, over IPv4 or IPv6; None when nobody
 /// listens or the table cannot be read.
 pub fn port_owner(port: u16) -> Option<PortOwner> {
-    let pid = listeners_v4()
+    port_owners(port).into_iter().next()
+}
+
+/// Every process listening on `port`, IPv4 first. Several can: a program
+/// that sets SO_REUSEADDR binds a port another one already holds.
+pub fn port_owners(port: u16) -> Vec<PortOwner> {
+    let mut pids: Vec<u32> = listeners_v4()
         .into_iter()
-        .find(|(listening, _)| *listening == port)
-        .or_else(|| {
-            listeners_v6()
-                .into_iter()
-                .find(|(listening, _)| *listening == port)
-        })
-        .map(|(_, pid)| pid)?;
-    Some(PortOwner {
+        .chain(listeners_v6())
+        .filter(|(listening, _)| *listening == port)
+        .map(|(_, pid)| pid)
+        .collect();
+    let mut seen = std::collections::HashSet::new();
+    pids.retain(|pid| seen.insert(*pid));
+    pids.into_iter().map(owner).collect()
+}
+
+fn owner(pid: u32) -> PortOwner {
+    if pid == SYSTEM_PID {
+        return PortOwner {
+            pid,
+            process: Some("System".to_owned()),
+            path: None,
+        };
+    }
+    let path = process_path(pid);
+    PortOwner {
         pid,
-        process: process_name(pid),
-    })
+        process: path
+            .as_ref()
+            .and_then(|path| path.file_name())
+            .map(|name| name.to_string_lossy().into_owned()),
+        path,
+    }
 }
 
 /// The port is the low 16 bits of the DWORD, in network byte order.
@@ -113,10 +136,8 @@ fn listeners_v6() -> Vec<(u16, u32)> {
         .collect()
 }
 
-fn process_name(pid: u32) -> Option<String> {
-    if pid == SYSTEM_PID {
-        return Some("System".to_owned());
-    }
+/// The exe of a running process; None when it cannot be opened.
+pub fn process_path(pid: u32) -> Option<PathBuf> {
     // SAFETY: plain arguments; the handle is closed below.
     let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
     let mut buf = [0u16; 1024];
@@ -135,10 +156,9 @@ fn process_name(pid: u32) -> Option<String> {
         let _ = CloseHandle(process);
     }
     queried.ok()?;
-    let path = String::from_utf16_lossy(&buf[..len as usize]);
-    Path::new(&path)
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
+    Some(PathBuf::from(String::from_utf16_lossy(
+        &buf[..len as usize],
+    )))
 }
 
 #[cfg(test)]
@@ -162,6 +182,7 @@ mod tests {
         let owner = port_owner(port).unwrap();
         assert_eq!(owner.pid, std::process::id());
         assert_eq!(owner.process, Some(this_exe()));
+        assert_eq!(owner.path, Some(std::env::current_exe().unwrap()));
         drop(listener);
         assert_eq!(port_owner(port), None);
     }

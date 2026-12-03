@@ -138,6 +138,12 @@ msgstr "Le port {} est occupé par http.sys de Windows (IIS ou un service Window
 msgid "Port {} is held by another program, so nginx uses a fallback port."
 msgstr "Le port {} est occupé par un autre programme, nginx utilise donc un port de repli."
 
+msgid "Port {} is held by {}, so this site answers on its domains only until it is free."
+msgstr "Le port {} est occupé par {} : ce site ne répond que sur ses domaines jusqu'à ce qu'il se libère."
+
+msgid "Port {} is held by another program, so this site answers on its domains only until it is free."
+msgstr "Le port {} est occupé par un autre programme : ce site ne répond que sur ses domaines jusqu'à ce qu'il se libère."
+
 msgid "The agent is already running."
 msgstr "L'agent est déjà lancé."
 

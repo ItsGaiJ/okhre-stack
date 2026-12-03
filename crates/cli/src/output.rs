@@ -388,6 +388,19 @@ pub fn status_table(services: &[ServiceStatus], now: SystemTime) -> String {
     out
 }
 
+/// Who holds a port, from a warning's `process` and `pid`.
+fn port_holder(warning: &Warning) -> String {
+    let param = |key: &str| param_text(&warning.params, key);
+    match (warning.params.get("process"), warning.params.get("pid")) {
+        (Some(_), _) if param("process") == "System" => {
+            "Windows' http.sys (used by IIS and some Windows services)".to_owned()
+        }
+        (Some(_), Some(_)) => format!("{} (PID {})", param("process"), param("pid")),
+        (None, Some(_)) => format!("the process with PID {}", param("pid")),
+        _ => "another program".to_owned(),
+    }
+}
+
 pub fn describe_warning(warning: &Warning) -> String {
     let param = |key: &str| param_text(&warning.params, key);
     match warning.code {
@@ -413,20 +426,16 @@ pub fn describe_warning(warning: &Warning) -> String {
             "nginx {} gets no fixes any more: only the newest stable and mainline branches do",
             param("slot")
         ),
-        WarningCode::PortInUse => {
-            let owner = match (warning.params.get("process"), warning.params.get("pid")) {
-                (Some(_), _) if param("process") == "System" => {
-                    "Windows' http.sys (used by IIS and some Windows services)".to_owned()
-                }
-                (Some(_), Some(_)) => format!("{} (PID {})", param("process"), param("pid")),
-                (None, Some(_)) => format!("the process with PID {}", param("pid")),
-                _ => "another program".to_owned(),
-            };
-            format!(
-                "port {} is held by {owner}, so a fallback port is used",
-                param("port")
-            )
-        }
+        WarningCode::PortInUse => format!(
+            "port {} is held by {}, so a fallback port is used",
+            param("port"),
+            port_holder(warning)
+        ),
+        WarningCode::LocalPortInUse => format!(
+            "port {} is held by {}, so this project is served on its domains only until it is free",
+            param("port"),
+            port_holder(warning)
+        ),
         WarningCode::DomainForcesHttps => format!(
             "{}: browsers open .dev and .app domains over HTTPS only",
             param("domain")

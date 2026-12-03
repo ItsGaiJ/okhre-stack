@@ -58,7 +58,10 @@ struct Current {
     /// Every valid project, enabled or not.
     projects: Vec<Project>,
     pools: BTreeMap<Slot, PhpPool>,
+    /// As nginx serves them: a local port another program holds is left out.
     served: Vec<Project>,
+    /// `local_port_in_use` for each project whose local port is left out.
+    blocked: BTreeMap<String, Warning>,
     /// None when no nginx slot is installed.
     nginx: Option<NginxRun>,
     member_ports: BTreeMap<String, u16>,
@@ -176,6 +179,7 @@ impl Supervisor {
                 projects,
                 pools: BTreeMap::new(),
                 served: Vec::new(),
+                blocked: BTreeMap::new(),
                 nginx: None,
                 member_ports,
             }),
@@ -191,11 +195,12 @@ impl Supervisor {
         }
         {
             let mut current = supervisor.current.lock().await;
+            let (served, blocked) = leave_out_taken_local_ports(&supervisor.layout, desired.served);
             let inputs = NginxInputs {
                 config: &current.config,
                 pools: &desired.pools,
                 member_ports: &current.member_ports,
-                served: &desired.served,
+                served: &served,
                 wanted: desired.wanted,
                 certs_changed: false,
             };
@@ -208,7 +213,8 @@ impl Supervisor {
                 .into_iter()
                 .map(|pool| (pool.slot, pool))
                 .collect();
-            current.served = desired.served;
+            current.served = served;
+            current.blocked = blocked;
             supervisor.record_hosts(&current.projects);
         }
         supervisor.publish_used_by(&desired.used_by).await;
@@ -267,6 +273,12 @@ impl Supervisor {
             },
             NginxRun::ports,
         )
+    }
+
+    /// `local_port_in_use` per project id, for the projects whose local port
+    /// another program holds.
+    pub async fn blocked_local_ports(&self) -> BTreeMap<String, Warning> {
+        self.current.lock().await.blocked.clone()
     }
 
     /// The server blocks a project's preset gives it now, for `project.eject`.
@@ -852,11 +864,12 @@ impl Supervisor {
             .collect();
         let mut next_ports = current.member_ports.clone();
         next_ports.retain(|name, _| wanted_names.contains(name));
+        let (served, blocked) = leave_out_taken_local_ports(&self.layout, desired.served);
         let inputs = NginxInputs {
             config: &config,
             pools: &desired.pools,
             member_ports: &next_ports,
-            served: &desired.served,
+            served: &served,
             wanted: desired.wanted,
             certs_changed: !issued.is_empty(),
         };
@@ -875,7 +888,8 @@ impl Supervisor {
             .into_iter()
             .map(|pool| (pool.slot, pool))
             .collect();
-        current.served = desired.served;
+        current.served = served;
+        current.blocked = blocked;
         current.config = config;
         self.record_hosts(&projects);
         current.projects = projects;
@@ -1024,20 +1038,71 @@ async fn write_nginx_config(
     Ok(())
 }
 
+/// The projects as nginx serves them: a local port that a program other than
+/// Ochre's nginx listens on is left out, so nginx can still start, and the
+/// project gets `local_port_in_use`. The port is never moved: people type it.
+fn leave_out_taken_local_ports(
+    layout: &Layout,
+    served: Vec<Project>,
+) -> (Vec<Project>, BTreeMap<String, Warning>) {
+    let ours = layout.bin_dir(Tool::Nginx);
+    let mut blocked = BTreeMap::new();
+    let served = served
+        .into_iter()
+        .map(|mut project| {
+            if let Some(port) = project.local_port
+                && let Some(owner) = ochre_platform::ports::port_owners(port)
+                    .into_iter()
+                    .find(|owner| !owner.path.as_deref().is_some_and(|path| is_under(path, &ours)))
+            {
+                tracing::warn!(project = %project.id, port, pid = owner.pid, process = ?owner.process, "local_port_in_use");
+                blocked.insert(
+                    project.id.clone(),
+                    owner_warning(WarningCode::LocalPortInUse, port, Some(owner)),
+                );
+                project.local_port = None;
+            }
+            project
+        })
+        .collect();
+    (served, blocked)
+}
+
+/// Windows paths ignore case.
+fn is_under(path: &Path, dir: &Path) -> bool {
+    let path = path.to_string_lossy().to_lowercase();
+    let dir = dir.to_string_lossy().to_lowercase();
+    path.strip_prefix(dir.trim_end_matches(['\\', '/']))
+        .is_some_and(|rest| rest.starts_with(['\\', '/']))
+}
+
+/// `code` with `port`, and the `pid` and `process` of who holds it when known.
+fn owner_warning(
+    code: WarningCode,
+    port: u16,
+    owner: Option<ochre_platform::ports::PortOwner>,
+) -> Warning {
+    let mut warning = Warning::new(code).with("port", port);
+    if let Some(owner) = owner {
+        warning = warning.with("pid", owner.pid);
+        if let Some(process) = owner.process {
+            warning = warning.with("process", process);
+        }
+    }
+    warning
+}
+
 /// `port_in_use` naming the process that holds `preferred`, when nginx
 /// did not get it.
 fn port_warning(preferred: u16, port: u16) -> Option<Warning> {
     if port == preferred {
         return None;
     }
-    let mut warning = Warning::new(WarningCode::PortInUse).with("port", preferred);
-    if let Some(owner) = ochre_platform::ports::port_owner(preferred) {
-        warning = warning.with("pid", owner.pid);
-        if let Some(process) = owner.process {
-            warning = warning.with("process", process);
-        }
-    }
-    Some(warning)
+    Some(owner_warning(
+        WarningCode::PortInUse,
+        preferred,
+        ochre_platform::ports::port_owner(preferred),
+    ))
 }
 
 fn missing_nginx_row(http_port: u16) -> Snapshot {
@@ -1134,5 +1199,61 @@ fn require_file(path: &Path) -> anyhow::Result<()> {
             path: path.display().to_string(),
         }
         .into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project(id: &str, local_port: u16) -> Project {
+        let text = format!(
+            "path = \"D:/www/{id}\"
+preset = \"static\"
+"
+        );
+        let checks = ochre_core::project::Checks {
+            is_dir: &|_| true,
+            preset_exists: &|_| true,
+        };
+        let mut project = ochre_core::project::parse(id, &text, &checks).unwrap().0;
+        // Test ports come from the OS, outside the range a file may name.
+        project.local_port = Some(local_port);
+        project
+    }
+
+    #[test]
+    fn a_local_port_held_by_another_program_is_left_out() {
+        let held = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let held_port = held.local_addr().unwrap().port();
+        let free_port = {
+            let probe = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+            probe.local_addr().unwrap().port()
+        };
+        let layout = Layout::new(Path::new("D:/ochre"));
+        let (served, blocked) = leave_out_taken_local_ports(
+            &layout,
+            vec![project("shop", held_port), project("blog", free_port)],
+        );
+        assert_eq!(served[0].local_port, None);
+        assert_eq!(served[1].local_port, Some(free_port));
+        assert_eq!(blocked.keys().collect::<Vec<_>>(), ["shop"]);
+        let warning = &blocked["shop"];
+        assert_eq!(warning.code, WarningCode::LocalPortInUse);
+        assert_eq!(warning.params["pid"], std::process::id());
+    }
+
+    #[test]
+    fn ochres_own_binaries_are_recognised_by_folder() {
+        let bin = Path::new(r"D:\Ochre\bin\nginx");
+        assert!(is_under(
+            Path::new(r"d:\ochre\BIN\nginx\1.30.8\nginx.exe"),
+            bin
+        ));
+        assert!(!is_under(
+            Path::new(r"D:\Ochre\bin\nginx-old\nginx.exe"),
+            bin
+        ));
+        assert!(!is_under(Path::new(r"C:\wamp\bin\nginx\nginx.exe"), bin));
     }
 }

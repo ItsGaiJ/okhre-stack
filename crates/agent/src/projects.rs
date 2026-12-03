@@ -5,7 +5,7 @@
 //! supervisor. A change that the supervisor cannot apply (a broken snippet
 //! fails `nginx -t`) is undone, file included.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -536,6 +536,7 @@ impl Projects {
         View {
             ports: self.supervisor.ports().await,
             in_hosts: crate::hosts::present().unwrap_or_default(),
+            blocked: self.supervisor.blocked_local_ports().await,
         }
     }
 
@@ -630,6 +631,8 @@ struct View {
     ports: Ports,
     /// The domains in the hosts file's block.
     in_hosts: Vec<String>,
+    /// `local_port_in_use` per project id.
+    blocked: BTreeMap<String, Warning>,
 }
 
 fn info(entry: &Entry, slots: &Slots, view: &View) -> ProjectInfo {
@@ -643,28 +646,40 @@ fn info(entry: &Entry, slots: &Slots, view: &View) -> ProjectInfo {
             error: Some(error.clone()),
             warnings: Vec::new(),
         },
-        Ok((project, warnings)) => ProjectInfo {
-            id: entry.id.clone(),
-            state: if project.enabled {
-                ProjectState::Enabled
-            } else {
-                ProjectState::Disabled
-            },
-            project: Some(record(project)),
-            group_name: Some(project.group_name()),
-            urls: if project.enabled {
-                project.urls(view.ports.http, view.ports.https)
-            } else {
-                Vec::new()
-            },
-            error: missing_slot(project, slots)
-                .map(|key| error_body(&SlotError::SlotNotFound { key }.into())),
-            warnings: warnings
-                .iter()
-                .map(wire_warning)
-                .chain(hosts_warning(project, &view.in_hosts))
-                .collect(),
-        },
+        Ok((project, warnings)) => {
+            let blocked = view.blocked.get(&project.id);
+            let served = |url: &String| {
+                blocked.is_none()
+                    || project
+                        .local_port
+                        .is_none_or(|port| *url != format!("http://localhost:{port}"))
+            };
+            ProjectInfo {
+                id: entry.id.clone(),
+                state: if project.enabled {
+                    ProjectState::Enabled
+                } else {
+                    ProjectState::Disabled
+                },
+                project: Some(record(project)),
+                group_name: Some(project.group_name()),
+                urls: if project.enabled {
+                    let mut urls = project.urls(view.ports.http, view.ports.https);
+                    urls.retain(served);
+                    urls
+                } else {
+                    Vec::new()
+                },
+                error: missing_slot(project, slots)
+                    .map(|key| error_body(&SlotError::SlotNotFound { key }.into())),
+                warnings: warnings
+                    .iter()
+                    .map(wire_warning)
+                    .chain(hosts_warning(project, &view.in_hosts))
+                    .chain(blocked.cloned())
+                    .collect(),
+            }
+        }
     }
 }
 
