@@ -901,6 +901,10 @@ impl Installer {
         tokio::task::spawn_blocking(move || extract(&from, &into, layout)).await??;
         tracing::info!(%version, ms = started.elapsed().as_millis(), "extracted");
         let started = Instant::now();
+        self.emit(Event::BuildCheck {
+            tool: wire_tool(tool),
+            version: version.to_string(),
+        });
         let identified = match self.check_build(provider, &target, version).await {
             Ok(identified) => identified,
             Err(err) => {

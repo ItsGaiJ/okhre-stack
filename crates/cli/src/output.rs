@@ -888,6 +888,13 @@ pub fn rescanned(result: &Rescanned) -> String {
 }
 
 /// `Downloading PHP 8.4.29: 12.3 of 31.0 MB (40%)`.
+pub fn build_check_line(tool: Tool, version: &str) -> String {
+    format!(
+        "Checking the {} {version} build (Windows may scan it first)…",
+        tool_name(tool)
+    )
+}
+
 pub fn progress_line(tool: Tool, version: &str, received: u64, total: Option<u64>) -> String {
     let mb = |bytes: u64| bytes as f64 / 1_000_000.0;
     match total.filter(|&total| total > 0) {

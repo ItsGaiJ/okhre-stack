@@ -197,6 +197,11 @@ async fn with_progress(call: Call, json: bool) -> Result<Value, Failure> {
                     width = width.max(line.len());
                     eprint!("\r{line:<width$}");
                 }
+                Some(Event::BuildCheck { tool, version }) => {
+                    let line = output::build_check_line(tool, &version);
+                    width = width.max(line.len());
+                    eprint!("\r{line:<width$}");
+                }
                 Some(_) => {}
                 None => {
                     break (&mut pending)

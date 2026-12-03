@@ -27,7 +27,7 @@ use serde_json::Value;
 use ochre_proto::client::ClientError;
 
 const AGENT_EXE: &str = "ochre-agent.exe";
-const START_TIMEOUT: Duration = Duration::from_secs(10);
+const START_TIMEOUT: Duration = Duration::from_secs(30);
 const STOP_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Parser)]

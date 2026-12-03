@@ -549,6 +549,9 @@ msgstr "Installation de {}…"
 msgid "Updating {}…"
 msgstr "Mise à jour de {}…"
 
+msgid "Checking the {} build…"
+msgstr "Vérification du binaire de {}…"
+
 msgid "Rolling back {}…"
 msgstr "Retour en arrière de {}…"
 

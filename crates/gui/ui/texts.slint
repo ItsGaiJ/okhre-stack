@@ -390,6 +390,9 @@ export global Texts {
         if task.code == "updating" {
             return @tr("Updating {}…", task.first);
         }
+        if task.code == "checking_build" {
+            return @tr("Checking the {} build…", task.first);
+        }
         if task.code == "rolling_back" {
             return @tr("Rolling back {}…", task.first);
         }

@@ -28,7 +28,7 @@ use crate::{sites, versions};
 const AGENT_EXE: &str = "ochre-agent.exe";
 const HELPER_EXE: &str = "ochre-helper.exe";
 const RETRY: Duration = Duration::from_secs(2);
-const START_TIMEOUT: Duration = Duration::from_secs(10);
+const START_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy)]
 pub enum Action {
@@ -278,6 +278,16 @@ impl Backend {
                     from,
                 });
                 self.refresh_slots(caller).await;
+            }
+            Event::BuildCheck { .. } => {
+                if let Some(task) = &mut self.agent.task
+                    && matches!(task.code, "installing" | "updating")
+                {
+                    task.code = "checking_build";
+                    task.received = 0;
+                    task.total = None;
+                    self.ui.task(Some(task.clone()));
+                }
             }
             Event::DownloadProgress {
                 received, total, ..

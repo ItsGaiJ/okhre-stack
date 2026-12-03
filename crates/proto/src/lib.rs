@@ -823,6 +823,12 @@ pub enum Event {
         received: u64,
         total: Option<u64>,
     },
+    /// The downloaded build runs for the first time, which Windows may hold
+    /// for seconds while it scans the new executable.
+    BuildCheck {
+        tool: Tool,
+        version: String,
+    },
     SlotUpdated {
         tool: Tool,
         slot: String,
@@ -859,6 +865,7 @@ impl Event {
             Event::LogLine { .. } => Some(Topic::Logs),
             Event::SlotChanged { .. }
             | Event::DownloadProgress { .. }
+            | Event::BuildCheck { .. }
             | Event::SlotUpdated { .. }
             | Event::SlotUpdateRolledBack { .. } => Some(Topic::Slots),
             Event::ProjectChanged { .. } | Event::HostsOutOfSync { .. } => Some(Topic::Projects),
