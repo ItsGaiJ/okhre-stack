@@ -378,6 +378,9 @@ msgstr "Aucun site pour l'instant. Ajoutez un dossier pour le servir à sa propr
 msgid "Not in the hosts file yet: {}."
 msgstr "Pas encore dans le fichier hosts : {}."
 
+msgid "Added. {} already serves this folder too."
+msgstr "Ajouté. {} sert déjà ce dossier lui aussi."
+
 msgid "The hosts file still lists {}, which no site uses."
 msgstr "Le fichier hosts liste encore {}, qu'aucun site n'utilise."
 

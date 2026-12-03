@@ -131,6 +131,9 @@ export global Texts {
         if notice.code == "hosts_out_of_sync" {
             return @tr("Not in the hosts file yet: {}.", notice.first);
         }
+        if notice.code == "folder_in_use" {
+            return @tr("Added. {} already serves this folder too.", notice.first);
+        }
         if notice.code == "hosts_extra" {
             return @tr("The hosts file still lists {}, which no site uses.", notice.first);
         }

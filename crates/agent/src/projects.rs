@@ -287,9 +287,20 @@ impl Projects {
         if project.local_port.is_none() {
             project.local_port = Some(free_local_port(&entries).await?);
         }
+        let valid = valid_projects(&entries);
+        let sharing: Vec<String> = project::sharing_folder(&project, &valid)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
         let text = project::write(None, &project);
-        self.commit(&mut entries, &id, Some((text, project, warnings)))
-            .await
+        let mut info = self
+            .commit(&mut entries, &id, Some((text, project, warnings)))
+            .await?;
+        if !sharing.is_empty() {
+            info.warnings
+                .push(Warning::new(WarningCode::FolderInUse).with("projects", sharing));
+        }
+        Ok(info)
     }
 
     pub async fn update(&self, update: ProjectUpdate) -> anyhow::Result<ProjectInfo> {

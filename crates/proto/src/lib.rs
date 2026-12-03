@@ -647,6 +647,8 @@ pub enum WarningCode {
     /// `reason`: the setting that takes effect when the service restarts
     /// (`max_requests`).
     RestartRequired,
+    /// `projects`: other projects already serve this folder.
+    FolderInUse,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

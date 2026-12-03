@@ -403,6 +403,15 @@ pub fn check_conflicts(project: &Project, others: &[Project]) -> Result<(), Proj
     Ok(())
 }
 
+/// The other projects serving the same folder; Windows paths ignore case.
+pub fn sharing_folder<'a>(project: &Project, others: &'a [Project]) -> Vec<&'a str> {
+    others
+        .iter()
+        .filter(|other| other.id != project.id && other.path.eq_ignore_ascii_case(&project.path))
+        .map(|other| other.id.as_str())
+        .collect()
+}
+
 /// Phase 0's site name rule.
 pub fn valid_id(id: &str) -> bool {
     let bytes = id.as_bytes();
@@ -807,6 +816,20 @@ local_port = 15112
         let mut plain = project.clone();
         plain.tls = false;
         assert_eq!(plain.urls(80, Some(443))[1], "http://shop.test");
+    }
+
+    #[test]
+    fn finds_the_projects_sharing_a_folder() {
+        let shop = shop();
+        let mut api = shop.clone();
+        api.id = "api".to_owned();
+        api.path = "e:/Clients/company1/shop".to_owned();
+        let mut blog = shop.clone();
+        blog.id = "blog".to_owned();
+        blog.path = "E:/clients/company1/shop/blog".to_owned();
+        let all = [shop.clone(), api, blog];
+        assert_eq!(sharing_folder(&shop, &all), ["api"]);
+        assert!(sharing_folder(&all[2], &all).is_empty());
     }
 
     #[test]

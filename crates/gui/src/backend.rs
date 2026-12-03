@@ -453,6 +453,13 @@ impl Backend {
             Done::Saved(info) => {
                 self.ui.close_form();
                 self.agent.editing = None;
+                if let Some(warning) = info
+                    .warnings
+                    .iter()
+                    .find(|warning| warning.code == WarningCode::FolderInUse)
+                {
+                    self.ui.notice(warning_notice(warning));
+                }
                 let missing = info
                     .warnings
                     .iter()
@@ -1130,6 +1137,7 @@ pub fn warning_notice(warning: &Warning) -> NoticeView {
             (code_name(warning.code), param("domain"), String::new())
         }
         WarningCode::HostsOutOfSync => (code_name(warning.code), param("missing"), String::new()),
+        WarningCode::FolderInUse => (code_name(warning.code), param("projects"), String::new()),
         WarningCode::RestartRequired => (
             "restart_to_apply".to_owned(),
             param("reason"),

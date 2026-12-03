@@ -444,6 +444,9 @@ pub fn describe_warning(warning: &Warning) -> String {
             param("missing")
         ),
         WarningCode::RestartRequired => format!("restart it to apply the new {}", param("reason")),
+        WarningCode::FolderInUse => {
+            format!("the folder is already served by {} too", param("projects"))
+        }
     }
 }
 
