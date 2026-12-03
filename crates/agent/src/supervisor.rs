@@ -108,7 +108,8 @@ pub struct Desired {
 
 impl Desired {
     pub fn new(layout: &Layout, config: &AppConfig, slots: &Slots, projects: &[Project]) -> Self {
-        let (pools, missing) = plan::php_pools(layout, config, slots, &plan::php_slots(projects));
+        let (pools, missing) =
+            plan::php_pools(layout, config, slots, &plan::php_slots(config, projects));
         for slot in &missing {
             tracing::warn!(%slot, "slot_not_installed: its projects are not served");
         }
@@ -164,7 +165,7 @@ impl Supervisor {
         let supervisor_layout = layout.clone();
 
         for pool in &desired.pools {
-            for instance in 1..=pool.instances {
+            for instance in 1..=pool.max {
                 let (name, port) =
                     assign_member_port(pool, instance, stored, &mut taken, &ctx.events).await?;
                 member_ports.insert(name, port);
@@ -730,7 +731,7 @@ impl Supervisor {
                 continue;
             }
             tracing::info!(group = %pool.slot.php_group(), "restart_required");
-            for instance in 1..=pool.instances {
+            for instance in 1..=pool.max {
                 let name = plan::php_member_name(pool.slot, instance);
                 let Some(&port) = current.member_ports.get(&name) else {
                     continue;
@@ -814,7 +815,7 @@ impl Supervisor {
 
         let mut added = Vec::new();
         for pool in &desired.pools {
-            for instance in 1..=pool.instances {
+            for instance in 1..=pool.max {
                 let name = plan::php_member_name(pool.slot, instance);
                 let port = match current.member_ports.get(&name) {
                     Some(&port) if replaced.contains(&pool.slot) => port,
@@ -858,7 +859,7 @@ impl Supervisor {
             .pools
             .iter()
             .flat_map(|pool| {
-                (1..=pool.instances).map(move |instance| plan::php_member_name(pool.slot, instance))
+                (1..=pool.max).map(move |instance| plan::php_member_name(pool.slot, instance))
             })
             .collect();
         let mut next_ports = current.member_ports.clone();
@@ -993,7 +994,7 @@ fn nginx_files(
         .iter()
         .map(|pool| Upstream {
             name: pool.slot.php_group(),
-            ports: (1..=pool.instances)
+            ports: (1..=pool.max)
                 .filter_map(|i| {
                     member_ports
                         .get(&plan::php_member_name(pool.slot, i))

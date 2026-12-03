@@ -144,7 +144,10 @@ fn projects_using(
 /// Whether the slot runs: its pool, or the nginx that runs.
 fn runs(config: &AppConfig, projects: &[Project], slots: &Slots, key: SlotKey) -> bool {
     match key.tool {
-        Tool::Php => !projects_using(config, projects, slots, key).is_empty(),
+        Tool::Php => {
+            config.php_settings(key.slot).run
+                || !projects_using(config, projects, slots, key).is_empty()
+        }
         Tool::Nginx => plan::nginx_slot(config, slots) == Some(key.slot),
     }
 }
@@ -427,7 +430,7 @@ impl Installer {
             })
             .collect();
         if tool == Tool::Php {
-            for slot in plan::php_slots(&projects) {
+            for slot in plan::php_slots(&config, &projects) {
                 let key = SlotKey { tool, slot };
                 if slots.active_folder(key).is_none() {
                     let mut info = slot_info(

@@ -17,12 +17,14 @@ pub fn php_member_name(slot: Slot, instance: u8) -> String {
     format!("{}-{instance}", slot.php_group())
 }
 
-/// The PHP slots the enabled projects use, each once, in order.
-pub fn php_slots(projects: &[Project]) -> Vec<Slot> {
+/// The PHP slots that run: those the enabled projects use and those set to
+/// `run`, each once, in order.
+pub fn php_slots(config: &AppConfig, projects: &[Project]) -> Vec<Slot> {
     let mut slots: Vec<Slot> = projects
         .iter()
         .filter(|project| project.enabled)
         .filter_map(|project| project.php)
+        .chain(config.php_run_slots())
         .collect();
     slots.sort();
     slots.dedup();
@@ -50,7 +52,9 @@ pub fn php_pools(
                 pools.push(PhpPool {
                     slot,
                     path: layout.bin_dir(Tool::Php).join(folder),
-                    instances: settings.instances,
+                    min: settings.min,
+                    max: settings.max,
+                    idle: settings.idle,
                     max_requests: settings.max_requests,
                 });
             }
@@ -182,7 +186,9 @@ mod tests {
         PhpPool {
             slot: Slot { major: 8, minor: 4 },
             path: PathBuf::from("bin/php/8.4.27"),
-            instances: 3,
+            min: 1,
+            max: 8,
+            idle: 300,
             max_requests: 500,
         }
     }
@@ -265,7 +271,8 @@ mod tests {
 
     #[test]
     fn pools_come_from_the_enabled_projects_and_the_active_patches() {
-        let config = AppConfig::parse("[php.\"8.4\"]\ninstances = 2\n").unwrap();
+        let config =
+            AppConfig::parse("[php.\"8.4\"]\nmax = 2\n[php.\"7.4\"]\nrun = true\n").unwrap();
         let projects = [
             project("a", Some("8.4"), true),
             project("b", Some("8.3"), true),
@@ -273,10 +280,14 @@ mod tests {
             project("d", Some("8.2"), false),
             project("e", None, true),
         ];
-        let wanted = php_slots(&projects);
+        let wanted = php_slots(&config, &projects);
         assert_eq!(
             wanted,
-            [Slot { major: 8, minor: 3 }, Slot { major: 8, minor: 4 }]
+            [
+                Slot { major: 7, minor: 4 },
+                Slot { major: 8, minor: 3 },
+                Slot { major: 8, minor: 4 }
+            ]
         );
         let mut slots = Slots::default();
         let version = "8.4.28".parse().unwrap();
@@ -285,12 +296,15 @@ mod tests {
             .unwrap();
         let (pools, missing) = php_pools(&layout(), &config, &slots, &wanted);
         assert_eq!(pools.len(), 1);
-        assert_eq!(pools[0].instances, 2);
+        assert_eq!((pools[0].min, pools[0].max), (1, 2));
         assert_eq!(
             forward_slashes(&pools[0].path),
             "D:/ochre dev/bin/php/8.4.28"
         );
-        assert_eq!(missing, vec![Slot { major: 8, minor: 3 }]);
+        assert_eq!(
+            missing,
+            [Slot { major: 7, minor: 4 }, Slot { major: 8, minor: 3 }]
+        );
     }
 
     #[test]

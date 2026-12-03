@@ -237,12 +237,15 @@ pub const DEFAULT_APP_TOML: &str = r#"# Ochre Stack settings. Every key is optio
 
 # A section per PHP version, only to change its defaults:
 # [php."8.4"]
-# instances = 3           # php-cgi processes behind nginx
+# min = 1                 # php-cgi processes always running while the version runs
+# max = 8                 # at most 9; more start while all are busy
+# idle = 300              # seconds before an extra process stops
 # max_requests = 0        # requests before a php-cgi process is replaced; 0: never
 # hold = false            # true: `ochre php update` leaves this version alone
+# run = false             # true: runs even when no enabled project uses it
 
 # Projects have a file each in etc/projects/: `ochre project add <folder>`.
-# A PHP version runs while an enabled project uses it.
+# A PHP version runs while an enabled project uses it, or while its `run` is true.
 "#;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -274,25 +277,35 @@ impl Default for NginxConfig {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PhpSettings {
-    #[serde(default = "default_instances")]
-    pub instances: u8,
+    /// Members always running while the version runs.
+    pub min: u8,
+    /// Members at most; more start while all are busy.
+    pub max: u8,
+    /// Seconds an extra member stays idle before it stops.
+    pub idle: u32,
     /// `PHP_FCGI_MAX_REQUESTS`; 0 means php-cgi never exits on its own.
-    #[serde(default)]
     pub max_requests: u32,
     /// `update` refuses to change the slot.
-    #[serde(default)]
     pub hold: bool,
+    /// Runs even when no enabled project uses it.
+    pub run: bool,
 }
+
+pub const DEFAULT_MIN: u8 = 1;
+pub const DEFAULT_MAX: u8 = 8;
+pub const DEFAULT_IDLE: u32 = 300;
 
 impl Default for PhpSettings {
     fn default() -> Self {
         PhpSettings {
-            instances: default_instances(),
+            min: DEFAULT_MIN,
+            max: DEFAULT_MAX,
+            idle: DEFAULT_IDLE,
             max_requests: 0,
             hold: false,
+            run: false,
         }
     }
 }
@@ -302,7 +315,9 @@ impl Default for PhpSettings {
 pub struct PhpPool {
     pub slot: Slot,
     pub path: PathBuf,
-    pub instances: u8,
+    pub min: u8,
+    pub max: u8,
+    pub idle: u32,
     pub max_requests: u32,
 }
 
@@ -312,7 +327,27 @@ struct RawConfig {
     #[serde(default)]
     nginx: NginxConfig,
     #[serde(default)]
-    php: BTreeMap<String, PhpSettings>,
+    php: BTreeMap<String, RawPhpSettings>,
+}
+
+/// `instances` is Phase 1's fixed pool size: it still reads as `min = max`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPhpSettings {
+    #[serde(default)]
+    instances: Option<u8>,
+    #[serde(default)]
+    min: Option<u8>,
+    #[serde(default)]
+    max: Option<u8>,
+    #[serde(default)]
+    idle: Option<u32>,
+    #[serde(default)]
+    max_requests: u32,
+    #[serde(default)]
+    hold: bool,
+    #[serde(default)]
+    run: bool,
 }
 
 fn default_http_port() -> u16 {
@@ -321,10 +356,6 @@ fn default_http_port() -> u16 {
 
 fn default_https_port() -> u16 {
     443
-}
-
-fn default_instances() -> u8 {
-    3
 }
 
 /// Builds errors that point into one parsed file.
@@ -424,6 +455,30 @@ pub fn with_nginx_slot(text: &str, slot: Option<Slot>) -> Result<String, ConfigE
     Ok(doc.to_string())
 }
 
+/// `min` ≤ `max`, both 1–9; `idle` at least a second.
+fn check_pool(
+    min: u8,
+    max: u8,
+    idle: u32,
+    invalid: impl Fn(&str, String) -> ConfigError,
+) -> Result<(), ConfigError> {
+    for (name, value) in [("min", min), ("max", max)] {
+        if !(1..=MAX_POOL_INSTANCES).contains(&value) {
+            return Err(invalid(
+                name,
+                format!("use 1..={MAX_POOL_INSTANCES}, got {value}"),
+            ));
+        }
+    }
+    if min > max {
+        return Err(invalid("min", format!("{min} is more than max ({max})")));
+    }
+    if idle == 0 {
+        return Err(invalid("idle", "use at least 1 second".to_owned()));
+    }
+    Ok(())
+}
+
 impl AppConfig {
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
         let doc = parse_document(text)?;
@@ -483,17 +538,31 @@ impl AppConfig {
         }
 
         let mut php = BTreeMap::new();
-        for (name, settings) in raw.php {
+        for (name, raw) in raw.php {
             let slot: Slot = name
                 .parse()
                 .map_err(|err| at.invalid(&[key("php"), key(&name)], format!("{err}")))?;
-            if !(1..=MAX_POOL_INSTANCES).contains(&settings.instances) {
-                return Err(at.invalid(
-                    &[key("php"), key(&name), key("instances")],
-                    format!("use 1..={MAX_POOL_INSTANCES}, got {}", settings.instances),
+            let invalid = |field: &str, explanation| {
+                at.invalid(&[key("php"), key(&name), key(field)], explanation)
+            };
+            if let Some(instances) = raw.instances
+                && !(1..=MAX_POOL_INSTANCES).contains(&instances)
+            {
+                return Err(invalid(
+                    "instances",
+                    format!("use 1..={MAX_POOL_INSTANCES}, got {instances}"),
                 ));
             }
-            ports::php_pool_port(slot, 1)
+            let settings = PhpSettings {
+                min: raw.min.or(raw.instances).unwrap_or(DEFAULT_MIN),
+                max: raw.max.or(raw.instances).unwrap_or(DEFAULT_MAX),
+                idle: raw.idle.unwrap_or(DEFAULT_IDLE),
+                max_requests: raw.max_requests,
+                hold: raw.hold,
+                run: raw.run,
+            };
+            check_pool(settings.min, settings.max, settings.idle, invalid)?;
+            ports::php_dispatcher_port(slot)
                 .map_err(|err| at.invalid(&[key("php"), key(&name)], format!("{err}")))?;
             php.insert(slot, settings);
         }
@@ -510,6 +579,14 @@ impl AppConfig {
     pub fn php_settings(&self, slot: Slot) -> PhpSettings {
         self.php.get(&slot).copied().unwrap_or_default()
     }
+
+    /// The PHP versions set to run with no project.
+    pub fn php_run_slots(&self) -> impl Iterator<Item = Slot> + '_ {
+        self.php
+            .iter()
+            .filter(|(_, settings)| settings.run)
+            .map(|(slot, _)| *slot)
+    }
 }
 
 #[cfg(test)]
@@ -523,9 +600,12 @@ mod tests {
         https_port = 443
 
         [php."8.4"]
-        instances = 3
+        min = 1
+        max = 8
+        idle = 300
         max_requests = 0
         hold = true
+        run = false
     "#;
 
     fn slot(text: &str) -> Slot {
@@ -541,11 +621,20 @@ mod tests {
         assert_eq!(
             config.php_settings(slot("8.4")),
             PhpSettings {
-                instances: 3,
-                max_requests: 0,
                 hold: true,
+                ..PhpSettings::default()
             }
         );
+    }
+
+    #[test]
+    fn instances_reads_as_min_and_max() {
+        let config = AppConfig::parse("[php.\"8.4\"]\ninstances = 3\n").unwrap();
+        let settings = config.php_settings(slot("8.4"));
+        assert_eq!((settings.min, settings.max), (3, 3));
+        let config = AppConfig::parse("[php.\"8.4\"]\ninstances = 3\nmax = 5\n").unwrap();
+        let settings = config.php_settings(slot("8.4"));
+        assert_eq!((settings.min, settings.max), (3, 5));
     }
 
     #[test]
@@ -558,7 +647,7 @@ mod tests {
         let config = AppConfig::parse("[php.\"8.3\"]\nmax_requests = 500\n").unwrap();
         assert_eq!(config.nginx.slot, None);
         assert_eq!(config.nginx.http_port, 80);
-        assert_eq!(config.php_settings(slot("8.3")).instances, 3);
+        assert_eq!(config.php_settings(slot("8.3")).max, 8);
         assert_eq!(config.php_settings(slot("8.3")).max_requests, 500);
         assert_eq!(config.php_settings(slot("7.4")), PhpSettings::default());
     }
@@ -572,7 +661,11 @@ mod tests {
             "[nginx]\nhttp_port = 8443\nhttps_port = 8443\n",
             "[php.\"8\"]\n",
             "[php.\"8.4\"]\ninstances = 0\n",
-            "[php.\"8.4\"]\ninstances = 11\n",
+            "[php.\"8.4\"]\ninstances = 10\n",
+            "[php.\"8.4\"]\nmin = 0\n",
+            "[php.\"8.4\"]\nmax = 10\n",
+            "[php.\"8.4\"]\nmin = 4\nmax = 3\n",
+            "[php.\"8.4\"]\nidle = 0\n",
             "[php.\"8.10\"]\n",
         ];
         for text in bad {
