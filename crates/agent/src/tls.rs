@@ -108,6 +108,19 @@ impl Certs {
         })
     }
 
+    /// Deletes a project's certificate and key, if there are any.
+    pub fn remove_site(&self, id: &str) -> anyhow::Result<()> {
+        for path in [self.layout.site_cert(id), self.layout.site_key(id)] {
+            match std::fs::remove_file(&path) {
+                Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(err).with_context(|| format!("cannot delete {}", path.display()));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Projects that have a certificate file.
     fn site_ids(&self) -> anyhow::Result<Vec<String>> {
         let dir = self.layout.site_certs_dir();
@@ -367,6 +380,11 @@ mod tests {
         std::fs::remove_file(reloaded.layout.site_key("shop")).unwrap();
         assert_eq!(reloaded.prepare(&[shop]).unwrap(), ["shop"]);
         assert_eq!(reloaded.site_ids().unwrap(), ["shop"]);
+
+        reloaded.remove_site("shop").unwrap();
+        assert!(reloaded.site_ids().unwrap().is_empty());
+        assert!(!reloaded.layout.site_key("shop").exists());
+        reloaded.remove_site("shop").unwrap();
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

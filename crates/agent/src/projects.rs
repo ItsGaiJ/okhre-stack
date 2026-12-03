@@ -27,6 +27,7 @@ use tokio::sync::Mutex;
 use crate::error::{AgentError, error_body};
 use crate::installer::SlotStore;
 use crate::supervisor::Supervisor;
+use crate::tls::Certs;
 use crate::{ports, setup};
 
 type Validated = (Project, Vec<DomainWarning>);
@@ -348,14 +349,17 @@ impl Projects {
         .await
     }
 
-    /// Deletes the project's file only: its folder, snippets and ejected
-    /// config stay where they are.
+    /// Deletes the project's file and certificate: its folder, snippets and
+    /// ejected config stay where they are.
     pub async fn remove(&self, id: &str) -> anyhow::Result<()> {
         let mut entries = self.entries.lock().await;
         if !entries.iter().any(|entry| entry.id == id) {
             return Err(AgentError::ProjectNotFound { id: id.to_owned() }.into());
         }
         self.commit(&mut entries, id, None).await?;
+        if let Err(err) = Certs::new(self.layout.clone()).remove_site(id) {
+            tracing::warn!(project = %id, "{err:#}");
+        }
         Ok(())
     }
 
