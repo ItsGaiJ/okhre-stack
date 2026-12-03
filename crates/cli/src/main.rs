@@ -19,7 +19,7 @@ use ochre_core::layout::{Layout, agent_root};
 use ochre_platform::launch::ProcessWatch;
 use ochre_proto::{
     Call, DEFAULT_TAIL_LINES, Event, LogLines, LogsTail, Restarted, ServiceStatus, Started,
-    Stopped, Subscribe, Target, Tool, Topic,
+    Stopped, Subscribe, Target, Topic,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -69,9 +69,9 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Install, update and remove PHP versions
+    /// Install, update and remove PHP versions; set their processes
     #[command(subcommand)]
-    Php(slots::SlotCommand),
+    Php(slots::PhpCommand),
     /// Install, update and remove nginx versions; choose the one that runs
     #[command(subcommand)]
     Nginx(slots::NginxCommand),
@@ -241,7 +241,7 @@ async fn run(command: Command) -> Result<ExitCode, Failure> {
             follow,
             json,
         } => logs(service, lines, follow, json).await,
-        Command::Php(command) => slots::run(Tool::Php, command).await,
+        Command::Php(command) => slots::run_php(command).await,
         Command::Nginx(command) => slots::run_nginx(command).await,
         Command::Project(command) => projects::run(command).await,
         Command::Hosts(command) => hosts::run(command).await,

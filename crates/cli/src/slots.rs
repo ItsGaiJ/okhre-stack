@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use clap::Subcommand;
 use ochre_proto::client::ClientError;
 use ochre_proto::{
-    Call, Event, NginxUse, SlotInstall, SlotParams, Subscribe, Tool, ToolParams, Topic,
+    Call, Event, NginxUse, PhpSetPool, SlotInstall, SlotParams, Subscribe, Tool, ToolParams, Topic,
 };
 use serde_json::Value;
 
@@ -66,6 +66,62 @@ pub enum SlotCommand {
         #[arg(long)]
         json: bool,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PhpCommand {
+    #[command(flatten)]
+    Slot(SlotCommand),
+    /// Set a version's php-cgi processes: ochre php set 8.4 --min 2 --max 4
+    Set {
+        slot: String,
+        /// Processes always running while the version runs (1-9)
+        #[arg(long)]
+        min: Option<u8>,
+        /// Processes at most; more start while all are busy (1-9)
+        #[arg(long)]
+        max: Option<u8>,
+        /// Seconds before an extra idle process stops
+        #[arg(long, value_name = "SECONDS")]
+        idle: Option<u32>,
+        /// Keep the version running even when no project uses it
+        #[arg(long, conflicts_with = "no_run")]
+        run: bool,
+        /// Run the version only while a project uses it
+        #[arg(long)]
+        no_run: bool,
+        /// Print the agent's raw result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+pub async fn run_php(command: PhpCommand) -> Result<ExitCode, Failure> {
+    match command {
+        PhpCommand::Slot(command) => run(Tool::Php, command).await,
+        PhpCommand::Set {
+            slot,
+            min,
+            max,
+            idle,
+            run,
+            no_run,
+            json,
+        } => {
+            let call = Call::PhpSetPool(PhpSetPool {
+                slot: slot.clone(),
+                min,
+                max,
+                idle,
+                run: (run || no_run).then_some(run),
+            });
+            let value = client::connect().await?.call(call).await?;
+            show(json, value, |value| {
+                Ok(output::pool_set(&slot, &parse(value)?))
+            })?;
+            Ok(ExitCode::SUCCESS)
+        }
+    }
 }
 
 #[derive(Debug, Subcommand)]

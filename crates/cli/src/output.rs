@@ -6,9 +6,9 @@ use std::time::{Duration, SystemTime};
 
 use ochre_core::hosts::exit;
 use ochre_proto::{
-    Available, ErrorBody, ErrorCode, HostsStatus, NginxSelected, ProjectInfo, ProjectState,
-    Rescanned, ServiceState, ServiceStatus, SlotInstalled, SlotList, SlotRemoved, SlotRolledBack,
-    SlotUpdated, TlsImported, TlsStatus, Tool, Warning, WarningCode,
+    Available, ErrorBody, ErrorCode, HostsStatus, NginxSelected, PoolSettings, ProjectInfo,
+    ProjectState, Rescanned, ServiceState, ServiceStatus, SlotInstalled, SlotList, SlotRemoved,
+    SlotRolledBack, SlotUpdated, TlsImported, TlsStatus, Tool, Warning, WarningCode,
 };
 use serde_json::{Map, Value};
 
@@ -346,6 +346,21 @@ fn table(rows: &[Vec<String>]) -> String {
 
 fn header(names: &[&str]) -> Vec<String> {
     names.iter().map(|name| (*name).to_owned()).collect()
+}
+
+/// `ochre php set`'s answer.
+pub fn pool_set(slot: &str, pool: &PoolSettings) -> String {
+    format!(
+        "PHP {slot}: {} to {} php-cgi processes; an extra one stops after {} s idle; {}.\n",
+        pool.min,
+        pool.max,
+        pool.idle,
+        if pool.run {
+            "runs even when no project uses it"
+        } else {
+            "runs while a project uses it"
+        }
+    )
 }
 
 pub fn status_table(services: &[ServiceStatus], now: SystemTime) -> String {
@@ -686,9 +701,11 @@ pub fn slot_list(tool: Tool, list: &SlotList) -> String {
             Tool::Nginx => "No nginx version is installed. Install one with: ochre nginx install\n",
         });
     } else {
-        let mut rows = vec![header(&[
-            "VERSION", "ACTIVE", "PATCHES", "PREVIOUS", "USED BY",
-        ])];
+        let mut columns = vec!["VERSION", "ACTIVE", "PATCHES", "PREVIOUS", "USED BY"];
+        if tool == Tool::Php {
+            columns.push("PROCESSES");
+        }
+        let mut rows = vec![header(&columns)];
         for slot in &list.slots {
             // `8.4.29 download, 8.4.28 manual (my-php)`
             let patches: Vec<String> = slot
@@ -712,7 +729,10 @@ pub fn slot_list(tool: Tool, list: &SlotList) -> String {
             if slot.selected {
                 name.push_str(" (in use)");
             }
-            rows.push(vec![
+            if slot.pool.is_some_and(|pool| pool.run) {
+                name.push_str(" (always on)");
+            }
+            let mut row = vec![
                 name,
                 slot.active
                     .clone()
@@ -731,7 +751,14 @@ pub fn slot_list(tool: Tool, list: &SlotList) -> String {
                 } else {
                     slot.used_by.join(", ")
                 },
-            ]);
+            ];
+            if tool == Tool::Php {
+                row.push(slot.pool.map_or_else(
+                    || "-".to_owned(),
+                    |pool| format!("{}-{}", pool.min, pool.max),
+                ));
+            }
+            rows.push(row);
         }
         out.push_str(&table(&rows));
     }
