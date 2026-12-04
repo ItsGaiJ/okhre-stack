@@ -83,13 +83,13 @@ enum Command {
     /// Create, list and drop the databases of a MySQL version
     #[command(subcommand)]
     Db(db::DbCommand),
-    /// Install, update and remove Redis versions; print their .env lines
+    /// Install, update and remove Redis versions; show how to connect
     #[command(subcommand)]
     Redis(services::ToolCommand),
-    /// Install, update and remove Mailpit; print its .env lines
+    /// Install, update and remove Mailpit; show how to connect
     #[command(subcommand)]
     Mailpit(services::ToolCommand),
-    /// Install, update and remove RustFS; print its .env lines
+    /// Install, update and remove RustFS; show how to connect
     #[command(subcommand)]
     Rustfs(services::ToolCommand),
     /// Turn a service on or off: MySQL, Redis, Mailpit, RustFS or a PHP version

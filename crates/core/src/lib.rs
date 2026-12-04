@@ -6,8 +6,8 @@
 
 pub mod certs;
 pub mod config;
+pub mod connection;
 pub mod database;
-pub mod dotenv;
 pub mod hosts;
 pub mod layout;
 pub mod lifecycle;

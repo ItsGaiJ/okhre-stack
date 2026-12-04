@@ -6,7 +6,8 @@ use std::os::windows::process::CommandExt;
 use std::process::{ExitCode, Stdio};
 
 use clap::{Subcommand, ValueEnum};
-use ochre_core::database::{DbClient, env_lines};
+use ochre_core::connection;
+use ochre_core::database::DbClient;
 use ochre_platform::programs::{self, Base};
 use ochre_proto::{Call, Databases, DbName, DbSlot};
 
@@ -41,7 +42,7 @@ pub enum DbCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Print the lines a Laravel .env needs to use a database
+    /// Print how to connect to a database: host, port, user, URL...
     Env {
         name: String,
         #[arg(long, value_name = "VERSION")]
@@ -119,9 +120,10 @@ pub async fn run(command: DbCommand) -> Result<ExitCode, Failure> {
         }
         DbCommand::Env { name, mysql } => {
             let databases = existing(&name, mysql).await?;
-            for line in env_lines(databases.port, &name) {
-                println!("{line}");
-            }
+            print!(
+                "{}",
+                output::connection(&connection::mysql(databases.port, &name))
+            );
         }
         DbCommand::Open { name, mysql, with } => {
             let databases = existing(&name, mysql).await?;

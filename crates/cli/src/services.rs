@@ -5,7 +5,7 @@
 use std::process::ExitCode;
 
 use clap::Subcommand;
-use ochre_core::dotenv;
+use ochre_core::connection;
 use ochre_proto::{Call, ServiceSetRun, ServiceStatus, Tool};
 
 use crate::slots::{self, SlotCommand};
@@ -15,7 +15,7 @@ use crate::{Failure, client, output, parse};
 pub enum ToolCommand {
     #[command(flatten)]
     Slot(SlotCommand),
-    /// Print the lines a Laravel project's .env needs for it
+    /// Print how to connect to it: host, port, URL...
     Env {
         /// Redis only: the version, when more than one is installed
         slot: Option<String>,
@@ -39,14 +39,12 @@ pub async fn run(tool: Tool, command: ToolCommand) -> Result<ExitCode, Failure> 
         ToolCommand::Slot(command) => slots::run(tool, command).await,
         ToolCommand::Env { slot } => {
             let status = service_status(tool, slot.as_deref()).await?;
-            let lines = match tool {
-                Tool::Redis => dotenv::redis(status.port),
-                Tool::Mailpit => dotenv::mailpit(status.port),
-                _ => dotenv::rustfs(status.port),
+            let details = match tool {
+                Tool::Redis => connection::redis(status.port),
+                Tool::Mailpit => connection::mailpit(status.port),
+                _ => connection::rustfs(status.port),
             };
-            for line in lines {
-                println!("{line}");
-            }
+            print!("{}", output::connection(&details));
             Ok(ExitCode::SUCCESS)
         }
     }

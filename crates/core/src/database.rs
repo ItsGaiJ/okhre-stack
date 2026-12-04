@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! MySQL databases: which names Ochre creates and drops, what `SHOW
-//! DATABASES` lists, and the `.env` lines a project pastes to reach one.
+//! DATABASES` lists, and the clients that open one.
 
 /// MySQL's own schemas: never created, dropped or listed as the user's.
 pub const SYSTEM_SCHEMAS: [&str; 4] = ["information_schema", "mysql", "performance_schema", "sys"];
@@ -56,19 +56,6 @@ pub fn user_databases(output: &str) -> Vec<String> {
         .collect();
     names.sort();
     names
-}
-
-/// What a Laravel project's `.env` needs for `database` on a MySQL slot that
-/// listens on `port`.
-pub fn env_lines(port: u16, database: &str) -> Vec<String> {
-    vec![
-        "DB_CONNECTION=mysql".to_owned(),
-        "DB_HOST=127.0.0.1".to_owned(),
-        format!("DB_PORT={port}"),
-        format!("DB_DATABASE={database}"),
-        "DB_USERNAME=root".to_owned(),
-        "DB_PASSWORD=".to_owned(),
-    ]
 }
 
 /// A database client `ochre db open` starts.
@@ -160,21 +147,6 @@ mod tests {
         let output = "information_schema\r\nmysql\r\nshop\r\nperformance_schema\r\nblog\r\nsys\r\n";
         assert_eq!(user_databases(output), ["blog", "shop"]);
         assert!(user_databases("").is_empty());
-    }
-
-    #[test]
-    fn env_lines_for_laravel() {
-        assert_eq!(
-            env_lines(15306, "shop"),
-            [
-                "DB_CONNECTION=mysql",
-                "DB_HOST=127.0.0.1",
-                "DB_PORT=15306",
-                "DB_DATABASE=shop",
-                "DB_USERNAME=root",
-                "DB_PASSWORD=",
-            ]
-        );
     }
 
     #[test]

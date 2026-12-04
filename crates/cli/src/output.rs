@@ -4,6 +4,7 @@
 
 use std::time::{Duration, SystemTime};
 
+use ochre_core::connection::Detail;
 use ochre_core::database::DbClient;
 use ochre_core::hosts::exit;
 use ochre_proto::{
@@ -1139,9 +1140,39 @@ pub fn databases(result: &Databases) -> String {
 
 pub fn db_created(result: &DbChanged) -> String {
     format!(
-        "Created the database {} on MySQL {} (127.0.0.1:{}). Its .env lines: ochre db env {}\n",
+        "Created the database {} on MySQL {} (127.0.0.1:{}). To connect: ochre db env {}\n",
         result.name, result.slot, result.port, result.name
     )
+}
+
+/// `ochre db env` and `ochre <tool> env`: one labelled value a line.
+pub fn connection(details: &[Detail]) -> String {
+    let rows: Vec<Vec<String>> = details
+        .iter()
+        .map(|(label, value)| {
+            let value = if value.is_empty() { "(none)" } else { value };
+            vec![detail_label(label).to_owned(), value.to_owned()]
+        })
+        .collect();
+    table(&rows)
+}
+
+fn detail_label(label: &str) -> &str {
+    match label {
+        "host" => "Host",
+        "port" => "Port",
+        "database" => "Database",
+        "username" => "User",
+        "password" => "Password",
+        "url" => "URL",
+        "smtp_port" => "SMTP port",
+        "endpoint" => "Endpoint",
+        "access_key" => "Access key",
+        "secret_key" => "Secret key",
+        "region" => "Region",
+        "path_style" => "Path-style",
+        other => other,
+    }
 }
 
 pub fn db_dropped(result: &DbChanged) -> String {
@@ -1183,6 +1214,15 @@ pub fn progress_line(tool: Tool, version: &str, received: u64, total: Option<u64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn connection_details_line_up_and_name_an_empty_password() {
+        let text = connection(&ochre_core::connection::redis(15379));
+        assert_eq!(
+            text,
+            "Host      127.0.0.1\nPort      15379\nPassword  (none)\nURL       redis://127.0.0.1:15379\n"
+        );
+    }
 
     #[test]
     fn config_errors_say_where() {
