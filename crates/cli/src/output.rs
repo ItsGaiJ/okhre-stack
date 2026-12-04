@@ -54,7 +54,7 @@ pub fn tool_name(tool: Tool) -> &'static str {
 }
 
 /// The tool's word in commands and folders: `ochre php`, `bin/php/`.
-fn tool_command(tool: Tool) -> &'static str {
+pub fn tool_command(tool: Tool) -> &'static str {
     match tool {
         Tool::Php => "php",
         Tool::Nginx => "nginx",
@@ -457,6 +457,24 @@ pub fn pool_set(slot: &str, pool: &PoolSettings) -> String {
             "runs while a project uses it"
         }
     )
+}
+
+/// After `ochre service on | off`: the switch and where the service is now.
+pub fn run_switched(status: &ServiceStatus, on: bool) -> String {
+    let name = &status.service;
+    if !on {
+        return format!("{name} is off: stopped, and it stays stopped when the agent starts.\n");
+    }
+    match status.state {
+        ServiceState::Running => format!(
+            "{name} is on: running on port {}, and it starts with the agent.\n",
+            status.port
+        ),
+        state => format!(
+            "{name} is on, but it is {}: ochre logs {name}\n",
+            state_name(state)
+        ),
+    }
 }
 
 pub fn status_table(services: &[ServiceStatus], now: SystemTime) -> String {

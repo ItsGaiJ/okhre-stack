@@ -8,6 +8,7 @@ mod db;
 mod hosts;
 mod output;
 mod projects;
+mod services;
 mod slots;
 mod tls;
 
@@ -82,6 +83,18 @@ enum Command {
     /// Create, list and drop the databases of a MySQL version
     #[command(subcommand)]
     Db(db::DbCommand),
+    /// Install, update and remove Redis versions; print their .env lines
+    #[command(subcommand)]
+    Redis(services::ToolCommand),
+    /// Install, update and remove Mailpit; print its .env lines
+    #[command(subcommand)]
+    Mailpit(services::ToolCommand),
+    /// Install, update and remove RustFS; print its .env lines
+    #[command(subcommand)]
+    Rustfs(services::ToolCommand),
+    /// Turn a service on or off: MySQL, Redis, Mailpit, RustFS or a PHP version
+    #[command(subcommand)]
+    Service(services::ServiceCommand),
     /// Add, show and change projects
     #[command(subcommand)]
     Project(projects::ProjectCommand),
@@ -252,6 +265,10 @@ async fn run(command: Command) -> Result<ExitCode, Failure> {
         Command::Nginx(command) => slots::run_nginx(command).await,
         Command::Mysql(command) => slots::run(ochre_proto::Tool::Mysql, command).await,
         Command::Db(command) => db::run(command).await,
+        Command::Redis(command) => services::run(ochre_proto::Tool::Redis, command).await,
+        Command::Mailpit(command) => services::run(ochre_proto::Tool::Mailpit, command).await,
+        Command::Rustfs(command) => services::run(ochre_proto::Tool::Rustfs, command).await,
+        Command::Service(command) => services::switch(command).await,
         Command::Project(command) => projects::run(command).await,
         Command::Hosts(command) => hosts::run(command).await,
         Command::Tls(command) => tls::run(command).await,
