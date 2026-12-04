@@ -305,8 +305,10 @@ impl Actor {
                     .handle(Input::StartRequested, std::time::Instant::now())
                 {
                     Ok(effect) => {
-                        let _ = reply.send(Ok(()));
+                        // Published first: a caller that waits for the
+                        // service to settle must not see it still stopped.
                         self.publish();
+                        let _ = reply.send(Ok(()));
                         self.run_effects(effect).await;
                     }
                     Err(rejected) => {
