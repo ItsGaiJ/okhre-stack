@@ -1,8 +1,7 @@
 # Ochre Stack
 
 A native, open-source local development environment for Windows (PHP, nginx, MySQL,
-Redis, Mailpit, RustFS), written in Rust with a Slint GUI. No Electron, no Windows
-services, no admin rights for daily use.
+Redis, Mailpit, RustFS), written in Rust with a Slint GUI.
 
 Status: **Phase 2** in progress (the FastCGI dispatcher for PHP, the framework the
 other services run in, MySQL, Redis, Mailpit and RustFS are done; Xdebug comes next). Phases 0 (technical spikes) and 1 (downloads, projects, local domains
@@ -36,7 +35,7 @@ What works today:
   own `http://localhost:<port>`. A PHP version runs only while an enabled project uses it.
 - Local domains with HTTPS: `ochre hosts sync` puts the projects' domains in the hosts
   file (one UAC prompt), and Ochre's own local CA signs a certificate for each, which
-  `ochre tls trust` makes Windows, Edge and Chrome trust (no admin rights).
+  `ochre tls trust` makes Windows, Edge and Chrome trust for the current Windows user.
 - When port 80 is taken, nginx falls back to 15080 and `ochre status` names the program
   holding 80 (`httpd.exe`, or Windows' `http.sys`); 80 is tried again at every nginx start.
 - A per-user named pipe speaking newline-delimited JSON, and the `ochre` command-line
