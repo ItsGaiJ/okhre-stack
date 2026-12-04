@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Windows' own folder picker.
+//! Windows' own file and folder pickers.
 
 use std::path::PathBuf;
 
@@ -10,8 +10,9 @@ use windows::Win32::System::Com::{
     CoInitializeEx, CoTaskMemFree, CoUninitialize,
 };
 use windows::Win32::UI::Shell::{
-    FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog,
-    SIGDN_FILESYSPATH,
+    FILEOPENDIALOGOPTIONS, FOLDERID_Downloads, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM,
+    FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, IShellItem,
+    KF_FLAG_DEFAULT, SHGetKnownFolderItem, SIGDN_FILESYSPATH,
 };
 use windows::core::HSTRING;
 
@@ -20,6 +21,20 @@ use crate::PlatformError;
 /// Asks the user for a folder. Blocks until the dialog closes, so call it
 /// on a thread of its own, never on the window's. None when cancelled.
 pub fn pick_folder(title: &str) -> Result<Option<PathBuf>, PlatformError> {
+    pick(title, FOS_PICKFOLDERS | FOS_PATHMUSTEXIST, false)
+}
+
+/// Asks the user for a file, starting in their Downloads folder. Blocks
+/// like [`pick_folder`]. None when cancelled.
+pub fn pick_download(title: &str) -> Result<Option<PathBuf>, PlatformError> {
+    pick(title, FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST, true)
+}
+
+fn pick(
+    title: &str,
+    flags: FILEOPENDIALOGOPTIONS,
+    in_downloads: bool,
+) -> Result<Option<PathBuf>, PlatformError> {
     let os = |call: &'static str| {
         move |err: windows::core::Error| PlatformError::Os {
             call,
@@ -38,11 +53,19 @@ pub fn pick_folder(title: &str) -> Result<Option<PathBuf>, PlatformError> {
                     .map_err(os("CoCreateInstance"))?;
             let options = dialog.GetOptions().map_err(os("GetOptions"))?;
             dialog
-                .SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)
+                .SetOptions(options | flags | FOS_FORCEFILESYSTEM)
                 .map_err(os("SetOptions"))?;
             dialog
                 .SetTitle(&HSTRING::from(title))
                 .map_err(os("SetTitle"))?;
+            if in_downloads {
+                // A missing Downloads folder leaves Windows' usual choice.
+                if let Ok(downloads) =
+                    SHGetKnownFolderItem::<IShellItem>(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None)
+                {
+                    dialog.SetFolder(&downloads).map_err(os("SetFolder"))?;
+                }
+            }
             if let Err(err) = dialog.Show(None) {
                 if err.code() == ERROR_CANCELLED.to_hresult() {
                     return Ok(None);
