@@ -19,7 +19,7 @@ use std::time::Duration;
 use ochre_core::config::PhpPool;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{oneshot, watch};
-use tokio::task::AbortHandle;
+use tokio::task::{AbortHandle, JoinHandle};
 use tokio::time::Instant;
 
 use crate::error::AgentError;
@@ -91,7 +91,7 @@ struct Inner<M> {
     pool: PhpPool,
     port: u16,
     /// The accept loop, while the version runs.
-    accepting: Option<AbortHandle>,
+    accepting: Option<JoinHandle<()>>,
     reaper: Option<AbortHandle>,
     /// Instance `n` at index `n - 1`; those above `max` are being retired.
     seats: Vec<Seat<M>>,
@@ -253,7 +253,7 @@ impl<F: Factory> Dispatcher<F> {
             })?;
         let port = listener.local_addr()?.port();
         let weak = Arc::downgrade(&self.shared);
-        let accepting = tokio::spawn(accept_loop(weak.clone(), listener)).abort_handle();
+        let accepting = tokio::spawn(accept_loop(weak.clone(), listener));
         let reaper = tokio::spawn(reap(weak)).abort_handle();
         let mut inner = self.shared.lock();
         inner.port = port;
@@ -272,13 +272,13 @@ impl<F: Factory> Dispatcher<F> {
     }
 
     /// Stops listening, drops the waiting connections and stops every member.
-    /// Returns the members' names.
+    /// Returns the members' names. The port is free once it returns.
     pub async fn stop(&self) -> Vec<String> {
-        let members: Vec<F::Member> = {
+        let (accepting, members): (_, Vec<F::Member>) = {
             let mut inner = self.shared.lock();
-            if let Some(accepting) = inner.accepting.take() {
+            let accepting = inner.accepting.take();
+            if let Some(accepting) = &accepting {
                 accepting.abort();
-                tracing::info!(group = %self.shared.group, "dispatcher stopped");
             }
             if let Some(reaper) = inner.reaper.take() {
                 reaper.abort();
@@ -288,8 +288,14 @@ impl<F: Factory> Dispatcher<F> {
                 seat.starting = false;
                 seat.retire = None;
             }
-            inner.seats.iter().map(|seat| seat.member.clone()).collect()
+            let members = inner.seats.iter().map(|seat| seat.member.clone()).collect();
+            (accepting, members)
         };
+        if let Some(accepting) = accepting {
+            // abort() only asks: the listener is dropped when the task ends.
+            let _ = accepting.await;
+            tracing::info!(group = %self.shared.group, "dispatcher stopped");
+        }
         for member in &members {
             member.stop().await;
         }

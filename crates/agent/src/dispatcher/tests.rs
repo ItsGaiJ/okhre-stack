@@ -420,12 +420,11 @@ async fn stopping_closes_the_port_and_waiting_connections() {
     assert_eq!(dispatcher.status()[0].queued, 1);
     dispatcher.stop().await;
     assert_eq!(waiting.await.unwrap(), "", "closed without an answer");
+    // Binding, not connecting: a connect would also reach whatever another
+    // test binds on the freed port meanwhile.
+    std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+        .unwrap_or_else(|err| panic!("port {port} is still held after stop: {err}"));
     let _ = busy.await;
-    assert!(
-        TcpStream::connect((Ipv4Addr::LOCALHOST, port))
-            .await
-            .is_err()
-    );
     assert_eq!(fakes.fake(1).state(), ServiceState::Stopped);
     assert_eq!(dispatcher.failure().as_deref(), Some("php84"));
 }
