@@ -77,6 +77,7 @@ enum Command {
     Start(oneshot::Sender<Result<(), Rejected>>),
     Stop(oneshot::Sender<()>),
     UsedBy(Vec<String>),
+    Run(bool),
     Respec(Box<ServiceSpec>),
 }
 
@@ -128,6 +129,11 @@ impl ServiceHandle {
         let _ = self.commands.send(Command::UsedBy(projects)).await;
     }
 
+    /// MySQL, Redis, Mailpit and RustFS: whether it is set to run.
+    pub async fn set_run(&self, run: bool) {
+        let _ = self.commands.send(Command::Run(run)).await;
+    }
+
     /// A stopped service takes `spec` at once; a running one at its next spawn.
     pub async fn respec(&self, spec: ServiceSpec) {
         let _ = self.commands.send(Command::Respec(Box::new(spec))).await;
@@ -171,9 +177,13 @@ pub fn spawn_service(
         used_by: Vec::new(),
         busy: false,
         queued: 0,
+        run: false,
+        second_port: spec.held_ports.get(1).copied(),
     };
     let (status_tx, status_rx) = watch::channel(initial.clone());
-    let _ = ctx.state.send(StateUpdate::Service(initial));
+    let _ = ctx.state.send(StateUpdate::Service(initial.clone()));
+    // A service that stays stopped would otherwise never reach the clients.
+    let _ = ctx.events.send(Event::StatusChanged(initial));
     let (commands, commands_rx) = mpsc::channel(16);
     let handle = ServiceHandle {
         name: spec.name.clone(),
@@ -331,6 +341,11 @@ impl Actor {
                 }
                 snapshot.used_by = projects;
                 true
+            }),
+            Command::Run(run) => self.modify(|snapshot| {
+                let changed = snapshot.run != run;
+                snapshot.run = run;
+                changed
             }),
             Command::Respec(spec) => {
                 if matches!(self.life.state(), LifeState::Stopped | LifeState::Failed) {

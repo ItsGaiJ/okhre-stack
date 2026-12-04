@@ -734,6 +734,13 @@ pub struct ServiceStatus {
     /// until a member is free.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub queued: u32,
+    /// MySQL, Redis, Mailpit and RustFS: set to run (`run` in app.toml), so
+    /// it starts with the agent.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub run: bool,
+    /// Mailpit's web UI, RustFS's console.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub second_port: Option<u16>,
 }
 
 fn is_zero(value: &u32) -> bool {
@@ -1530,7 +1537,32 @@ mod tests {
             used_by: Vec::new(),
             busy: true,
             queued: 1,
+            run: false,
+            second_port: None,
         }
+    }
+
+    #[test]
+    fn a_service_status_carries_its_switch_and_second_port() {
+        let mailpit = ServiceStatus {
+            service: "mailpit".into(),
+            group: None,
+            port: 11025,
+            run: true,
+            second_port: Some(18025),
+            busy: false,
+            queued: 0,
+            ..status()
+        };
+        let wire = r#"{"service":"mailpit","group":null,"state":"running","pid":4120,"port":11025,"restarts":0,"since":"2026-11-30T00:00:00.000Z","run":true,"second_port":18025}"#;
+        assert_eq!(
+            serde_json::to_value(&mailpit).unwrap(),
+            serde_json::from_str::<Value>(wire).unwrap()
+        );
+        assert_eq!(
+            serde_json::from_str::<ServiceStatus>(wire).unwrap(),
+            mailpit
+        );
     }
 
     #[test]

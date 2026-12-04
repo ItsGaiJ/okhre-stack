@@ -44,6 +44,8 @@ fn snapshot(name: &str, port: u16, state: ServiceState) -> Snapshot {
         used_by: Vec::new(),
         busy: false,
         queued: 0,
+        run: false,
+        second_port: None,
     }
 }
 

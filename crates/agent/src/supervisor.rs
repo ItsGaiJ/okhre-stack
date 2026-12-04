@@ -1005,6 +1005,7 @@ impl Supervisor {
                         if let Some(tool) = self.tools().get_mut(&wanted.key) {
                             tool.run = wanted.run;
                         }
+                        handle.set_run(wanted.run).await;
                         if !wanted.run {
                             handle.stop().await;
                         }
@@ -1018,7 +1019,8 @@ impl Supervisor {
                     if let Some(tool) = replaced {
                         self.forget_tool(tool).await;
                     }
-                    self.add_tool(wanted.spec.clone(), wanted.key, wanted.run);
+                    self.add_tool(wanted.spec.clone(), wanted.key, wanted.run)
+                        .await;
                     if run == wanted.run {
                         was_up
                     } else {
@@ -1026,7 +1028,8 @@ impl Supervisor {
                     }
                 }
                 None => {
-                    self.add_tool(wanted.spec.clone(), wanted.key, wanted.run);
+                    self.add_tool(wanted.spec.clone(), wanted.key, wanted.run)
+                        .await;
                     started && wanted.run
                 }
             };
@@ -1078,6 +1081,8 @@ impl Supervisor {
                     used_by: Vec::new(),
                     busy: false,
                     queued: 0,
+                    run: false,
+                    second_port: None,
                 });
             }
             return Err(AgentError::ServiceNotInstalled {
@@ -1098,9 +1103,12 @@ impl Supervisor {
         Ok(handle.snapshot())
     }
 
-    fn add_tool(&self, spec: ServiceSpec, key: SlotKey, run: bool) {
+    async fn add_tool(&self, spec: ServiceSpec, key: SlotKey, run: bool) {
         let graceful = graceful_stop(&spec);
         let handle = spawn_service(spec.clone(), graceful, Vec::new(), &self.ctx);
+        if run {
+            handle.set_run(true).await;
+        }
         self.tools().insert(key, ToolRun { handle, spec, run });
     }
 
@@ -1447,6 +1455,8 @@ fn missing_nginx_row(http_port: u16) -> Snapshot {
         used_by: Vec::new(),
         busy: false,
         queued: 0,
+        run: false,
+        second_port: None,
     }
 }
 

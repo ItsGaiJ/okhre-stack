@@ -471,6 +471,8 @@ mod tests {
             used_by: Vec::new(),
             busy: false,
             queued: 0,
+            run: false,
+            second_port: None,
         }
     }
 
