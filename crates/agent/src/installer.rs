@@ -22,8 +22,7 @@ use ochre_core::provider::php::PhpProvider;
 use ochre_core::provider::redis::RedisProvider;
 use ochre_core::provider::rustfs::RustfsProvider;
 use ochre_core::provider::{
-    Artifact, Catalog, Fetched, FileName, Identified, Provider, ProviderError, Support, hex,
-    sha256_hex,
+    Artifact, Catalog, Fetched, FileName, Identified, Provider, ProviderError, Support, sha256_hex,
 };
 use ochre_core::slots::{Patch, SlotError, SlotKey, SlotRecord, Slots, Source, Tool};
 use ochre_core::time::rfc3339;
@@ -36,9 +35,7 @@ use crate::error::{AgentError, error_body};
 use crate::events::{Event, ServiceState, Snapshot};
 use crate::extract::{extract, remove_if_present};
 use crate::process::Spawner;
-use crate::signature::{
-    FileCheck, Md5, Signature, SignatureError, Signed, StreamCheck, TrustedKey,
-};
+use crate::signature::{FileCheck, Signature, SignatureError, Signed, StreamCheck, TrustedKey};
 use crate::state::{StateSender, StateUpdate};
 use crate::supervisor::Supervisor;
 use crate::{mysql, ports, setup};
@@ -732,7 +729,8 @@ impl Installer {
         };
         let checked = match named {
             FileName::Version(version) if tool == Tool::Mysql => {
-                check_signed_file(tool, &catalog, file, &zip, version, unverified).await
+                self.check_signed_file(tool, &catalog, file, &zip, version, unverified)
+                    .await
             }
             _ => check_hashed_file(tool, &catalog, name, &zip, named, unverified).await,
         };
@@ -1440,16 +1438,21 @@ impl Installer {
         if self.layout.bin_dir(tool).join(version.to_string()).exists() {
             return Err(already_installed(tool, version).into());
         }
-        let signed = match &artifact.signature {
-            Some(text) => accept_signature(tool, version, signed_by_mysql(text), unverified)?,
-            None => None,
+        let (url, signed) = if artifact.signed {
+            let (url, text) = self.signature(tool, artifact).await?;
+            let signed = accept_signature(tool, version, signed_by_mysql(&text), unverified)?;
+            (url, signed)
+        } else {
+            (artifact.url.clone(), None)
         };
         let downloads = self.layout.downloads_dir();
         std::fs::create_dir_all(&downloads)
             .with_context(|| format!("cannot create {}", downloads.display()))?;
         let zip = downloads.join(safe_file_name(&artifact.file_name)?);
         let started = Instant::now();
-        let sha256 = self.download(tool, artifact, &zip, signed.as_ref()).await?;
+        let sha256 = self
+            .download(tool, artifact, &url, &zip, signed.as_ref())
+            .await?;
         tracing::info!(%version, ms = started.elapsed().as_millis(), "downloaded");
         let (_, mut patch) = self.unpack(provider, &zip, Some(version)).await?;
         patch.sha256 = Some(sha256_hex(&sha256));
@@ -1534,20 +1537,103 @@ impl Installer {
         ))
     }
 
-    /// Downloads the artifact into `zip`, checking its SHA-256, MD5 and
-    /// signature as it streams; a zip already there is reused when it
+    /// The signature MySQL's CDN serves next to a build, and the URL of the
+    /// build: in `Downloads/`, or in `archives/` once newer patches are out.
+    async fn signature(&self, tool: Tool, artifact: &Artifact) -> anyhow::Result<(String, String)> {
+        let http = Http::new()?;
+        let slot = Some(artifact.version.slot());
+        let mut missing = None;
+        for url in std::iter::once(&artifact.url).chain(&artifact.moved_to) {
+            match http.text(&format!("{url}.asc")).await {
+                Ok(text) => return Ok((url.clone(), text)),
+                Err(err @ DownloadError::Status { status: 404, .. }) => missing = Some(err),
+                Err(err) => return Err(refused(tool, slot, err)),
+            }
+        }
+        Err(missing.map_or_else(
+            || anyhow::anyhow!("{} has no URL", artifact.file_name),
+            anyhow::Error::from,
+        ))
+    }
+
+    /// A MySQL zip the user downloaded: checked against the `.asc` next to
+    /// it, else the signature MySQL's CDN serves for that version. Returns
+    /// the version, whether the signature was checked, and the zip's SHA-256.
+    async fn check_signed_file(
+        &self,
+        tool: Tool,
+        catalog: &Catalog,
+        file: &Path,
+        zip: &Path,
+        version: Version,
+        unverified: bool,
+    ) -> anyhow::Result<(Option<Version>, bool, [u8; 32])> {
+        let listed = catalog.pick(version.slot(), Some(version)).cloned();
+        let mut asc = file.as_os_str().to_owned();
+        asc.push(".asc");
+        let asc = std::path::PathBuf::from(asc);
+        let text = match std::fs::read_to_string(&asc) {
+            Ok(found) => {
+                tracing::info!(path = %asc.display(), "using the signature next to the zip");
+                Some(found)
+            }
+            Err(_) => match &listed {
+                Some(artifact) if artifact.signed => match self.signature(tool, artifact).await {
+                    Ok((_, text)) => Some(text),
+                    Err(err) if unverified => {
+                        tracing::warn!("{err:#}; installing unverified");
+                        None
+                    }
+                    Err(err) => return Err(err),
+                },
+                _ => None,
+            },
+        };
+        let signed = match text {
+            Some(text) => accept_signature(tool, version, signed_by_mysql(&text), unverified)?,
+            None if unverified => None,
+            None => {
+                return Err(AgentError::SignatureUnavailable {
+                    tool,
+                    version: version.to_string(),
+                    reason: "no_signature",
+                }
+                .into());
+            }
+        };
+        let checked = check_file(zip, signed.clone()).await?;
+        let sha256 = checked.sha256;
+        let artifact = listed.unwrap_or_else(|| Artifact {
+            version,
+            url: String::new(),
+            file_name: file
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            sha256: None,
+            size: None,
+            moved_to: None,
+            signed: false,
+        });
+        judge(tool, &artifact, zip, checked)?;
+        Ok((Some(version), signed.is_some(), sha256))
+    }
+
+    /// Downloads the artifact from `url` into `zip`, checking its SHA-256
+    /// and signature as it streams; a zip already there is reused when it
     /// passes the same checks. A file that fails them is deleted.
     async fn download(
         &self,
         tool: Tool,
         artifact: &Artifact,
+        url: &str,
         zip: &Path,
         signed: Option<&Signed>,
     ) -> anyhow::Result<[u8; 32]> {
-        let checkable = artifact.sha256.is_some() || artifact.md5.is_some() || signed.is_some();
+        let checkable = artifact.sha256.is_some() || signed.is_some();
         if checkable && zip.is_file() {
             let reusable = match artifact.sha256 {
-                Some(expected) if artifact.md5.is_none() && signed.is_none() => {
+                Some(expected) if signed.is_none() => {
                     hash_file(zip).await.ok().filter(|hash| *hash == expected)
                 }
                 _ => check_file(zip, signed.cloned())
@@ -1572,12 +1658,10 @@ impl Installer {
                 total,
             });
         };
-        tracing::info!(url = %artifact.url, "downloading");
-        let mut md5 = Md5::new();
+        tracing::info!(%url, "downloading");
         let stream = signed.cloned().map(StreamCheck::start);
         let sha256 = Http::new()?
-            .download(&artifact.url, zip, artifact.sha256, progress, |chunk| {
-                md5.update(chunk);
+            .download(url, zip, artifact.sha256, progress, |chunk| {
                 if let Some(stream) = &stream {
                     stream.feed(chunk);
                 }
@@ -1588,16 +1672,7 @@ impl Installer {
             Some(stream) => Some(stream.finish().await),
             None => None,
         };
-        judge(
-            tool,
-            artifact,
-            zip,
-            FileCheck {
-                sha256,
-                md5: md5.finish(),
-                signature,
-            },
-        )?;
+        judge(tool, artifact, zip, FileCheck { sha256, signature })?;
         Ok(sha256)
     }
 
@@ -1624,61 +1699,6 @@ impl Installer {
         }
         Ok(identified)
     }
-}
-
-/// A MySQL zip the user downloaded: checked against the signature and MD5
-/// Ochre's list gives for its version, or an `.asc` next to the zip for a
-/// version not in the list. Returns the version, whether the signature was
-/// checked, and the zip's SHA-256.
-async fn check_signed_file(
-    tool: Tool,
-    catalog: &Catalog,
-    file: &Path,
-    zip: &Path,
-    version: Version,
-    unverified: bool,
-) -> anyhow::Result<(Option<Version>, bool, [u8; 32])> {
-    let listed = catalog.pick(version.slot(), Some(version)).cloned();
-    let mut text = listed
-        .as_ref()
-        .and_then(|artifact| artifact.signature.clone());
-    if text.is_none() {
-        let mut asc = file.as_os_str().to_owned();
-        asc.push(".asc");
-        let asc = std::path::PathBuf::from(asc);
-        if let Ok(found) = std::fs::read_to_string(&asc) {
-            tracing::info!(path = %asc.display(), "using the signature next to the zip");
-            text = Some(found);
-        }
-    }
-    let signed = match text {
-        Some(text) => accept_signature(tool, version, signed_by_mysql(&text), unverified)?,
-        None if unverified => None,
-        None => {
-            return Err(AgentError::SignatureUnavailable {
-                tool,
-                version: version.to_string(),
-                reason: "no_signature",
-            }
-            .into());
-        }
-    };
-    let checked = check_file(zip, signed.clone()).await?;
-    let sha256 = checked.sha256;
-    let artifact = listed.unwrap_or_else(|| Artifact {
-        version,
-        url: String::new(),
-        file_name: file
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default(),
-        sha256: None,
-        size: None,
-        md5: None,
-        signature: None,
-    });
-    judge(tool, &artifact, zip, checked)?;
-    Ok((Some(version), signed.is_some(), sha256))
 }
 
 /// A zip checked against the SHA-256 the index lists. Returns the version
@@ -1742,7 +1762,7 @@ fn refused(tool: Tool, slot: Option<Slot>, err: DownloadError) -> anyhow::Error 
         DownloadError::Status {
             url,
             status: 403 | 429,
-        } if tool == Tool::Mysql => AgentError::DownloadRefused {
+        } if tool == Tool::Mysql && on_mysqls_servers(&url) => AgentError::DownloadRefused {
             url,
             page: slot.map_or_else(
                 || mysql_pages::DOWNLOADS.to_owned(),
@@ -1752,6 +1772,13 @@ fn refused(tool: Tool, slot: Option<Slot>, err: DownloadError) -> anyhow::Error 
         .into(),
         other => other.into(),
     }
+}
+
+fn on_mysqls_servers(url: &str) -> bool {
+    reqwest::Url::parse(url).is_ok_and(|url| {
+        url.host_str()
+            .is_some_and(|host| host == "mysql.com" || host.ends_with(".mysql.com"))
+    })
 }
 
 /// A signature MySQL's release key made before it expired.
@@ -1811,26 +1838,11 @@ fn passes(artifact: &Artifact, checked: &FileCheck) -> bool {
     artifact
         .sha256
         .is_none_or(|expected| expected == checked.sha256)
-        && artifact
-            .md5
-            .is_none_or(|expected| checked.md5 == Some(expected))
         && !matches!(checked.signature, Some(Err(_)))
 }
 
-/// The MD5 the page gave, then the signature: a zip that fails either is
-/// deleted.
+/// A zip whose signature fails is deleted.
 fn judge(tool: Tool, artifact: &Artifact, zip: &Path, checked: FileCheck) -> anyhow::Result<()> {
-    if let Some(expected) = artifact.md5
-        && checked.md5 != Some(expected)
-    {
-        let _ = std::fs::remove_file(zip);
-        return Err(DownloadError::ChecksumMismatch {
-            file: artifact.file_name.clone(),
-            expected: hex(&expected),
-            actual: checked.md5.map(|md5| hex(&md5)).unwrap_or_default(),
-        }
-        .into());
-    }
     if let Some(Err(err)) = checked.signature {
         let _ = std::fs::remove_file(zip);
         let version = artifact.version.to_string();
@@ -1958,6 +1970,28 @@ fn slot_info(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_mysqls_own_servers_refuse_a_download() {
+        let status = |url: &str, status| DownloadError::Status {
+            url: url.to_owned(),
+            status,
+        };
+        let cdn = "https://cdn.mysql.com/Downloads/MySQL-8.4/mysql-8.4.13.1-winx64.zip.asc";
+        assert!(matches!(
+            refused(Tool::Mysql, None, status(cdn, 403)).downcast_ref(),
+            Some(AgentError::DownloadRefused { .. })
+        ));
+        assert!(
+            refused(Tool::Mysql, None, status(cdn, 404))
+                .downcast_ref::<AgentError>()
+                .is_none()
+        );
+        let rate_limited = refused(Tool::Mysql, None, status(mysql_pages::TAGS, 403));
+        assert!(rate_limited.downcast_ref::<AgentError>().is_none());
+        assert!(!on_mysqls_servers("https://notmysql.com/x"));
+        assert!(on_mysqls_servers("https://mysql.com/x"));
+    }
 
     #[test]
     fn targets_are_a_slot_or_an_exact_version() {

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! MySQL's GPG signatures, checked against its release key built into the
-//! agent, and the MD5 its pages show. A download is checked as it streams; a
-//! file on disk is read once for its SHA-256, MD5 and signature.
+//! agent. A download is checked as it streams; a file on disk is read once
+//! for its SHA-256 and signature.
 
 use std::io::Read;
 use std::path::Path;
@@ -10,7 +10,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ochre_core::provider::Sha256;
 use pgp::composed::{Deserializable, DetachedSignature, SignedPublicKey};
-use pgp::crypto::hash::HashAlgorithm;
 use pgp::types::KeyDetails;
 use tokio::sync::mpsc;
 
@@ -182,53 +181,19 @@ impl Read for ChunkReader {
     }
 }
 
-/// MD5 of a stream, from the hashers `pgp` already carries; a closure, since
-/// `pgp` does not export its hashers' trait.
-pub struct Md5(Box<Step>);
-
-/// Takes a chunk, or with None, gives the digest.
-type Step = dyn FnMut(Option<&[u8]>) -> Option<[u8; 16]> + Send;
-
-impl Md5 {
-    pub fn new() -> Self {
-        let mut hasher = HashAlgorithm::Md5.new_hasher().ok();
-        Md5(Box::new(move |chunk| {
-            let hasher = hasher.as_mut()?;
-            match chunk {
-                Some(chunk) => {
-                    hasher.update(chunk);
-                    None
-                }
-                None => hasher.finalize_reset().as_ref().try_into().ok(),
-            }
-        }))
-    }
-
-    pub fn update(&mut self, chunk: &[u8]) {
-        (self.0)(Some(chunk));
-    }
-
-    /// None only if `pgp` were built without MD5.
-    pub fn finish(mut self) -> Option<[u8; 16]> {
-        (self.0)(None)
-    }
-}
-
 /// What reading a file once gave.
 pub struct FileCheck {
     pub sha256: [u8; 32],
-    pub md5: Option<[u8; 16]>,
     /// None when there was no signature to check.
     pub signature: Option<Result<(), SignatureError>>,
 }
 
-/// Reads `path` once for its SHA-256, its MD5 and, given one, its signature.
+/// Reads `path` once for its SHA-256 and, given one, its signature.
 /// Blocking: run it on a blocking thread.
 pub fn check_file(path: &Path, signed: Option<&Signed>) -> std::io::Result<FileCheck> {
     let mut tee = Tee {
         inner: std::fs::File::open(path)?,
         sha256: Sha256::default(),
-        md5: Md5::new(),
         error: None,
     };
     let signature = signed.map(|signed| signed.signature.verify(&signed.key, &mut tee));
@@ -238,7 +203,6 @@ pub fn check_file(path: &Path, signed: Option<&Signed>) -> std::io::Result<FileC
     }
     Ok(FileCheck {
         sha256: tee.sha256.finish(),
-        md5: tee.md5.finish(),
         signature,
     })
 }
@@ -248,7 +212,6 @@ pub fn check_file(path: &Path, signed: Option<&Signed>) -> std::io::Result<FileC
 struct Tee<R> {
     inner: R,
     sha256: Sha256,
-    md5: Md5,
     error: Option<std::io::Error>,
 }
 
@@ -257,7 +220,6 @@ impl<R: Read> Read for Tee<R> {
         match self.inner.read(buf) {
             Ok(read) => {
                 self.sha256.update(&buf[..read]);
-                self.md5.update(&buf[..read]);
                 Ok(read)
             }
             Err(err) => {
@@ -272,7 +234,6 @@ impl<R: Read> Read for Tee<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ochre_core::provider::hex;
 
     const TEST_KEY: &str = include_str!("../fixtures/gpg/test-key.asc");
     const DATA: &[u8] = include_bytes!("../fixtures/gpg/data.txt");
@@ -317,23 +278,6 @@ mod tests {
     }
 
     #[test]
-    fn every_build_in_ochres_list_is_signed_by_mysqls_key() {
-        use ochre_core::provider::Provider;
-        let key = TrustedKey::mysql().unwrap();
-        let catalog = ochre_core::provider::mysql::MysqlProvider
-            .list_versions(&[])
-            .unwrap();
-        assert!(!catalog.artifacts.is_empty());
-        for artifact in &catalog.artifacts {
-            let text = artifact.signature.as_deref().unwrap();
-            Signature::parse(text)
-                .unwrap()
-                .made_by(&key)
-                .unwrap_or_else(|err| panic!("{}: {err}", artifact.version));
-        }
-    }
-
-    #[test]
     fn mysqls_key_signs_mysqls_builds() {
         let key = TrustedKey::mysql().unwrap();
         assert_eq!(
@@ -373,7 +317,7 @@ mod tests {
     }
 
     #[test]
-    fn a_file_is_read_once_for_both_hashes_and_its_signature() {
+    fn a_file_is_read_once_for_its_hash_and_its_signature() {
         let dir = std::env::temp_dir().join(format!("ochre-sig-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("data.txt");
@@ -387,25 +331,6 @@ mod tests {
         let unsigned = check_file(&path, None).unwrap();
         assert!(unsigned.signature.is_none());
         assert_eq!(checked.sha256, unsigned.sha256);
-        assert_eq!(hex(&checked.md5.unwrap()), md5_of_data());
         std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    fn md5_of_data() -> String {
-        let mut md5 = Md5::new();
-        md5.update(&DATA[..4]);
-        md5.update(&DATA[4..]);
-        hex(&md5.finish().unwrap())
-    }
-
-    #[test]
-    fn md5_of_a_stream() {
-        let mut md5 = Md5::new();
-        md5.update(b"a");
-        md5.update(b"bc");
-        assert_eq!(
-            hex(&md5.finish().unwrap()),
-            "900150983cd24fb0d6963f7d28e17f72"
-        );
     }
 }

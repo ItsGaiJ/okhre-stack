@@ -78,8 +78,8 @@ fn parse_releases(text: &str) -> Result<Vec<Artifact>, ProviderError> {
                 file_name: path.to_owned(),
                 sha256: Some(sha256),
                 size: None,
-                md5: None,
-                signature: None,
+                moved_to: None,
+                signed: false,
             });
         }
     }
@@ -127,8 +127,8 @@ fn parse_archives(text: &str) -> Vec<Artifact> {
                 file_name: name.to_owned(),
                 sha256: None,
                 size: None,
-                md5: None,
-                signature: None,
+                moved_to: None,
+                signed: false,
             })
         })
         .collect()

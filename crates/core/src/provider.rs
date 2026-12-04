@@ -33,16 +33,18 @@ pub struct Artifact {
     /// None when the publisher gives no checksum (PHP's `archives/`).
     pub sha256: Option<[u8; 32]>,
     pub size: Option<u64>,
-    /// MySQL: the MD5 its page shows, checked next to the signature.
-    pub md5: Option<[u8; 16]>,
-    /// MySQL: its detached GPG signature, armored.
-    pub signature: Option<String>,
+    /// Where the publisher moves the file once newer patches are out
+    /// (MySQL's `archives/`): tried when `url` answers 404.
+    pub moved_to: Option<String>,
+    /// MySQL: a detached GPG signature sits next to the file, at its URL
+    /// plus `.asc`.
+    pub signed: bool,
 }
 
 impl Artifact {
     /// A build the publisher gives something to check it against.
     pub fn checkable(&self) -> bool {
-        self.sha256.is_some() || self.signature.is_some()
+        self.sha256.is_some() || self.signed
     }
 }
 
@@ -253,10 +255,6 @@ pub fn parse_sha256(hex: &str) -> Option<[u8; 32]> {
     parse_hex(hex)
 }
 
-pub fn parse_md5(hex: &str) -> Option<[u8; 16]> {
-    parse_hex(hex)
-}
-
 fn parse_hex<const N: usize>(hex: &str) -> Option<[u8; N]> {
     let hex = hex.trim();
     if hex.len() != N * 2 {
@@ -389,8 +387,5 @@ mod tests {
         assert_eq!(parse_sha256(&hex.to_uppercase()), Some(bytes));
         assert_eq!(parse_sha256("abc"), None);
         assert_eq!(parse_sha256(&"zz".repeat(32)), None);
-        let md5 = "d05e97a33b1bb0f49d88f09447bc3f9c";
-        assert_eq!(super::hex(&parse_md5(md5).unwrap()), md5);
-        assert_eq!(parse_md5(hex), None);
     }
 }

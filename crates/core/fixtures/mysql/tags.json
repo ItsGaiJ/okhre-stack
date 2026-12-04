@@ -1,0 +1,352 @@
+[
+  {
+    "ref": "refs/tags/mysql-26.10.0",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTI2LjEwLjA=",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-26.10.0",
+    "object": {
+      "sha": "561753af986c3c006c4b6c7caa8359748fb55b22",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/561753af986c3c006c4b6c7caa8359748fb55b22"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-26.10.0.1",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTI2LjEwLjAuMQ==",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-26.10.0.1",
+    "object": {
+      "sha": "4573da3722ad8cb3395b032b06f990226dd2db4d",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/4573da3722ad8cb3395b032b06f990226dd2db4d"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-26.7.0",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTI2LjcuMA==",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-26.7.0",
+    "object": {
+      "sha": "06a5c1c99c377fc41b2eba1ea244e8b220bdc3c8",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/06a5c1c99c377fc41b2eba1ea244e8b220bdc3c8"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-3.23.29a-gamma",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTMuMjMuMjlhLWdhbW1h",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-3.23.29a-gamma",
+    "object": {
+      "sha": "5cce198b6959a910925bf90c5abfb2275bff1891",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/5cce198b6959a910925bf90c5abfb2275bff1891"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-5.0.2-alpha",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTUuMC4yLWFscGhh",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-5.0.2-alpha",
+    "object": {
+      "sha": "051a5820e6b85ecd462537ac5cc44692802db268",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/051a5820e6b85ecd462537ac5cc44692802db268"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-5.7.44",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTUuNy40NA==",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-5.7.44",
+    "object": {
+      "sha": "f7680e98b6bbe3500399fbad465d08a6b75d7a5c",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/f7680e98b6bbe3500399fbad465d08a6b75d7a5c"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-8.0.44",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTguMC40NA==",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-8.0.44",
+    "object": {
+      "sha": "153abc27b7dda30b455c0d99e657dac4e39e3505",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/153abc27b7dda30b455c0d99e657dac4e39e3505"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-8.0.45",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTguMC40NQ==",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-8.0.45",
+    "object": {
+      "sha": "666701570c392a6052341b6ddb9c21869bb1d733",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/666701570c392a6052341b6ddb9c21869bb1d733"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-8.0.46",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTguMC40Ng==",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-8.0.46",
+    "object": {
+      "sha": "0a7df2e4693d8f10901a26034ae6257699356e30",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/0a7df2e4693d8f10901a26034ae6257699356e30"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-8.1.0",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTguMS4w",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-8.1.0",
+    "object": {
+      "sha": "ea1efa9822d81044b726aab20c857d5e1b7e046a",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/ea1efa9822d81044b726aab20c857d5e1b7e046a"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-8.4.0",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTguNC4w",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-8.4.0",
+    "object": {
+      "sha": "dc86e412f18b36ce271f791026714e8caa0ec919",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/dc86e412f18b36ce271f791026714e8caa0ec919"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-8.4.0-fc40",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTguNC4wLWZjNDA=",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-8.4.0-fc40",
+    "object": {
+      "sha": "672997a12084457a9876475c07bbb981bf950172",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/672997a12084457a9876475c07bbb981bf950172"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-8.4.1",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTguNC4x",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-8.4.1",
+    "object": {
+      "sha": "96c0f5c1563e1139c7f7f04ea42c46c731fb95af",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/96c0f5c1563e1139c7f7f04ea42c46c731fb95af"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-8.4.1-labs-mrs8-preview-release",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTguNC4xLWxhYnMtbXJzOC1wcmV2aWV3LXJlbGVhc2U=",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-8.4.1-labs-mrs8-preview-release",
+    "object": {
+      "sha": "9e82a352923bfbeaecc39b4502c9dcf40a54c47e",
+      "type": "tag",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/tags/9e82a352923bfbeaecc39b4502c9dcf40a54c47e"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-8.4.10",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTguNC4xMA==",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-8.4.10",
+    "object": {
+      "sha": "6adc159923b7b6abbe649949551ec25264c2daf9",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/6adc159923b7b6abbe649949551ec25264c2daf9"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-8.4.11",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTguNC4xMQ==",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-8.4.11",
+    "object": {
+      "sha": "99960bf74fa919347e4f4e3ca47672f333d6e91f",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/99960bf74fa919347e4f4e3ca47672f333d6e91f"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-8.4.13",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTguNC4xMw==",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-8.4.13",
+    "object": {
+      "sha": "8a180268d832300c09a375115dfa0ea77d83f1af",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/8a180268d832300c09a375115dfa0ea77d83f1af"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-8.4.13.1",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTguNC4xMy4x",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-8.4.13.1",
+    "object": {
+      "sha": "14f6f5119f993f74a8514352108d9337182d5be5",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/14f6f5119f993f74a8514352108d9337182d5be5"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-8.4.2",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTguNC4y",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-8.4.2",
+    "object": {
+      "sha": "05e4357f78790766fea8342ecf072645b8310f94",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/05e4357f78790766fea8342ecf072645b8310f94"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-8.4.3",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTguNC4z",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-8.4.3",
+    "object": {
+      "sha": "ee079e5ca930ce5ed0643326abadeed8cd41fffc",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/ee079e5ca930ce5ed0643326abadeed8cd41fffc"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-8.4.4",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTguNC40",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-8.4.4",
+    "object": {
+      "sha": "500c3117e6f638043c4fea8aacf17d63a8d07de6",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/500c3117e6f638043c4fea8aacf17d63a8d07de6"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-8.4.5",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTguNC41",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-8.4.5",
+    "object": {
+      "sha": "c4fab44baa42499d548b898c6fbdd27e72a48009",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/c4fab44baa42499d548b898c6fbdd27e72a48009"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-8.4.6",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTguNC42",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-8.4.6",
+    "object": {
+      "sha": "3f821bcb4ee93cd90c0ffa0f8e17bb9677502acf",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/3f821bcb4ee93cd90c0ffa0f8e17bb9677502acf"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-8.4.7",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTguNC43",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-8.4.7",
+    "object": {
+      "sha": "aa461240270d809bcac336483b886b3d1789d4d9",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/aa461240270d809bcac336483b886b3d1789d4d9"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-8.4.8",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTguNC44",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-8.4.8",
+    "object": {
+      "sha": "0896fcd61dec11a0904166911a0126f59daaa1bf",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/0896fcd61dec11a0904166911a0126f59daaa1bf"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-8.4.9",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTguNC45",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-8.4.9",
+    "object": {
+      "sha": "f9c88132a87a7d9e740e50bce2621999695bd3fe",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/f9c88132a87a7d9e740e50bce2621999695bd3fe"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-9.6.0",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTkuNi4w",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-9.6.0",
+    "object": {
+      "sha": "447eb26e094b444a88c532028647e48228c3c04f",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/447eb26e094b444a88c532028647e48228c3c04f"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-9.6.1",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTkuNi4x",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-9.6.1",
+    "object": {
+      "sha": "33b52d06e0bde839bdaa3826c71b80c124b7f9c3",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/33b52d06e0bde839bdaa3826c71b80c124b7f9c3"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-9.7.0",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTkuNy4w",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-9.7.0",
+    "object": {
+      "sha": "845d525d49c8027a4d0cdcc43372c96ba295c857",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/845d525d49c8027a4d0cdcc43372c96ba295c857"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-9.7.1",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTkuNy4x",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-9.7.1",
+    "object": {
+      "sha": "a26ea1a2109386456db3a11543028ae78a8892c1",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/a26ea1a2109386456db3a11543028ae78a8892c1"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-9.7.2",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTkuNy4y",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-9.7.2",
+    "object": {
+      "sha": "008e09c2834b98143a8c067d4d225c90953050cf",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/008e09c2834b98143a8c067d4d225c90953050cf"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-9.7.4",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTkuNy40",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-9.7.4",
+    "object": {
+      "sha": "780b506e8296a61f2a7067bf2087d32c78e0bb76",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/780b506e8296a61f2a7067bf2087d32c78e0bb76"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-9.7.4.1",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLTkuNy40LjE=",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-9.7.4.1",
+    "object": {
+      "sha": "1da8b0f6775ab4bfcc0112d2b5dba644fa804a6c",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/1da8b0f6775ab4bfcc0112d2b5dba644fa804a6c"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-cluster-26.10.0.1",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLWNsdXN0ZXItMjYuMTAuMC4x",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-cluster-26.10.0.1",
+    "object": {
+      "sha": "4573da3722ad8cb3395b032b06f990226dd2db4d",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/4573da3722ad8cb3395b032b06f990226dd2db4d"
+    }
+  },
+  {
+    "ref": "refs/tags/mysql-cluster-8.4.13",
+    "node_id": "MDM6UmVmMjQ0OTQwMzI6cmVmcy90YWdzL215c3FsLWNsdXN0ZXItOC40LjEz",
+    "url": "https://api.github.com/repos/mysql/mysql-server/git/refs/tags/mysql-cluster-8.4.13",
+    "object": {
+      "sha": "8a180268d832300c09a375115dfa0ea77d83f1af",
+      "type": "commit",
+      "url": "https://api.github.com/repos/mysql/mysql-server/git/commits/8a180268d832300c09a375115dfa0ea77d83f1af"
+    }
+  }
+]

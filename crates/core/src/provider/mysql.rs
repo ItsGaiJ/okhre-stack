@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! MySQL Community Server for Windows, from the list that ships with Ochre
-//! (`mysql.toml`): MySQL's pages refuse clients they do not know. Each build
-//! is checked by its GPG signature and its MD5.
+//! MySQL Community Server for Windows. The versions are the tags of MySQL's
+//! GitHub repository; the ZIPs and their GPG signatures come from MySQL's CDN,
+//! whose pages refuse clients they do not know. How long each line gets fixes
+//! ships with Ochre (`mysql.toml`).
 
 use std::collections::BTreeMap;
 
@@ -10,15 +11,20 @@ use serde::Deserialize;
 
 use super::{
     Artifact, Catalog, Fetched, FileName, Identified, Index, Probe, Provider, ProviderError,
-    Support, ZipLayout, parse_md5,
+    Support, ZipLayout,
 };
 use super::{version_after, version_between};
 use crate::slots::Tool;
 use crate::version::{Slot, Version};
 
-/// The builds Ochre offers, with their MD5 and signature.
-const BUILDS: &str = include_str!("mysql.toml");
-const BUILDS_NAME: &str = "mysql.toml";
+/// Every tag of the server's repository whose name starts with `mysql-`, in
+/// one answer.
+pub const TAGS: &str =
+    "https://api.github.com/repos/mysql/mysql-server/git/matching-refs/tags/mysql-";
+
+/// How long each line gets fixes.
+const LINES: &str = include_str!("mysql.toml");
+const LINES_NAME: &str = "mysql.toml";
 
 /// Where a person downloads MySQL by hand.
 pub const DOWNLOADS: &str = "https://dev.mysql.com/downloads/mysql/?os=3";
@@ -30,65 +36,102 @@ pub fn download_page(slot: Slot) -> String {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Builds {
-    build: Vec<Build>,
+struct Lines {
+    line: Vec<Line>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Build {
-    version: String,
-    support: BuildSupport,
-    size: u64,
-    md5: String,
-    signature: String,
+struct Line {
+    slot: String,
+    support: LineSupport,
 }
 
 #[derive(Deserialize, Clone, Copy)]
 #[serde(rename_all = "snake_case")]
-enum BuildSupport {
+enum LineSupport {
     Lts,
-    Innovation,
     EndOfLife,
 }
 
-fn invalid(detail: &str) -> ProviderError {
-    ProviderError::IndexInvalid {
-        url: BUILDS_NAME.to_owned(),
-        detail: detail.to_owned(),
-    }
+#[derive(Deserialize)]
+struct Ref {
+    #[serde(rename = "ref")]
+    name: String,
 }
 
-fn parse_builds(text: &str) -> Result<Catalog, ProviderError> {
-    let builds: Builds = toml::from_str(text).map_err(|err| invalid(&err.to_string()))?;
-    let mut artifacts = Vec::new();
+fn parse_lines(text: &str) -> Result<BTreeMap<Slot, Support>, ProviderError> {
+    let invalid = |detail: String| ProviderError::IndexInvalid {
+        url: LINES_NAME.to_owned(),
+        detail,
+    };
+    let lines: Lines = toml::from_str(text).map_err(|err| invalid(err.to_string()))?;
     let mut support = BTreeMap::new();
-    for build in builds.build {
-        let version: Version = build
-            .version
+    for line in lines.line {
+        let slot: Slot = line
+            .slot
             .parse()
-            .map_err(|_| invalid(&format!("version {:?}", build.version)))?;
-        let md5 = parse_md5(&build.md5).ok_or_else(|| invalid(&format!("MD5 of {version}")))?;
-        let slot = version.slot();
-        let state = match build.support {
-            BuildSupport::Lts => Support::Active,
-            BuildSupport::Innovation => Support::Innovation,
-            BuildSupport::EndOfLife => Support::EndOfLife {
+            .map_err(|_| invalid(format!("line {:?}", line.slot)))?;
+        let state = match line.support {
+            LineSupport::Lts => Support::Active,
+            LineSupport::EndOfLife => Support::EndOfLife {
                 since: String::new(),
             },
         };
         if support.insert(slot, state).is_some() {
-            return Err(invalid(&format!("line {slot} listed twice")));
+            return Err(invalid(format!("line {slot} listed twice")));
         }
+    }
+    Ok(support)
+}
+
+/// `refs/tags/mysql-8.4.13.1`: a server release. Cluster, labs and
+/// pre-release tags (`mysql-cluster-…`, `mysql-8.4.0-fc40`, `mysql-5.0.2-alpha`)
+/// are not.
+fn release(name: &str) -> Option<Version> {
+    let version = name.strip_prefix("refs/tags/mysql-")?;
+    if !version
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || byte == b'.')
+    {
+        return None;
+    }
+    version.parse().ok()
+}
+
+fn parse_tags(body: &str, known: BTreeMap<Slot, Support>) -> Result<Catalog, ProviderError> {
+    let refs: Vec<Ref> = serde_json::from_str(body).map_err(|err| ProviderError::IndexInvalid {
+        url: TAGS.to_owned(),
+        detail: err.to_string(),
+    })?;
+    let newest_known = known.keys().next_back().copied();
+    let mut support = BTreeMap::new();
+    let mut artifacts = Vec::new();
+    for version in refs.iter().filter_map(|tag| release(&tag.name)) {
+        let slot = version.slot();
+        let state = match known.get(&slot) {
+            Some(state) => state.clone(),
+            None if newest_known.is_none_or(|newest| slot > newest) => Support::Innovation,
+            None => continue,
+        };
+        support.insert(slot, state);
         let file_name = format!("mysql-{version}-winx64.zip");
         artifacts.push(Artifact {
             version,
             url: format!("https://cdn.mysql.com/Downloads/MySQL-{slot}/{file_name}"),
+            moved_to: Some(format!(
+                "https://cdn.mysql.com/archives/mysql-{slot}/{file_name}"
+            )),
             file_name,
             sha256: None,
-            size: Some(build.size),
-            md5: Some(md5),
-            signature: Some(build.signature),
+            size: None,
+            signed: true,
+        });
+    }
+    if artifacts.is_empty() {
+        return Err(ProviderError::IndexInvalid {
+            url: TAGS.to_owned(),
+            detail: "no release tags".to_owned(),
         });
     }
     artifacts.sort_by_key(|artifact| std::cmp::Reverse(artifact.version));
@@ -102,13 +145,22 @@ impl Provider for MysqlProvider {
         Tool::Mysql
     }
 
-    /// Nothing to fetch: the list ships with Ochre.
     fn indexes(&self) -> Vec<Index> {
-        Vec::new()
+        vec![Index {
+            url: TAGS,
+            required: true,
+        }]
     }
 
-    fn list_versions(&self, _index: &[Fetched]) -> Result<Catalog, ProviderError> {
-        parse_builds(BUILDS)
+    fn list_versions(&self, index: &[Fetched]) -> Result<Catalog, ProviderError> {
+        let tags = index
+            .iter()
+            .find(|fetched| fetched.url == TAGS)
+            .ok_or_else(|| ProviderError::IndexInvalid {
+                url: TAGS.to_owned(),
+                detail: "not fetched".to_owned(),
+            })?;
+        parse_tags(&tags.body, parse_lines(LINES)?)
     }
 
     /// The newest LTS line.
@@ -154,7 +206,8 @@ impl Provider for MysqlProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::provider::hex;
+
+    const FIXTURE: &str = include_str!("../../fixtures/mysql/tags.json");
 
     fn v(text: &str) -> Version {
         text.parse().unwrap()
@@ -164,71 +217,110 @@ mod tests {
         text.parse().unwrap()
     }
 
+    fn catalog() -> Catalog {
+        MysqlProvider
+            .list_versions(&[Fetched {
+                url: TAGS.to_owned(),
+                body: FIXTURE.to_owned(),
+            }])
+            .unwrap()
+    }
+
     #[test]
-    fn every_line_is_listed_with_its_support() {
-        let catalog = MysqlProvider.list_versions(&[]).unwrap();
+    fn known_lines_keep_their_support_and_newer_ones_are_innovation() {
+        let catalog = catalog();
         assert_eq!(catalog.support[&slot("26.10")], Support::Innovation);
+        assert_eq!(catalog.support[&slot("26.7")], Support::Innovation);
         assert_eq!(catalog.support[&slot("9.7")], Support::Active);
         assert_eq!(catalog.support[&slot("8.4")], Support::Active);
         assert!(matches!(
             catalog.support[&slot("8.0")],
             Support::EndOfLife { .. }
         ));
+        for gone in ["9.6", "8.1", "5.7", "5.0", "3.23"] {
+            assert!(!catalog.support.contains_key(&slot(gone)), "{gone}");
+        }
         assert_eq!(MysqlProvider.default_slot(&catalog), Some(slot("9.7")));
-        assert!(
-            catalog
-                .artifacts
-                .windows(2)
-                .all(|w| w[0].version > w[1].version)
+    }
+
+    #[test]
+    fn every_release_tag_is_a_signed_build_on_mysqls_cdn() {
+        let catalog = catalog();
+        let versions: Vec<String> = catalog
+            .artifacts
+            .iter()
+            .filter(|artifact| artifact.version.slot() == slot("8.4"))
+            .map(|artifact| artifact.version.to_string())
+            .collect();
+        assert_eq!(
+            versions,
+            [
+                "8.4.13.1", "8.4.13", "8.4.11", "8.4.10", "8.4.9", "8.4.8", "8.4.7", "8.4.6",
+                "8.4.5", "8.4.4", "8.4.3", "8.4.2", "8.4.1", "8.4.0"
+            ]
+        );
+        let lts = catalog.pick(slot("8.4"), None).unwrap();
+        assert_eq!(
+            lts.url,
+            "https://cdn.mysql.com/Downloads/MySQL-8.4/mysql-8.4.13.1-winx64.zip"
+        );
+        assert_eq!(
+            lts.moved_to.as_deref(),
+            Some("https://cdn.mysql.com/archives/mysql-8.4/mysql-8.4.13.1-winx64.zip")
         );
         for artifact in &catalog.artifacts {
-            assert!(artifact.checkable(), "{}", artifact.version);
+            assert!(
+                artifact.signed && artifact.checkable(),
+                "{}",
+                artifact.version
+            );
             assert_eq!(
                 MysqlProvider.file_name(&artifact.file_name),
                 Some(FileName::Version(artifact.version))
-            );
-            assert!(
-                artifact
-                    .signature
-                    .as_deref()
-                    .is_some_and(|text| text.starts_with("-----BEGIN PGP SIGNATURE-----"))
             );
         }
     }
 
     #[test]
-    fn a_build_comes_from_mysqls_cdn_with_its_md5() {
-        let catalog = MysqlProvider.list_versions(&[]).unwrap();
-        let lts = catalog.pick(slot("8.4"), None).unwrap();
-        assert_eq!(lts.version, v("8.4.13.1"));
-        assert_eq!(
-            lts.url,
-            "https://cdn.mysql.com/Downloads/MySQL-8.4/mysql-8.4.13.1-winx64.zip"
-        );
-        assert_eq!(hex(&lts.md5.unwrap()), "d05e97a33b1bb0f49d88f09447bc3f9c");
-        assert_eq!(lts.size, Some(281_355_352));
+    fn only_server_releases_are_versions() {
+        assert_eq!(release("refs/tags/mysql-8.4.13.1"), Some(v("8.4.13.1")));
+        assert_eq!(release("refs/tags/mysql-26.10.0"), Some(v("26.10.0")));
+        for other in [
+            "refs/tags/mysql-cluster-8.4.13",
+            "refs/tags/mysql-8.4.0-fc40",
+            "refs/tags/mysql-8.4.1-labs-mrs8-preview-release",
+            "refs/tags/mysql-5.0.2-alpha",
+            "refs/tags/mysql-3.23.29a-gamma",
+            "refs/heads/mysql-8.4.13",
+        ] {
+            assert_eq!(release(other), None, "{other}");
+        }
     }
 
     #[test]
-    fn a_broken_list_is_refused() {
-        let twice = format!(
-            "{BUILDS}
-{}",
-            &BUILDS[BUILDS.find("[[build]]").unwrap()..]
-        );
+    fn a_broken_answer_or_list_is_refused() {
+        let fetched = |body: &str| {
+            MysqlProvider.list_versions(&[Fetched {
+                url: TAGS.to_owned(),
+                body: body.to_owned(),
+            }])
+        };
         assert!(matches!(
-            parse_builds(&twice),
+            fetched("<html>rate limited</html>"),
             Err(ProviderError::IndexInvalid { .. })
         ));
-        let bad_md5 = BUILDS.replacen("md5 = \"", "md5 = \"x", 1);
-        assert!(parse_builds(&bad_md5).is_err());
-        let unknown = BUILDS.replacen(
-            "support = \"lts\"",
-            "support = \"lts\"
-mirror = 1",
-            1,
-        );
-        assert!(parse_builds(&unknown).is_err());
+        assert!(fetched("[]").is_err());
+        assert!(MysqlProvider.list_versions(&[]).is_err());
+        let twice = format!("{LINES}\n[[line]]\nslot = \"8.4\"\nsupport = \"lts\"\n");
+        assert!(parse_lines(&twice).is_err());
+        assert!(parse_lines(&LINES.replacen("\"lts\"", "\"innovation\"", 1)).is_err());
+    }
+
+    #[test]
+    fn without_a_known_line_every_release_is_innovation() {
+        let catalog = parse_tags(FIXTURE, BTreeMap::new()).unwrap();
+        assert_eq!(catalog.support[&slot("8.0")], Support::Innovation);
+        assert_eq!(catalog.support[&slot("5.7")], Support::Innovation);
     }
 
     #[test]
