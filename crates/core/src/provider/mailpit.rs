@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Mailpit from its GitHub releases. Its index comes in Task 5.
+//! Mailpit from its GitHub releases.
 
 use super::{
     Catalog, Fetched, FileName, Identified, Index, Probe, Provider, ProviderError, ZipLayout,
+    fetched, github,
 };
 use crate::slots::Tool;
+use crate::version::Version;
+
+pub const RELEASES: &str = "https://api.github.com/repos/axllent/mailpit/releases?per_page=100";
 
 pub struct MailpitProvider;
 
@@ -15,11 +19,23 @@ impl Provider for MailpitProvider {
     }
 
     fn indexes(&self) -> Vec<Index> {
-        Vec::new()
+        vec![Index {
+            url: RELEASES,
+            required: true,
+        }]
     }
 
-    fn list_versions(&self, _index: &[Fetched]) -> Result<Catalog, ProviderError> {
-        Ok(Catalog::default())
+    /// No support dates: the publisher gives none.
+    fn list_versions(&self, index: &[Fetched]) -> Result<Catalog, ProviderError> {
+        let text = fetched(index, RELEASES)?;
+        let artifacts = github::releases(RELEASES, text, |tag| {
+            let version: Version = tag.strip_prefix('v')?.parse().ok()?;
+            Some((version, "mailpit-windows-amd64.zip".to_owned()))
+        })?;
+        Ok(Catalog {
+            artifacts,
+            support: Default::default(),
+        })
     }
 
     fn layout(&self) -> ZipLayout {
@@ -80,6 +96,33 @@ mod tests {
             MailpitProvider
                 .identify(&["mailpit.exe compiled".to_owned()])
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn each_release_with_a_digest_and_its_one_zip_name() {
+        let catalog = MailpitProvider
+            .list_versions(&[Fetched {
+                url: RELEASES.to_owned(),
+                body: include_str!("../../fixtures/mailpit/releases.json").to_owned(),
+            }])
+            .unwrap();
+        let versions: Vec<String> = catalog
+            .artifacts
+            .iter()
+            .map(|artifact| artifact.version.to_string())
+            .collect();
+        // v1.13.3 has no digest.
+        assert_eq!(versions, ["1.34.1", "1.34.0", "1.33.1"]);
+        let newest = &catalog.artifacts[0];
+        assert_eq!(newest.file_name, "mailpit-windows-amd64.zip");
+        assert_eq!(
+            crate::provider::sha256_hex(&newest.sha256.unwrap()),
+            "6a562cb4d37d5806fa024e0614de7513e0b132934d47bd9b249bed1ff31eced3"
+        );
+        assert_eq!(
+            MailpitProvider.file_name(&newest.file_name),
+            Some(FileName::Unversioned)
         );
     }
 }

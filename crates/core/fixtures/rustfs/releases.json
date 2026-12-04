@@ -1,0 +1,97 @@
+[
+  {
+    "tag_name": "1.0.7",
+    "draft": false,
+    "prerelease": false,
+    "assets": [
+      {
+        "name": "rustfs-windows-x86_64-latest.zip",
+        "digest": "sha256:d8f58a799836d964bd16440a042028d870130288b7c0c0924471983027d8dce8",
+        "size": 121635959,
+        "browser_download_url": "https://github.com/rustfs/rustfs/releases/download/1.0.7/rustfs-windows-x86_64-latest.zip"
+      },
+      {
+        "name": "rustfs-windows-x86_64-v1.0.7.zip",
+        "digest": "sha256:d8f58a799836d964bd16440a042028d870130288b7c0c0924471983027d8dce8",
+        "size": 121635959,
+        "browser_download_url": "https://github.com/rustfs/rustfs/releases/download/1.0.7/rustfs-windows-x86_64-v1.0.7.zip"
+      }
+    ]
+  },
+  {
+    "tag_name": "1.0.6",
+    "draft": false,
+    "prerelease": false,
+    "assets": [
+      {
+        "name": "rustfs-windows-x86_64-latest.zip",
+        "digest": "sha256:d718157c08ffcbc32e667176f941d6d36b37c7d73335b9f82d4d30a2d5ea5393",
+        "size": 118469926,
+        "browser_download_url": "https://github.com/rustfs/rustfs/releases/download/1.0.6/rustfs-windows-x86_64-latest.zip"
+      },
+      {
+        "name": "rustfs-windows-x86_64-v1.0.6.zip",
+        "digest": "sha256:d718157c08ffcbc32e667176f941d6d36b37c7d73335b9f82d4d30a2d5ea5393",
+        "size": 118469926,
+        "browser_download_url": "https://github.com/rustfs/rustfs/releases/download/1.0.6/rustfs-windows-x86_64-v1.0.6.zip"
+      }
+    ]
+  },
+  {
+    "tag_name": "1.0.5",
+    "draft": false,
+    "prerelease": false,
+    "assets": [
+      {
+        "name": "rustfs-windows-x86_64-latest.zip",
+        "digest": "sha256:4df180336d9774ab63eeb86b99935e697967018962bbba876e67f2932fd05dff",
+        "size": 117223006,
+        "browser_download_url": "https://github.com/rustfs/rustfs/releases/download/1.0.5/rustfs-windows-x86_64-latest.zip"
+      },
+      {
+        "name": "rustfs-windows-x86_64-v1.0.5.zip",
+        "digest": "sha256:4df180336d9774ab63eeb86b99935e697967018962bbba876e67f2932fd05dff",
+        "size": 117223006,
+        "browser_download_url": "https://github.com/rustfs/rustfs/releases/download/1.0.5/rustfs-windows-x86_64-v1.0.5.zip"
+      }
+    ]
+  },
+  {
+    "tag_name": "1.0.0-rc.6",
+    "draft": false,
+    "prerelease": true,
+    "assets": [
+      {
+        "name": "rustfs-windows-x86_64-latest.zip",
+        "digest": "sha256:e9f4ad57ea8596a41d0e5879c565784021663ecca32c40e69527cf575f107f97",
+        "size": 101397387,
+        "browser_download_url": "https://github.com/rustfs/rustfs/releases/download/1.0.0-rc.6/rustfs-windows-x86_64-latest.zip"
+      },
+      {
+        "name": "rustfs-windows-x86_64-v1.0.0-rc.6.zip",
+        "digest": "sha256:e9f4ad57ea8596a41d0e5879c565784021663ecca32c40e69527cf575f107f97",
+        "size": 101397387,
+        "browser_download_url": "https://github.com/rustfs/rustfs/releases/download/1.0.0-rc.6/rustfs-windows-x86_64-v1.0.0-rc.6.zip"
+      }
+    ]
+  },
+  {
+    "tag_name": "1.0.0-rc.5",
+    "draft": false,
+    "prerelease": true,
+    "assets": [
+      {
+        "name": "rustfs-windows-x86_64-latest.zip",
+        "digest": "sha256:f7227cb8d24f74b0dbfd432e594f715db8f98f9edb2b38ae341d36098893ed05",
+        "size": 96911964,
+        "browser_download_url": "https://github.com/rustfs/rustfs/releases/download/1.0.0-rc.5/rustfs-windows-x86_64-latest.zip"
+      },
+      {
+        "name": "rustfs-windows-x86_64-v1.0.0-rc.5.zip",
+        "digest": "sha256:f7227cb8d24f74b0dbfd432e594f715db8f98f9edb2b38ae341d36098893ed05",
+        "size": 96911964,
+        "browser_download_url": "https://github.com/rustfs/rustfs/releases/download/1.0.0-rc.5/rustfs-windows-x86_64-v1.0.0-rc.5.zip"
+      }
+    ]
+  }
+]

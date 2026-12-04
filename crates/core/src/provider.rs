@@ -4,6 +4,7 @@
 //! No network or process code: the agent fetches the indexes and runs the
 //! binaries, and hands the results to a [`Provider`].
 
+pub mod github;
 pub mod mailpit;
 pub mod mysql;
 pub mod nginx;
@@ -241,6 +242,18 @@ pub fn version_after(text: &str, marker: &str) -> Option<Version> {
             .unwrap_or(rest.len());
         rest[..end].trim_end_matches('.').parse().ok()
     })
+}
+
+/// The body of the index fetched from `url`.
+pub fn fetched<'a>(index: &'a [Fetched], url: &str) -> Result<&'a str, ProviderError> {
+    index
+        .iter()
+        .find(|fetched| fetched.url == url)
+        .map(|fetched| fetched.body.as_str())
+        .ok_or_else(|| ProviderError::IndexInvalid {
+            url: url.to_owned(),
+            detail: "not fetched".to_owned(),
+        })
 }
 
 /// `<prefix><version><suffix>`, case as published: `nginx-1.30.8.zip`.

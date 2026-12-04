@@ -5,11 +5,9 @@
 
 use std::collections::BTreeMap;
 
-use serde::Deserialize;
-
 use super::{
     Artifact, Catalog, Fetched, FileName, Identified, Index, Probe, Provider, ProviderError,
-    Support, ZipLayout, parse_sha256, version_between,
+    Support, ZipLayout, github, version_between,
 };
 use crate::slots::Tool;
 use crate::version::{Slot, Version};
@@ -18,25 +16,6 @@ use crate::version::{Slot, Version};
 pub const RELEASES: &str = "https://api.github.com/repos/nginx/nginx/releases?per_page=100";
 
 pub struct NginxProvider;
-
-#[derive(Deserialize)]
-struct Release {
-    tag_name: String,
-    #[serde(default)]
-    draft: bool,
-    #[serde(default)]
-    prerelease: bool,
-    #[serde(default)]
-    assets: Vec<Asset>,
-}
-
-#[derive(Deserialize)]
-struct Asset {
-    name: String,
-    digest: Option<String>,
-    size: Option<u64>,
-    browser_download_url: String,
-}
 
 /// An even minor is a stable branch (1.30), an odd one mainline (1.31).
 pub fn is_stable(slot: Slot) -> bool {
@@ -50,45 +29,13 @@ fn invalid(detail: impl ToString) -> ProviderError {
     }
 }
 
-/// Releases with a `nginx-X.Y.Z.zip` asset of their own version and a
-/// SHA-256 digest; the others cannot be verified and are left out.
+/// Releases with a `nginx-X.Y.Z.zip` asset of their own version (1.29.5
+/// carries 1.29.7's) and a SHA-256 digest; the others cannot be verified.
 fn parse_releases(text: &str) -> Result<Vec<Artifact>, ProviderError> {
-    let releases: Vec<Release> = serde_json::from_str(text).map_err(invalid)?;
-    let mut artifacts = Vec::new();
-    for release in releases {
-        if release.draft || release.prerelease {
-            continue;
-        }
-        let Some(version) = release
-            .tag_name
-            .strip_prefix("release-")
-            .and_then(|text| text.parse::<Version>().ok())
-        else {
-            continue;
-        };
-        // A release may carry another version's zip (1.29.5 has 1.29.7's).
-        let file_name = format!("nginx-{version}.zip");
-        let Some(asset) = release.assets.iter().find(|asset| asset.name == file_name) else {
-            continue;
-        };
-        let Some(digest) = asset.digest.as_deref() else {
-            continue;
-        };
-        let sha256 = digest
-            .strip_prefix("sha256:")
-            .and_then(parse_sha256)
-            .ok_or_else(|| invalid(format!("{file_name}: bad digest")))?;
-        artifacts.push(Artifact {
-            version,
-            url: asset.browser_download_url.clone(),
-            file_name,
-            sha256: Some(sha256),
-            size: asset.size,
-            moved_to: None,
-            signed: false,
-        });
-    }
-    Ok(artifacts)
+    github::releases(RELEASES, text, |tag| {
+        let version: Version = tag.strip_prefix("release-")?.parse().ok()?;
+        Some((version, format!("nginx-{version}.zip")))
+    })
 }
 
 /// Only the newest stable and the newest mainline branch get fixes.
@@ -133,9 +80,7 @@ impl Provider for NginxProvider {
             .find(|fetched| fetched.url == RELEASES)
             .map(|fetched| fetched.body.as_str())
             .ok_or_else(|| invalid("missing"))?;
-        let mut artifacts = parse_releases(text)?;
-        artifacts.sort_by_key(|a| std::cmp::Reverse(a.version));
-        artifacts.dedup_by_key(|artifact| artifact.version);
+        let artifacts = parse_releases(text)?;
         let support = support(&artifacts);
         Ok(Catalog { artifacts, support })
     }

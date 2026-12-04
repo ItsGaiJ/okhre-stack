@@ -1,0 +1,139 @@
+[
+  {
+    "tag_name": "8.12.0",
+    "draft": false,
+    "prerelease": false,
+    "assets": [
+      {
+        "name": "Redis-8.12.0-Windows-x64-cygwin-with-Service.zip",
+        "digest": "sha256:6ff9ebf423b5360350dc9713fe0fa46a0602b2546c7b92562a7d5f18af44e3dd",
+        "size": 23217807,
+        "browser_download_url": "https://github.com/redis-windows/redis-windows/releases/download/8.12.0/Redis-8.12.0-Windows-x64-cygwin-with-Service.zip"
+      },
+      {
+        "name": "Redis-8.12.0-Windows-x64-cygwin.zip",
+        "digest": "sha256:b5f0b8ed60bb98f014e05f25e3b355edb1ee3c60f20c9b476a9d5b6415cdd289",
+        "size": 16804934,
+        "browser_download_url": "https://github.com/redis-windows/redis-windows/releases/download/8.12.0/Redis-8.12.0-Windows-x64-cygwin.zip"
+      },
+      {
+        "name": "Redis-8.12.0-Windows-x64-msys2-with-Service.zip",
+        "digest": "sha256:a93aa37717c65e4b801758dbb430c70c9fec4ab0bdb4878163d844aeb11eb2c7",
+        "size": 22425194,
+        "browser_download_url": "https://github.com/redis-windows/redis-windows/releases/download/8.12.0/Redis-8.12.0-Windows-x64-msys2-with-Service.zip"
+      },
+      {
+        "name": "Redis-8.12.0-Windows-x64-msys2.zip",
+        "digest": "sha256:867e67057399f016ca836379cfffba4f7ba6aeb410227f85c465071235f83140",
+        "size": 16012401,
+        "browser_download_url": "https://github.com/redis-windows/redis-windows/releases/download/8.12.0/Redis-8.12.0-Windows-x64-msys2.zip"
+      }
+    ]
+  },
+  {
+    "tag_name": "8.10.3",
+    "draft": false,
+    "prerelease": false,
+    "assets": [
+      {
+        "name": "Redis-8.10.3-Windows-x64-cygwin-with-Service.zip",
+        "digest": "sha256:b1abde6130ec8c1a60d8ff765aafd9488e902ee7f9f05dc12bffebb9c089a4b5",
+        "size": 21212875,
+        "browser_download_url": "https://github.com/redis-windows/redis-windows/releases/download/8.10.3/Redis-8.10.3-Windows-x64-cygwin-with-Service.zip"
+      },
+      {
+        "name": "Redis-8.10.3-Windows-x64-cygwin.zip",
+        "digest": "sha256:8000848c48668c8cd32f21386ce951d0e02c1aefae39443ab9d3de11ff8ebf9e",
+        "size": 14802029,
+        "browser_download_url": "https://github.com/redis-windows/redis-windows/releases/download/8.10.3/Redis-8.10.3-Windows-x64-cygwin.zip"
+      },
+      {
+        "name": "Redis-8.10.3-Windows-x64-msys2-with-Service.zip",
+        "digest": "sha256:fcfca988bee40378ceb8fbf6f44f0bb5d9ec131bd2599274513e710ca843d659",
+        "size": 20447009,
+        "browser_download_url": "https://github.com/redis-windows/redis-windows/releases/download/8.10.3/Redis-8.10.3-Windows-x64-msys2-with-Service.zip"
+      },
+      {
+        "name": "Redis-8.10.3-Windows-x64-msys2.zip",
+        "digest": "sha256:af16df340525b431e9ec8dabfd625d5e7a233f82805b5418819904ea909c447f",
+        "size": 14036243,
+        "browser_download_url": "https://github.com/redis-windows/redis-windows/releases/download/8.10.3/Redis-8.10.3-Windows-x64-msys2.zip"
+      }
+    ]
+  },
+  {
+    "tag_name": "8.10.2",
+    "draft": false,
+    "prerelease": false,
+    "assets": [
+      {
+        "name": "Redis-8.10.2-Windows-x64-cygwin-with-Service.zip",
+        "digest": "sha256:c9e9d4dc5347620f7514fce4f2999802f1f984f9788c5fac1a2710295d8f86c4",
+        "size": 21199405,
+        "browser_download_url": "https://github.com/redis-windows/redis-windows/releases/download/8.10.2/Redis-8.10.2-Windows-x64-cygwin-with-Service.zip"
+      },
+      {
+        "name": "Redis-8.10.2-Windows-x64-cygwin.zip",
+        "digest": "sha256:6de5cc7f5adbf97b5928b13766383d4ad424626ef3d8b313ffff12d820ec6fc1",
+        "size": 14790472,
+        "browser_download_url": "https://github.com/redis-windows/redis-windows/releases/download/8.10.2/Redis-8.10.2-Windows-x64-cygwin.zip"
+      },
+      {
+        "name": "Redis-8.10.2-Windows-x64-msys2-with-Service.zip",
+        "digest": "sha256:aa43edcf35773607a29d3d5a9f6fd6825d2c8177e6e83ca91f91866a9329da27",
+        "size": 20347510,
+        "browser_download_url": "https://github.com/redis-windows/redis-windows/releases/download/8.10.2/Redis-8.10.2-Windows-x64-msys2-with-Service.zip"
+      },
+      {
+        "name": "Redis-8.10.2-Windows-x64-msys2.zip",
+        "digest": "sha256:7c8cebd50347eaa1d9e784da842ed47a4f33394637835531d6614777b950ee85",
+        "size": 13938657,
+        "browser_download_url": "https://github.com/redis-windows/redis-windows/releases/download/8.10.2/Redis-8.10.2-Windows-x64-msys2.zip"
+      }
+    ]
+  },
+  {
+    "tag_name": "7.4.2",
+    "draft": false,
+    "prerelease": false,
+    "assets": [
+      {
+        "name": "Redis-7.4.2-Windows-x64-cygwin-with-Service.zip",
+        "digest": null,
+        "size": 15929301,
+        "browser_download_url": "https://github.com/redis-windows/redis-windows/releases/download/7.4.2/Redis-7.4.2-Windows-x64-cygwin-with-Service.zip"
+      },
+      {
+        "name": "Redis-7.4.2-Windows-x64-cygwin.zip",
+        "digest": null,
+        "size": 9966873,
+        "browser_download_url": "https://github.com/redis-windows/redis-windows/releases/download/7.4.2/Redis-7.4.2-Windows-x64-cygwin.zip"
+      },
+      {
+        "name": "Redis-7.4.2-Windows-x64-msys2-with-Service.zip",
+        "digest": null,
+        "size": 16224703,
+        "browser_download_url": "https://github.com/redis-windows/redis-windows/releases/download/7.4.2/Redis-7.4.2-Windows-x64-msys2-with-Service.zip"
+      },
+      {
+        "name": "Redis-7.4.2-Windows-x64-msys2.zip",
+        "digest": null,
+        "size": 10262307,
+        "browser_download_url": "https://github.com/redis-windows/redis-windows/releases/download/7.4.2/Redis-7.4.2-Windows-x64-msys2.zip"
+      }
+    ]
+  },
+  {
+    "tag_name": "5.0.7",
+    "draft": false,
+    "prerelease": false,
+    "assets": [
+      {
+        "name": "Redis-5.0.7-Windows-x64.tar.gz",
+        "digest": null,
+        "size": 8723636,
+        "browser_download_url": "https://github.com/redis-windows/redis-windows/releases/download/5.0.7/Redis-5.0.7-Windows-x64.tar.gz"
+      }
+    ]
+  }
+]

@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! RustFS (S3-compatible storage) from its GitHub releases. Its index comes
-//! in Task 5.
+//! RustFS (S3-compatible storage) from its GitHub releases; its many
+//! pre-releases are left out.
 
 use super::{
     Catalog, Fetched, FileName, Identified, Index, Probe, Provider, ProviderError, ZipLayout,
+    fetched, github,
 };
 use super::{version_after, version_between};
 use crate::slots::Tool;
+use crate::version::Version;
+
+pub const RELEASES: &str = "https://api.github.com/repos/rustfs/rustfs/releases?per_page=100";
 
 pub struct RustfsProvider;
 
@@ -17,11 +21,23 @@ impl Provider for RustfsProvider {
     }
 
     fn indexes(&self) -> Vec<Index> {
-        Vec::new()
+        vec![Index {
+            url: RELEASES,
+            required: true,
+        }]
     }
 
-    fn list_versions(&self, _index: &[Fetched]) -> Result<Catalog, ProviderError> {
-        Ok(Catalog::default())
+    /// No support dates: the publisher gives none.
+    fn list_versions(&self, index: &[Fetched]) -> Result<Catalog, ProviderError> {
+        let text = fetched(index, RELEASES)?;
+        let artifacts = github::releases(RELEASES, text, |tag| {
+            let version: Version = tag.parse().ok()?;
+            Some((version, format!("rustfs-windows-x86_64-v{version}.zip")))
+        })?;
+        Ok(Catalog {
+            artifacts,
+            support: Default::default(),
+        })
     }
 
     fn layout(&self) -> ZipLayout {
@@ -72,5 +88,27 @@ mod tests {
             .identify(&["rustfs 1.0.7\n".to_owned()])
             .unwrap();
         assert_eq!(found.version, "1.0.7".parse().unwrap());
+    }
+
+    #[test]
+    fn releases_only_not_their_pre_releases_or_latest_copy() {
+        let catalog = RustfsProvider
+            .list_versions(&[Fetched {
+                url: RELEASES.to_owned(),
+                body: include_str!("../../fixtures/rustfs/releases.json").to_owned(),
+            }])
+            .unwrap();
+        let versions: Vec<String> = catalog
+            .artifacts
+            .iter()
+            .map(|artifact| artifact.version.to_string())
+            .collect();
+        assert_eq!(versions, ["1.0.7", "1.0.6", "1.0.5"]);
+        let newest = &catalog.artifacts[0];
+        assert_eq!(newest.file_name, "rustfs-windows-x86_64-v1.0.7.zip");
+        assert_eq!(
+            crate::provider::sha256_hex(&newest.sha256.unwrap()),
+            "d8f58a799836d964bd16440a042028d870130288b7c0c0924471983027d8dce8"
+        );
     }
 }
