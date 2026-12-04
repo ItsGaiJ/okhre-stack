@@ -4,8 +4,8 @@ A native, open-source local development environment for Windows (PHP, nginx, MyS
 Redis, Mailpit, RustFS), written in Rust with a Slint GUI. No Electron, no Windows
 services, no admin rights for daily use.
 
-Status: **Phase 2** in progress (the FastCGI dispatcher for PHP and the framework the
-other services run in are done; MySQL, Redis, Mailpit, RustFS and Xdebug come next). Phases 0 (technical spikes) and 1 (downloads, projects, local domains
+Status: **Phase 2** in progress (the FastCGI dispatcher for PHP, the framework the
+other services run in, and MySQL are done; Redis, Mailpit, RustFS and Xdebug come next). Phases 0 (technical spikes) and 1 (downloads, projects, local domains
 with HTTPS) are done. Not ready for others to use yet.
 
 What works today:
@@ -24,6 +24,10 @@ What works today:
   GitHub releases (`ochre nginx install`), checked against the published SHA-256, updated
   with an automatic rollback when the new build does not start, and builds placed by hand
   under `bin\php\` or `bin\nginx\` picked up as they are.
+- MySQL (`ochre mysql install 8.4`): each line's current build, checked against MySQL's
+  own GPG signature and MD5, its data folder set up at the first start, and a copy of
+  the data made before every update so a rollback puts it back. `ochre db create shop`
+  and `ochre db env shop` give a project its database and its `.env` lines.
 - Projects: `ochre project add <folder>` guesses the preset (Laravel, Symfony, WordPress,
   plain PHP or static), the PHP version and a `.test` domain, and serves the folder on its
   own `http://localhost:<port>`. A PHP version runs only while an enabled project uses it.
@@ -44,7 +48,7 @@ What works today:
   to start the agent. Sidebar or top bar, English
   and French, light and dark.
 
-Not there yet: MySQL and the other services, the tray icon.
+Not there yet: Redis, Mailpit, RustFS, Xdebug, MySQL in the window, the tray icon.
 
 ## Requirements
 
@@ -168,6 +172,41 @@ To remove every trace: `ochre hosts clear` (removes the block), `ochre tls untru
 (removes every CA Ochre made from the store, and works without the agent), `ochre gui
 reset` (removes the window's settings), then delete the root folder.
 
+## MySQL
+
+```powershell
+ochre mysql install 8.4    # without a version: the newest LTS line
+ochre start mysql-8.4      # or run = true under [mysql."8.4"] in etc\app.toml
+ochre db create shop
+ochre db env shop          # the DB_* lines for a Laravel .env
+```
+
+Each line (`8.4`, `9.7`, `26.10`) is a slot with its own port (15306 for the first) and
+data folder, `data\mysql\8.4\`. MySQL's web pages refuse programs they do not know, so
+Ochre carries its own list of each line's current build
+(`crates/core/src/provider/mysql.toml`) and downloads it from `cdn.mysql.com`. Every
+build is checked against the GPG signature MySQL publishes for it, with MySQL's key
+built into the agent, and against its MD5; a build that fails either is deleted and
+nothing is installed. A version not in the list installs from its zip:
+`ochre mysql install --file mysql-8.4.11-winx64.zip`, with the `.asc` from its
+*Signature* link saved next to it as `mysql-8.4.11-winx64.zip.asc`.
+
+At the first start, Ochre writes `etc\mysql\8.4\my.ini` (once; yours to edit) and
+`conf.d\00-ochre.cnf` (port, `bind-address = 127.0.0.1`, X Protocol off, folders;
+rewritten at every start), then initialises the data folder: `root` has no password and
+can connect over TCP (`root@127.0.0.1`), as a project does. MySQL's own log is
+`logs\mysql-8.4-error.log`, which `ochre logs mysql-8.4` follows.
+
+An update first checks that the drive has room for a copy of the data (its size plus
+10%), stops MySQL and copies `data\mysql\8.4\` to `data\mysql\8.4.before-<version>\`,
+then starts the new build, which upgrades the data (this can take minutes). When it does
+not start, the copy is put back and the old build runs again; the data of the failed
+start is kept in `8.4.failed-<version>\`. `ochre mysql rollback 8.4` stops MySQL, puts
+the copy back and starts the previous build; the data written since the update is kept
+in `8.4.after-<version>\`. Ochre never deletes these folders on its own, except the
+`before-` copy once its rollback is gone; `ochre mysql remove 8.4 --delete-data`
+deletes them all with the data.
+
 ## Using it
 
 ```powershell
@@ -206,6 +245,10 @@ cargo build --workspace
 | `ochre php remove <8.4>` | Uninstalls a version no enabled project uses; folders placed by hand are left on disk. |
 | `ochre nginx list \| available \| install [--file <zip>] \| update \| rollback \| remove` | The same for nginx, from its GitHub releases. Slots are nginx's branches: 1.30 stable (even), 1.31 mainline (odd). `install` without a version takes the newest stable; older branches get a warning. `list` marks the version that runs as `(in use)`. |
 | `ochre nginx use <slot> [--json]` | One nginx serves every project: this sets `[nginx] slot` in `etc\app.toml` (comments kept) and restarts nginx from that version. Removing that version clears the setting. |
+| `ochre mysql list \| available \| install [--file <zip>] \| update \| rollback \| remove` | The same for MySQL, from the list built into Ochre; see [MySQL](#mysql). Innovation lines and 8.0 get a warning. `remove --delete-data` asks for the version to be typed and also deletes the copies updates left. |
+| `ochre db list \| create \| drop [--mysql 8.4] <name>` | A MySQL version's databases (the only installed one when `--mysql` is left out). Names are `a-z`, `0-9` and `_`. `drop` asks for the name to be typed. MySQL must be running. |
+| `ochre db env <name> [--mysql 8.4]` | Prints the `DB_*` lines a Laravel `.env` needs for that database. |
+| `ochre db open <name> [--with heidisql\|dbeaver\|tableplus]` | Opens the database in HeidiSQL or DBeaver, connected; TablePlus has no way to be told, so it only starts. |
 | `ochre rescan [--json]` | Registers builds copied into `bin\php\` or `bin\nginx\` by hand. |
 | `ochre gui reset` | Deletes the window's settings (`%APPDATA%\Ochre Stack\gui.toml`); the window opens with the defaults. Works without the agent. |
 
@@ -275,6 +318,10 @@ Mailpit, so no other agent may be running:
 cargo build -p ochre-agent --example fake_mailpit
 cargo test -p ochre-agent --test services -- --ignored
 ```
+
+MySQL's list (`crates/core/src/provider/mysql.toml`) is updated by hand when MySQL
+releases; its header says where each value comes from. A test checks that every
+signature in it was made by MySQL's key.
 
 | Crate | Role |
 | --- | --- |
