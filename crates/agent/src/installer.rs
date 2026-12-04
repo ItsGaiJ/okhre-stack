@@ -39,7 +39,10 @@ use crate::state::{StateSender, StateUpdate};
 use crate::supervisor::Supervisor;
 use crate::{ports, setup};
 
-const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+/// A fresh build's first run can wait while Windows scans it.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a probe killed after its timeout may take to let go of its files.
+const PROBE_EXIT_WAIT: Duration = Duration::from_secs(10);
 
 /// The installed slots, shared by the supervisor and the installer. Every
 /// change is written to `run/state.json`.
@@ -288,13 +291,29 @@ async fn identify(
         let args: Vec<String> = probe.args.iter().map(|arg| (*arg).to_owned()).collect();
         let mut command = spawner.command(&exe, &args, folder);
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
-        let output = tokio::time::timeout(PROBE_TIMEOUT, command.output())
-            .await
-            .map_err(|_| AgentError::BinaryNotIdentified {
-                folder: folder.display().to_string(),
-                detail: format!("{} did not exit", exe.display()),
-            })?
+        let child = command
+            .spawn()
             .with_context(|| format!("cannot run {}", exe.display()))?;
+        let watch = child.id().and_then(|pid| {
+            ochre_platform::launch::ProcessWatch::open(pid)
+                .ok()
+                .flatten()
+        });
+        let output = match tokio::time::timeout(PROBE_TIMEOUT, child.wait_with_output()).await {
+            Ok(output) => output.with_context(|| format!("cannot run {}", exe.display()))?,
+            Err(_) => {
+                // Dropping the child killed it; its files stay held until it
+                // has exited, and the caller deletes the folder next.
+                if let Some(watch) = watch {
+                    let _ = tokio::task::spawn_blocking(move || watch.wait(PROBE_EXIT_WAIT)).await;
+                }
+                return Err(AgentError::BinaryNotIdentified {
+                    folder: folder.display().to_string(),
+                    detail: format!("{} did not exit", exe.display()),
+                }
+                .into());
+            }
+        };
         if let Some(code) = output.status.code()
             && spawner.platform.is_missing_dll_exit(code)
         {
@@ -1296,7 +1315,8 @@ impl Installer {
         let (version, identified) = match placed {
             Ok(placed) => placed,
             Err(err) => {
-                let _ = std::fs::remove_dir_all(&target);
+                let target = target.clone();
+                let _ = tokio::task::spawn_blocking(move || remove_retrying(&target)).await;
                 return Err(err);
             }
         };
@@ -1431,6 +1451,20 @@ fn slot_info(
         selected: selected(config, slots, key),
         pool: (key.tool == Tool::Php).then(|| pool_settings(config.php_settings(key.slot))),
         warnings: support_warning(key.slot, support).into_iter().collect(),
+    }
+}
+
+/// Deletes a folder a process just let go of, or a scanner still reads.
+/// Blocking.
+fn remove_retrying(dir: &Path) {
+    for _ in 0..20 {
+        match remove_if_present(dir) {
+            Ok(()) => return,
+            Err(_) => std::thread::sleep(Duration::from_millis(250)),
+        }
+    }
+    if let Err(err) = remove_if_present(dir) {
+        tracing::warn!(%err, "cannot delete a failed build's folder");
     }
 }
 
