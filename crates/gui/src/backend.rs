@@ -4,31 +4,42 @@
 //! what changed to the window. It never touches Slint types itself; see
 //! `view` for that.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
+use ochre_core::connection;
 use ochre_core::layout::{Layout, agent_root};
 use ochre_proto::client::{Caller, Client, ClientError};
 use ochre_proto::{
-    Available, Call, ErrorBody, ErrorCode, Event, Hello, HostsStatus, LogLines, LogsTail,
-    NginxSelected, NginxUse, PROTOCOL_VERSION, ProjectId, ProjectInfo, ProjectRecord, Rescanned,
-    ServiceStatus, SlotInstall, SlotInstalled, SlotList, SlotParams, SlotRolledBack, SlotUpdated,
-    Subscribe, Target, TlsStatus, Tool, ToolParams, Topic, Warning, WarningCode,
+    Available, Call, Databases, DbName, DbSlot, ErrorBody, ErrorCode, Event, Hello, HostsStatus,
+    LogLines, LogsTail, NginxSelected, NginxUse, PROTOCOL_VERSION, PhpSetPool, PhpXdebug,
+    PoolSettings, ProjectId, ProjectInfo, ProjectRecord, Rescanned, ServiceSetRun, ServiceStatus,
+    SlotInstall, SlotInstalled, SlotList, SlotParams, SlotRemoved, SlotRolledBack, SlotUpdated,
+    Subscribe, Target, TlsStatus, Tool, ToolParams, Topic, Warning, WarningCode, XdebugSet,
 };
 use serde_json::{Map, Value};
 use tokio::sync::mpsc;
 
 use crate::form::{self, FormData};
 use crate::notices::{self, Facts, RolledBack};
-use crate::state::{State, without_stamp};
+use crate::state::{GroupView, State, without_stamp};
 use crate::view::{Connection, NoticeView, TaskView, Ui, tool_title};
-use crate::{sites, versions};
+use crate::{databases, sites, versions};
 
 const AGENT_EXE: &str = "ochre-agent.exe";
 const HELPER_EXE: &str = "ochre-helper.exe";
 const RETRY: Duration = Duration::from_secs(2);
 const START_TIMEOUT: Duration = Duration::from_secs(30);
+/// The Versions page's order.
+const TOOLS: [Tool; 6] = [
+    Tool::Php,
+    Tool::Nginx,
+    Tool::Mysql,
+    Tool::Redis,
+    Tool::Mailpit,
+    Tool::Rustfs,
+];
 
 #[derive(Debug, Clone, Copy)]
 pub enum Action {
@@ -85,8 +96,57 @@ pub enum UiCommand {
     RemoveSlot {
         tool: Tool,
         slot: String,
+        delete_data: bool,
     },
     UseNginx(String),
+    /// Opens the file picker, then installs the zip chosen.
+    InstallFile {
+        tool: Tool,
+        title: String,
+    },
+    KeepRunning {
+        slot: String,
+        on: bool,
+    },
+    Xdebug {
+        slot: String,
+        on: bool,
+        unverified: bool,
+    },
+    /// A PHP version's processes, as typed.
+    SavePool {
+        slot: String,
+        min: String,
+        max: String,
+        idle: String,
+    },
+    /// The run switch of a MySQL, Redis, Mailpit or RustFS row; an empty
+    /// slot for Mailpit and RustFS.
+    SetRun {
+        tool: Tool,
+        slot: String,
+        on: bool,
+    },
+    /// How to connect to a service; MySQL's with `database` filled in.
+    ShowConnection {
+        tool: Tool,
+        slot: String,
+        database: String,
+    },
+    OpenDatabases(String),
+    CreateDatabase {
+        slot: String,
+        name: String,
+    },
+    DropDatabase {
+        slot: String,
+        name: String,
+    },
+    OpenDatabase {
+        client: String,
+        slot: String,
+        name: String,
+    },
     /// Work that ran off the loop and came back.
     Done(Done),
 }
@@ -104,6 +164,18 @@ pub enum Done {
     TaskEnded(Option<NoticeView>),
     /// The hosts file or the certificate store changed.
     SystemChanged,
+    FilePicked {
+        tool: Tool,
+        path: PathBuf,
+    },
+    /// A setting of an installed version changed; what to say about it.
+    Changed(Option<NoticeView>),
+    /// The databases panel's list, and the clients found to open them in.
+    Databases(Box<Databases>, Vec<String>),
+    /// A database was created or dropped: the list is read again.
+    DatabasesChanged(String),
+    /// The agent answered a run switch.
+    RunSet(Tool, String),
 }
 
 pub fn spawn(ui: Ui) -> anyhow::Result<mpsc::UnboundedSender<UiCommand>> {
@@ -132,15 +204,21 @@ struct AgentView {
     projects: Vec<ProjectInfo>,
     hosts: Option<HostsStatus>,
     tls: Option<TlsStatus>,
-    php: Option<SlotList>,
-    nginx: Option<SlotList>,
+    lists: BTreeMap<Tool, SlotList>,
     available: HashMap<Tool, Available>,
+    /// The tools *Check for new versions* still waits for.
+    checking: BTreeSet<Tool>,
+    /// The databases panel's MySQL version, from its last list.
+    databases: Option<Databases>,
     rolled_back: Option<RolledBack>,
     dismissed: Vec<NoticeView>,
     /// The saved record of the site being edited.
     editing: Option<ProjectRecord>,
     task: Option<TaskView>,
     offers: Option<Tool>,
+    /// Run switches the agent has not answered yet: they show as flipped,
+    /// as the agent may first finish other work.
+    switching: BTreeMap<(Tool, String), bool>,
 }
 
 struct Backend {
@@ -269,6 +347,10 @@ impl Backend {
                 self.refresh_projects(caller).await;
             }
             Event::SlotChanged { .. } | Event::SlotUpdated { .. } => {
+                // A removed slot's service is gone by now, and no event says so.
+                if let Err(err) = self.refresh(caller).await {
+                    self.ui.notice(notice(&err));
+                }
                 self.refresh_slots(caller).await;
                 self.refresh_projects(caller).await;
             }
@@ -380,8 +462,21 @@ impl Backend {
                 self.push_status_notice();
             }
             UiCommand::CheckUpdates => {
+                let installed: BTreeSet<Tool> = self
+                    .agent
+                    .lists
+                    .iter()
+                    .filter(|(_, list)| !list.slots.is_empty())
+                    .map(|(tool, _)| *tool)
+                    .collect();
+                if installed.is_empty() {
+                    let nothing = NoticeView::new("nothing_installed", "", "");
+                    self.ui.versions_result(Some(nothing));
+                    return;
+                }
                 self.start_task("checking", String::new());
-                for tool in [Tool::Php, Tool::Nginx] {
+                self.agent.checking.clone_from(&installed);
+                for tool in installed {
                     self.fetch_available(caller, tool);
                 }
             }
@@ -396,15 +491,22 @@ impl Backend {
                 version,
                 unverified,
             } => {
-                self.start_task("installing", tool_title(tool, &version));
+                let title = tool_title(tool, &version);
+                self.start_task("installing", title.clone());
                 let call = Call::SlotInstall(SlotInstall {
                     tool,
-                    version: Some(version),
+                    version: Some(version.clone()),
                     file: None,
                     unverified,
                 });
-                self.spawn_task(caller, call, installed_result);
+                let ask = Unverified {
+                    title,
+                    tool: view_tool(tool),
+                    target: version,
+                };
+                self.spawn_task_asking(caller, call, installed_result, Some(ask));
             }
+            UiCommand::InstallFile { tool, title } => self.pick_file(tool, title),
             UiCommand::UpdateSlot { tool, slot } => {
                 self.start_task("updating", tool_title(tool, &slot));
                 let call = Call::SlotUpdate(SlotParams {
@@ -425,17 +527,34 @@ impl Backend {
                 });
                 self.spawn_task(caller, call, rolled_back_result);
             }
-            UiCommand::RemoveSlot { tool, slot } => {
+            UiCommand::RemoveSlot {
+                tool,
+                slot,
+                delete_data,
+            } => {
                 let title = tool_title(tool, &slot);
                 self.start_task("removing", title.clone());
                 let call = Call::SlotRemove(SlotParams {
                     tool,
                     slot,
                     unverified: false,
-                    delete_data: false,
+                    delete_data,
                 });
-                self.spawn_task(caller, call, move |_| {
-                    Some(NoticeView::new("slot_removed", &title, ""))
+                self.spawn_task(caller, call, move |value| {
+                    let kept = parse::<SlotRemoved>(value).ok().and_then(|removed| {
+                        removed
+                            .warnings
+                            .into_iter()
+                            .find(|warning| warning.code == WarningCode::DataKept)
+                    });
+                    Some(match kept {
+                        Some(warning) => NoticeView::new(
+                            "slot_removed_data_kept",
+                            &title,
+                            &param_text(&warning.params, "path"),
+                        ),
+                        None => NoticeView::new("slot_removed", &title, ""),
+                    })
                 });
             }
             UiCommand::UseNginx(slot) => {
@@ -445,6 +564,80 @@ impl Backend {
                     let selected: NginxSelected = parse(value).ok()?;
                     Some(NoticeView::new("nginx_selected", &selected.slot, ""))
                 });
+            }
+            UiCommand::KeepRunning { slot, on } => {
+                let title = tool_title(Tool::Php, &slot);
+                let call = Call::PhpSetPool(PhpSetPool {
+                    slot,
+                    min: None,
+                    max: None,
+                    idle: None,
+                    run: Some(on),
+                });
+                let code = if on {
+                    "keep_running_on"
+                } else {
+                    "keep_running_off"
+                };
+                self.spawn_change(caller, call, move |_| {
+                    Some(NoticeView::new(code, &title, ""))
+                });
+            }
+            UiCommand::Xdebug {
+                slot,
+                on,
+                unverified,
+            } => self.set_xdebug(caller, slot, on, unverified),
+            UiCommand::SavePool {
+                slot,
+                min,
+                max,
+                idle,
+            } => self.save_pool(caller, slot, &min, &max, &idle),
+            UiCommand::SetRun { tool, slot, on } => {
+                self.agent.switching.insert((tool, slot.clone()), on);
+                self.push_services();
+                let call = Call::ServiceSetRun(ServiceSetRun {
+                    tool,
+                    slot: (!slot.is_empty()).then(|| slot.clone()),
+                    run: on,
+                });
+                self.spawn_call(caller, call, Some(Done::RunSet(tool, slot)));
+            }
+            UiCommand::ShowConnection {
+                tool,
+                slot,
+                database,
+            } => self.show_connection(tool, slot, &database),
+            UiCommand::OpenDatabases(slot) => {
+                self.ui
+                    .open_databases(tool_title(Tool::Mysql, &slot), slot.clone());
+                self.list_databases(caller, slot);
+            }
+            UiCommand::CreateDatabase { slot, name } => {
+                let call = Call::DbCreate(DbName {
+                    slot: Some(slot.clone()),
+                    name,
+                });
+                self.spawn_db_change(caller, call, slot);
+            }
+            UiCommand::DropDatabase { slot, name } => {
+                let call = Call::DbDrop(DbName {
+                    slot: Some(slot.clone()),
+                    name,
+                });
+                self.spawn_db_change(caller, call, slot);
+            }
+            UiCommand::OpenDatabase { client, slot, name } => {
+                let port = self
+                    .agent
+                    .databases
+                    .as_ref()
+                    .filter(|databases| databases.slot == slot)
+                    .map(|databases| databases.port);
+                if let Some(port) = port {
+                    self.open_database(&client, port, name);
+                }
             }
             UiCommand::Done(done) => self.on_done(done, caller).await,
         }
@@ -500,15 +693,17 @@ impl Backend {
             }
             Done::Available(tool, available) => {
                 self.agent.available.insert(tool, *available);
+                self.agent.checking.remove(&tool);
                 let code = self.agent.task.as_ref().map(|task| task.code);
-                let both = self.agent.available.contains_key(&Tool::Php)
-                    && self.agent.available.contains_key(&Tool::Nginx);
                 if code == Some("loading_offers") {
                     self.end_task();
-                } else if code == Some("checking") && both {
+                } else if code == Some("checking") && self.agent.checking.is_empty() {
                     self.end_task();
-                    let (php, nginx) = self.slot_rows();
-                    let rows: Vec<_> = php.into_iter().chain(nginx).collect();
+                    let rows: Vec<_> = self
+                        .sections()
+                        .into_iter()
+                        .flat_map(|(_, rows)| rows)
+                        .collect();
                     let (code, first) = versions::check_outcome(&rows);
                     self.ui
                         .versions_result(Some(NoticeView::new(code, &first, "")));
@@ -522,6 +717,35 @@ impl Backend {
                 self.ui.versions_result(result);
             }
             Done::SystemChanged => self.refresh_projects(caller).await,
+            Done::FilePicked { tool, path } => {
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                self.start_task("installing", name);
+                let call = Call::SlotInstall(SlotInstall {
+                    tool,
+                    version: None,
+                    file: Some(path.to_string_lossy().into_owned()),
+                    unverified: false,
+                });
+                self.spawn_task(caller, call, installed_result);
+            }
+            Done::Changed(result) => {
+                self.refresh_slots(caller).await;
+                if result.is_some() {
+                    self.ui.versions_result(result);
+                }
+            }
+            Done::Databases(databases, clients) => {
+                self.ui.databases(databases.databases.clone(), clients);
+                self.agent.databases = Some(*databases);
+            }
+            Done::DatabasesChanged(slot) => self.list_databases(caller, slot),
+            Done::RunSet(tool, slot) => {
+                self.agent.switching.remove(&(tool, slot));
+                self.push_services();
+            }
         }
     }
 
@@ -559,6 +783,199 @@ impl Backend {
                 }
             };
             let _ = back.send(UiCommand::Done(Done::TaskEnded(result)));
+        });
+    }
+
+    /// As [`Backend::spawn_task`]; a refusal for want of a checksum or a
+    /// signature becomes a question that retries as unverified.
+    fn spawn_task_asking<F>(&self, caller: &Caller, call: Call, outcome: F, ask: Option<Unverified>)
+    where
+        F: FnOnce(Value) -> Option<NoticeView> + Send + 'static,
+    {
+        let caller = caller.clone();
+        let ui = self.ui.clone();
+        let back = self.back.clone();
+        tokio::spawn(async move {
+            let result = match caller.call(call).await {
+                Ok(value) => outcome(value),
+                Err(ClientError::Agent(body))
+                    if let Some(ask) = ask
+                        && let Some(code) = unverified_question(body.code) =>
+                {
+                    ui.ask_about(code, ask.title, ask.tool, ask.target);
+                    None
+                }
+                Err(err) => {
+                    ui.notice(notice(&err));
+                    None
+                }
+            };
+            let _ = back.send(UiCommand::Done(Done::TaskEnded(result)));
+        });
+    }
+
+    /// Runs a call that changes an installed version's settings, not a
+    /// task: the page stays usable meanwhile.
+    fn spawn_change<F>(&self, caller: &Caller, call: Call, outcome: F)
+    where
+        F: FnOnce(Value) -> Option<NoticeView> + Send + 'static,
+    {
+        let caller = caller.clone();
+        let ui = self.ui.clone();
+        let back = self.back.clone();
+        tokio::spawn(async move {
+            let result = match caller.call(call).await {
+                Ok(value) => outcome(value),
+                Err(err) => {
+                    ui.notice(notice(&err));
+                    None
+                }
+            };
+            let _ = back.send(UiCommand::Done(Done::Changed(result)));
+        });
+    }
+
+    /// On can download Xdebug, so it shows as a task.
+    fn set_xdebug(&mut self, caller: &Caller, slot: String, on: bool, unverified: bool) {
+        let title = tool_title(Tool::Php, &slot);
+        let call = Call::PhpXdebug(PhpXdebug {
+            slot: slot.clone(),
+            enabled: on,
+            unverified,
+        });
+        let outcome = {
+            let title = title.clone();
+            move |value| {
+                let set: XdebugSet = parse(value).ok()?;
+                Some(match set.version {
+                    Some(version) if set.enabled => NoticeView::new("xdebug_on", &title, &version),
+                    _ => NoticeView::new("xdebug_off", &title, ""),
+                })
+            }
+        };
+        if !on {
+            self.spawn_change(caller, call, outcome);
+            return;
+        }
+        self.start_task("xdebug", title.clone());
+        let ask = Unverified {
+            title,
+            tool: String::new(),
+            target: slot,
+        };
+        let caller = caller.clone();
+        let ui = self.ui.clone();
+        let back = self.back.clone();
+        tokio::spawn(async move {
+            let result = match caller.call(call).await {
+                Ok(value) => outcome(value),
+                Err(ClientError::Agent(body)) if body.code == ErrorCode::ChecksumUnavailable => {
+                    ui.ask_about("xdebug_unverified", ask.title, ask.tool, ask.target);
+                    None
+                }
+                Err(err) => {
+                    ui.notice(notice(&err));
+                    None
+                }
+            };
+            let _ = back.send(UiCommand::Done(Done::TaskEnded(result)));
+        });
+    }
+
+    fn save_pool(&self, caller: &Caller, slot: String, min: &str, max: &str, idle: &str) {
+        let Some((min, max, idle)) = versions::pool_numbers(min, max, idle) else {
+            self.ui
+                .panel_notice(NoticeView::new("pool_number_invalid", "", ""));
+            return;
+        };
+        let title = tool_title(Tool::Php, &slot);
+        let call = Call::PhpSetPool(PhpSetPool {
+            slot,
+            min: Some(min),
+            max: Some(max),
+            idle: Some(idle),
+            run: None,
+        });
+        let caller = caller.clone();
+        let ui = self.ui.clone();
+        let back = self.back.clone();
+        tokio::spawn(async move {
+            match caller.call(call).await.and_then(parse::<PoolSettings>) {
+                Ok(pool) => {
+                    ui.close_panel();
+                    let range = format!("{}–{}", pool.min, pool.max);
+                    let saved = NoticeView::new("pool_saved", &title, &range);
+                    let _ = back.send(UiCommand::Done(Done::Changed(Some(saved))));
+                }
+                Err(err) => ui.panel_notice(notice(&err)),
+            }
+        });
+    }
+
+    /// From the port the service has now.
+    fn show_connection(&self, tool: Tool, slot: String, database: &str) {
+        let name = match tool {
+            Tool::Mysql | Tool::Redis => format!("{}-{slot}", crate::view::tool_name(tool)),
+            _ => crate::view::tool_name(tool).to_owned(),
+        };
+        let groups = self.state.groups();
+        let Some(group) = groups.iter().find(|group| group.name == name) else {
+            return;
+        };
+        let port = group.ports.0;
+        let details = match tool {
+            Tool::Mysql => connection::mysql(port, database),
+            Tool::Redis => connection::redis(port),
+            Tool::Mailpit => connection::mailpit(port),
+            Tool::Rustfs => connection::rustfs(port),
+            Tool::Php | Tool::Nginx => return,
+        };
+        self.ui.show_connection(
+            group.title.clone(),
+            tool,
+            slot,
+            details,
+            database.to_owned(),
+        );
+    }
+
+    fn list_databases(&self, caller: &Caller, slot: String) {
+        let caller = caller.clone();
+        let ui = self.ui.clone();
+        let back = self.back.clone();
+        tokio::spawn(async move {
+            let call = Call::DbList(DbSlot { slot: Some(slot) });
+            match caller.call(call).await.and_then(parse::<Databases>) {
+                Ok(list) => {
+                    let clients = tokio::task::spawn_blocking(databases::clients_found)
+                        .await
+                        .unwrap_or_default();
+                    let _ = back.send(UiCommand::Done(Done::Databases(Box::new(list), clients)));
+                }
+                Err(err) => ui.panel_notice(notice(&err)),
+            }
+        });
+    }
+
+    fn spawn_db_change(&self, caller: &Caller, call: Call, slot: String) {
+        let caller = caller.clone();
+        let ui = self.ui.clone();
+        let back = self.back.clone();
+        tokio::spawn(async move {
+            if let Err(err) = caller.call(call).await {
+                ui.panel_notice(notice(&err));
+            }
+            let _ = back.send(UiCommand::Done(Done::DatabasesChanged(slot)));
+        });
+    }
+
+    fn open_database(&self, client: &str, port: u16, name: String) {
+        let ui = self.ui.clone();
+        let client = client.to_owned();
+        tokio::task::spawn_blocking(move || {
+            if let Err(detail) = databases::open(&client, port, &name) {
+                ui.panel_notice(NoticeView::new("client_start_failed", &client, &detail));
+            }
         });
     }
 
@@ -620,6 +1037,29 @@ impl Backend {
                 &err.to_string(),
                 "",
             ));
+        }
+    }
+
+    /// Like the folder picker, on a thread of its own.
+    fn pick_file(&self, tool: Tool, title: String) {
+        let back = self.back.clone();
+        let ui = self.ui.clone();
+        let spawned = std::thread::Builder::new()
+            .name("ochre-file-picker".to_owned())
+            .spawn(
+                move || match ochre_platform::dialog::pick_download(&title) {
+                    Ok(Some(path)) => {
+                        let _ = back.send(UiCommand::Done(Done::FilePicked { tool, path }));
+                    }
+                    Ok(None) => {}
+                    Err(err) => {
+                        ui.notice(NoticeView::new("file_picker_failed", &err.to_string(), ""))
+                    }
+                },
+            );
+        if let Err(err) = spawned {
+            self.ui
+                .notice(NoticeView::new("file_picker_failed", &err.to_string(), ""));
         }
     }
 
@@ -766,14 +1206,12 @@ impl Backend {
     }
 
     async fn refresh_slots(&mut self, caller: &Caller) {
-        for tool in [Tool::Php, Tool::Nginx] {
+        for tool in TOOLS {
             let call = Call::SlotList(ToolParams { tool });
             match caller.call(call).await.and_then(parse::<SlotList>) {
-                Ok(list) => match tool {
-                    Tool::Php => self.agent.php = Some(list),
-                    Tool::Nginx => self.agent.nginx = Some(list),
-                    Tool::Mysql | Tool::Redis | Tool::Mailpit | Tool::Rustfs => {}
-                },
+                Ok(list) => {
+                    self.agent.lists.insert(tool, list);
+                }
                 Err(err) => self.ui.notice(notice(&err)),
             }
         }
@@ -784,7 +1222,8 @@ impl Backend {
     fn php_slots(&self) -> Vec<String> {
         let mut slots: Vec<String> = self
             .agent
-            .php
+            .lists
+            .get(&Tool::Php)
             .iter()
             .flat_map(|list| list.slots.iter().map(|slot| slot.slot.clone()))
             .collect();
@@ -798,55 +1237,60 @@ impl Backend {
         slots
     }
 
-    fn slot_rows(&self) -> (Vec<versions::SlotView>, Vec<versions::SlotView>) {
-        let empty = SlotList {
-            slots: Vec::new(),
-            unidentified: Vec::new(),
-        };
-        let rows = |tool: Tool, list: &Option<SlotList>| {
-            versions::slots(
-                list.as_ref().unwrap_or(&empty),
-                self.agent.available.get(&tool),
-            )
-        };
-        (
-            rows(Tool::Php, &self.agent.php),
-            rows(Tool::Nginx, &self.agent.nginx),
-        )
+    /// Every tool's installed versions, in the Versions page's order.
+    fn sections(&self) -> Vec<(Tool, Vec<versions::SlotView>)> {
+        let empty = empty_list();
+        TOOLS
+            .iter()
+            .map(|tool| {
+                let list = self.agent.lists.get(tool).unwrap_or(&empty);
+                (*tool, versions::slots(list, self.agent.available.get(tool)))
+            })
+            .collect()
     }
 
     fn push_slots(&self) {
-        let empty = SlotList {
-            slots: Vec::new(),
-            unidentified: Vec::new(),
-        };
-        let (php, nginx) = self.slot_rows();
-        self.ui.slots(php, nginx);
-        self.push_idle();
+        self.ui.slots(self.sections());
+        self.push_services();
         if let Some(tool) = self.agent.offers
             && let Some(available) = self.agent.available.get(&tool)
         {
-            let list = match tool {
-                Tool::Php => &self.agent.php,
-                Tool::Nginx => &self.agent.nginx,
-                Tool::Mysql | Tool::Redis | Tool::Mailpit | Tool::Rustfs => return,
-            };
-            self.ui
-                .offers(versions::offers(available, list.as_ref().unwrap_or(&empty)));
+            let empty = empty_list();
+            let list = self.agent.lists.get(&tool).unwrap_or(&empty);
+            self.ui.offers(versions::offers(available, list));
         }
     }
 
     fn push_agent_view(&self) {
-        let rows = sites::sites(&self.agent.projects, &self.state.groups());
+        let rows = sites::sites(&self.agent.projects, &self.groups());
         let chips = sites::up(&rows);
         self.ui.sites(rows, chips);
         self.push_status_notice();
     }
 
+    /// The services, with a PHP pool that runs its fewest processes calm.
+    fn groups(&self) -> Vec<GroupView> {
+        let mut groups = self.state.groups();
+        let sections = self.sections();
+        if let Some((_, php)) = sections.iter().find(|(tool, _)| *tool == Tool::Php) {
+            versions::calm_pools(php, &mut groups);
+        }
+        groups
+    }
+
     fn status_notice(&self, dismissed: &[NoticeView]) -> Option<NoticeView> {
-        let groups = self.state.groups();
+        let groups = self.groups();
+        let idle_domains: Vec<String> = self
+            .agent
+            .projects
+            .iter()
+            .filter_map(|info| info.project.as_ref())
+            .filter(|project| !project.enabled)
+            .flat_map(|project| project.domains.iter().cloned())
+            .collect();
         let facts = Facts {
             hosts: self.agent.hosts.as_ref(),
+            idle_domains: &idle_domains,
             tls: self.agent.tls.as_ref(),
             groups: &groups,
             rolled_back: self.agent.rolled_back.as_ref(),
@@ -950,23 +1394,37 @@ impl Backend {
         }
     }
 
+    /// The Services page: its rows, then the installed services that idle.
     fn push_services(&self) {
-        let groups = self.state.groups();
+        let sections = self.sections();
+        let rows = |wanted: Tool| {
+            sections
+                .iter()
+                .find(|(tool, _)| *tool == wanted)
+                .map(|(_, rows)| rows.as_slice())
+                .unwrap_or_default()
+        };
+        let mut groups = self.groups();
+        let unneeded = versions::unneeded_pools(rows(Tool::Php), &groups);
+        groups.retain(|group| !unneeded.contains(&group.name));
+        for group in &mut groups {
+            if let Some(on) = group
+                .tool
+                .as_ref()
+                .and_then(|key| self.agent.switching.get(key))
+            {
+                group.run = *on;
+            }
+        }
         let summary = self.state.summary(&groups);
         let log_group = groups
             .iter()
             .find(|group| Some(group.name.as_str()) == self.state.log_target())
             .cloned();
-        self.ui.services(groups, summary, log_group);
-        self.push_idle();
-    }
-
-    fn push_idle(&self) {
-        let groups = self.state.groups();
         let running: Vec<&str> = groups.iter().map(|group| group.name.as_str()).collect();
-        let (php, nginx) = self.slot_rows();
-        self.ui
-            .idle_services(versions::idle(&php, &nginx, &running));
+        let idle = versions::idle(rows(Tool::Php), rows(Tool::Nginx), &running);
+        self.ui.services(groups, summary, log_group);
+        self.ui.idle_services(idle);
     }
 
     fn push_log(&mut self) {
@@ -976,6 +1434,33 @@ impl Backend {
             self.state.log_filter().unwrap_or_default().to_owned(),
             change,
         );
+    }
+}
+
+/// What to ask, with what, when an install is refused as unverifiable.
+struct Unverified {
+    title: String,
+    tool: String,
+    target: String,
+}
+
+/// The question that lets the user accept a build Ochre cannot check.
+fn unverified_question(code: ErrorCode) -> Option<&'static str> {
+    match code {
+        ErrorCode::ChecksumUnavailable => Some("install_unverified"),
+        ErrorCode::SignatureUnavailable => Some("signature_unverified"),
+        _ => None,
+    }
+}
+
+fn view_tool(tool: Tool) -> String {
+    crate::view::tool_name(tool).to_owned()
+}
+
+fn empty_list() -> SlotList {
+    SlotList {
+        slots: Vec::new(),
+        unidentified: Vec::new(),
     }
 }
 
@@ -1264,10 +1749,13 @@ pub fn agent_notice(body: &ErrorBody) -> NoticeView {
             format!("{code} {}", Value::Object(body.params.clone())),
             String::new(),
         ),
+        // A service's own: nginx's taken port is a warning, with its own sentences.
         ErrorCode::PortInUse => {
-            if param("process").is_empty() {
-                code.push_str("_unknown");
-            }
+            code = if param("process").is_empty() {
+                "service_port_in_use_unknown".to_owned()
+            } else {
+                "service_port_in_use".to_owned()
+            };
             (param("port"), param("process"))
         }
         ErrorCode::FileNotRecognized => (param("file"), String::new()),
@@ -1294,7 +1782,12 @@ pub fn agent_notice(body: &ErrorBody) -> NoticeView {
             (String::new(), String::new())
         }
     };
-    NoticeView::new(&code, &first, &second)
+    let notice = NoticeView::new(&code, &first, &second);
+    // Then the only way to install MySQL, so offered whatever the settings say.
+    if body.code == ErrorCode::DownloadRefused {
+        return notice.with_action("install_file", "mysql");
+    }
+    notice
 }
 
 #[cfg(test)]

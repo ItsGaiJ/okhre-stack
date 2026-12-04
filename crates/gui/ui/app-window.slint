@@ -2,7 +2,7 @@
 
 import { Theme, Appearance } from "theme.slint";
 import { Texts } from "texts.slint";
-import { Group, Conn, Notice, Tone, SvcState, Member, Summary, LogRow, Site, SiteState, SiteForm, DomainRow, FormErrors, SlotRow, Offer, Task, Ask } from "types.slint";
+import { Group, Conn, Notice, Tone, SvcState, Member, Summary, LogRow, Site, SiteState, SiteForm, DomainRow, FormErrors, SlotRow, SlotSection, Offer, Task, Ask, Panel, Idle } from "types.slint";
 import { Button, Dot, Icons, IconButton, NavItem, TopTab, WindowButtons } from "controls.slint";
 import { Overview } from "overview.slint";
 import { Sites } from "sites.slint";
@@ -10,6 +10,7 @@ import { Services } from "services.slint";
 import { Logs } from "logs.slint";
 import { Versions } from "versions.slint";
 import { Settings } from "settings.slint";
+import { Panels } from "panels.slint";
 // Inter, under the SIL Open Font License (fonts/OFL.txt).
 import "../fonts/Inter-Regular.ttf";
 import "../fonts/Inter-Medium.ttf";
@@ -43,14 +44,21 @@ export component AppWindow inherits Window {
     in property <[string]> presets;
     in property <[string]> php-slots;
     in property <bool> saving;
-    in property <[SlotRow]> php-slot-rows;
-    in property <[SlotRow]> nginx-slot-rows;
-    in property <[string]> idle-services;
+    in property <[SlotSection]> slot-sections;
+    // A PHP or nginx version is installed.
+    in property <bool> web-installed;
+    in property <[Idle]> idle-services;
     in property <[Offer]> offers;
     in-out property <string> offers-tool;
     in property <Task> task;
     in-out property <Notice> versions-result;
     in-out property <Ask> ask;
+    in-out property <Panel> panel;
+    in-out property <Notice> panel-notice;
+    in property <[string]> databases;
+    // The database clients found: HeidiSQL, DBeaver, TablePlus.
+    in property <[string]> db-clients;
+    in property <bool> db-loading;
 
     callback act(string, string);
     callback select-log(string);
@@ -79,7 +87,19 @@ export component AppWindow inherits Window {
     callback update-slot(string, string);
     callback rollback(string, string);
     callback use-nginx(string);
-    callback remove-slot(string, string);
+    callback remove-slot(string, string, bool);
+    // The tool, and the file picker's title.
+    callback install-file(string, string);
+    callback keep-running(string, bool);
+    callback xdebug(string, bool, bool);
+    callback save-pool(string, string, string, string);
+    callback set-run(string, string, bool);
+    // tool, slot, and a database for MySQL's lines with DB_DATABASE.
+    callback show-connection(string, string, string);
+    callback open-databases(string);
+    callback create-database(string, string);
+    callback drop-database(string, string);
+    callback open-database(string, string, string);
     callback update-hosts();
     callback clear-hosts();
     callback reset-settings();
@@ -93,6 +113,7 @@ export component AppWindow inherits Window {
     in-out property <int> navigation; // 0 sidebar, 1 top bar
     in-out property <bool> advanced;
     in-out property <bool> maintenance;
+    in-out property <bool> install-from-file;
     in-out property <bool> rail-wanted;
     property <Appearance> appearance: Theme.appearance;
     property <Notice> shown-notice: root.notice.code != "" ? root.notice : root.connection == Conn.connected ? root.status-notice : { code: "", first: "", second: "", action: "", target: "" };
@@ -110,6 +131,9 @@ export component AppWindow inherits Window {
         root.settings-changed();
     }
     changed maintenance => {
+        root.settings-changed();
+    }
+    changed install-from-file => {
         root.settings-changed();
     }
     changed rail-wanted => {
@@ -462,13 +486,26 @@ export component AppWindow inherits Window {
                         vertical-alignment: center;
                     }
 
+                    if root.shown-notice.code == "download_refused": VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: @tr("Open the download page");
+                            clicked => {
+                                root.open-url(root.shown-notice.first);
+                            }
+                        }
+                    }
                     if root.shown-notice.action != "": VerticalLayout {
                         alignment: center;
                         Button {
                             text: Texts.action-name(root.shown-notice.action);
                             primary: true;
                             clicked => {
-                                root.notice-action(root.shown-notice.action, root.shown-notice.target);
+                                if root.shown-notice.action == "install_file" {
+                                    root.install-file(root.shown-notice.target, Texts.picker-title(root.shown-notice.target));
+                                } else {
+                                    root.notice-action(root.shown-notice.action, root.shown-notice.target);
+                                }
                             }
                         }
                     }
@@ -592,8 +629,22 @@ export component AppWindow inherits Window {
                 open-logs => {
                     root.page = 3;
                 }
-                installed: root.php-slot-rows.length > 0 || root.nginx-slot-rows.length > 0;
+                installed: root.web-installed;
                 idle: root.idle-services;
+                service-act(action, group) => {
+                    if action == "run_on" || action == "run_off" {
+                        root.set-run(group.tool, group.slot, action == "run_on");
+                    } else if action == "open" {
+                        root.open-url("http://127.0.0.1:" + group.second-port + (group.tool == "rustfs" ? "/rustfs/console/" : "/"));
+                    } else if action == "connection" {
+                        root.show-connection(group.tool, group.slot, "");
+                    } else if action == "databases" {
+                        root.open-databases(group.slot);
+                    }
+                }
+                keep-running(slot) => {
+                    root.keep-running(slot, true);
+                }
                 open-page(page) => {
                     root.page = page;
                 }
@@ -621,8 +672,8 @@ export component AppWindow inherits Window {
             if root.page == 4: Versions {
                 vertical-stretch: 1;
                 connection: root.connection;
-                php-slots: root.php-slot-rows;
-                nginx-slots: root.nginx-slot-rows;
+                sections: root.slot-sections;
+                from-file: root.install-from-file;
                 offers: root.offers;
                 offers-tool <=> root.offers-tool;
                 task: root.task;
@@ -652,8 +703,21 @@ export component AppWindow inherits Window {
                 use-nginx(slot) => {
                     root.use-nginx(slot);
                 }
+                install-file(tool) => {
+                    root.install-file(tool, Texts.picker-title(tool));
+                }
+                keep-running(slot, on) => {
+                    root.keep-running(slot, on);
+                }
+                xdebug(slot, on) => {
+                    root.xdebug(slot, on, false);
+                }
                 ask(question) => {
                     root.ask = question;
+                }
+                panel(panel) => {
+                    root.panel-notice = { code: "", first: "", second: "", action: "", target: "" };
+                    root.panel = panel;
                 }
             }
 
@@ -663,6 +727,7 @@ export component AppWindow inherits Window {
                 navigation <=> root.navigation;
                 advanced <=> root.advanced;
                 maintenance <=> root.maintenance;
+                install-from-file <=> root.install-from-file;
                 app-version: root.app-version;
                 build: root.build;
                 agent-version: root.agent-version;
@@ -707,6 +772,32 @@ export component AppWindow inherits Window {
         }
     }
 
+    if root.panel.kind != "": Panels {
+        panel <=> root.panel;
+        notice <=> root.panel-notice;
+        databases: root.databases;
+        db-clients: root.db-clients;
+        db-loading: root.db-loading;
+        connection(slot, name) => {
+            root.show-connection("mysql", slot, name);
+        }
+        create-database(slot, name) => {
+            root.create-database(slot, name);
+        }
+        open-database(client, slot, name) => {
+            root.open-database(client, slot, name);
+        }
+        save-pool(slot, min, max, idle) => {
+            root.save-pool(slot, min, max, idle);
+        }
+        remove-slot(tool, slot, delete-data) => {
+            root.remove-slot(tool, slot, delete-data);
+        }
+        ask(question) => {
+            root.ask = question;
+        }
+    }
+
     if root.ask.code != "": Rectangle {
         background: #00000059;
         TouchArea { }
@@ -747,9 +838,13 @@ export component AppWindow inherits Window {
                             if root.ask.code == "remove_site" {
                                 root.remove-site(root.ask.target);
                             } else if root.ask.code == "remove_slot" {
-                                root.remove-slot(root.ask.tool, root.ask.target);
-                            } else if root.ask.code == "install_unverified" {
+                                root.remove-slot(root.ask.tool, root.ask.target, false);
+                            } else if root.ask.code == "install_unverified" || root.ask.code == "signature_unverified" {
                                 root.install(root.ask.tool, root.ask.target, true);
+                            } else if root.ask.code == "xdebug_unverified" {
+                                root.xdebug(root.ask.target, true, true);
+                            } else if root.ask.code == "drop_database" {
+                                root.drop-database(root.ask.tool, root.ask.target);
                             } else if root.ask.code == "update_hosts" {
                                 root.update-hosts();
                             } else if root.ask.code == "clear_hosts" {

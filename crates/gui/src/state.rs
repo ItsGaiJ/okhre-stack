@@ -7,7 +7,7 @@
 use std::collections::{HashSet, VecDeque};
 
 use ochre_core::time::parse_rfc3339;
-use ochre_proto::{ErrorBody, ServiceState, ServiceStatus, Warning};
+use ochre_proto::{ErrorBody, ServiceState, ServiceStatus, Tool, Warning};
 
 /// Log entries kept for the followed service or pool, all members together.
 pub const LOG_ENTRIES: usize = 500;
@@ -51,6 +51,15 @@ pub struct GroupView {
     /// Why it cannot run, such as an nginx that is not installed.
     pub error: Option<ErrorBody>,
     pub warnings: Vec<Warning>,
+    /// The tool and slot its name gives; an empty slot for nginx, Mailpit
+    /// and RustFS.
+    pub tool: Option<(Tool, String)>,
+    /// MySQL, Redis, Mailpit and RustFS: set to run.
+    pub run: bool,
+    pub second_port: Option<u16>,
+    /// A PHP version: members serving a request, connections waiting.
+    pub busy: usize,
+    pub queued: u32,
 }
 
 /// What the Overview page shows.
@@ -333,12 +342,21 @@ impl State {
                         members: Vec::new(),
                         error: None,
                         warnings: Vec::new(),
+                        tool: tool_of(key),
+                        run: false,
+                        second_port: None,
+                        busy: 0,
+                        queued: 0,
                     });
                     groups.len() - 1
                 }
             };
             let group = &mut groups[at];
             group.members.push(member);
+            group.run |= status.run;
+            group.second_port = group.second_port.or(status.second_port);
+            group.busy += usize::from(status.busy);
+            group.queued = group.queued.max(status.queued);
             if group.error.is_none() {
                 group.error.clone_from(&status.error);
             }
@@ -437,15 +455,38 @@ fn group_tone(members: &[MemberView]) -> Tone {
     }
 }
 
-/// `php84` → `PHP 8.4`; other names unchanged.
+/// `php84` → `PHP 8.4`, `mysql-8.4` → `MySQL 8.4`; other names unchanged.
 pub fn title(group: &str) -> String {
-    if let Some(digits) = group.strip_prefix("php")
-        && digits.len() >= 2
-        && digits.bytes().all(|byte| byte.is_ascii_digit())
-    {
-        return format!("PHP {}.{}", &digits[..1], &digits[1..]);
+    match tool_of(group) {
+        Some((tool, slot)) if !slot.is_empty() => crate::view::tool_title(tool, &slot),
+        Some((Tool::Mailpit, _)) => "Mailpit".to_owned(),
+        Some((Tool::Rustfs, _)) => "RustFS (S3)".to_owned(),
+        _ => group.to_owned(),
     }
-    group.to_owned()
+}
+
+/// `php84` → PHP 8.4, `mysql-8.4` → MySQL 8.4, `mailpit` → Mailpit.
+pub fn tool_of(name: &str) -> Option<(Tool, String)> {
+    let single = match name {
+        "nginx" => Some(Tool::Nginx),
+        "mailpit" => Some(Tool::Mailpit),
+        "rustfs" => Some(Tool::Rustfs),
+        _ => None,
+    };
+    if let Some(tool) = single {
+        return Some((tool, String::new()));
+    }
+    if let Some((tool, slot)) = name.split_once('-') {
+        let tool = match tool {
+            "mysql" => Tool::Mysql,
+            "redis" => Tool::Redis,
+            _ => return None,
+        };
+        return Some((tool, slot.to_owned()));
+    }
+    let digits = name.strip_prefix("php")?;
+    (digits.len() >= 2 && digits.bytes().all(|byte| byte.is_ascii_digit()))
+        .then(|| (Tool::Php, format!("{}.{}", &digits[..1], &digits[1..])))
 }
 
 /// `php84-2` → `2`.
@@ -518,6 +559,22 @@ mod tests {
         assert_eq!(groups[1].restarts, 3);
         assert_eq!(groups[1].ports, (15840, 15842));
         assert_eq!(groups[1].tone, Tone::Ok);
+    }
+
+    #[test]
+    fn a_pool_row_counts_busy_members_and_queued_connections() {
+        let mut state = sample();
+        let mut busy = php(1, ServiceState::Running);
+        busy.busy = true;
+        busy.queued = 3;
+        state.update(busy);
+        let mut also_busy = php(2, ServiceState::Running);
+        also_busy.busy = true;
+        also_busy.queued = 3;
+        state.update(also_busy);
+        let groups = state.groups();
+        assert_eq!((groups[1].busy, groups[1].queued), (2, 3));
+        assert_eq!((groups[0].busy, groups[0].queued), (0, 0));
     }
 
     #[test]
@@ -698,6 +755,12 @@ mod tests {
         assert_eq!(title("php810"), "PHP 8.10");
         assert_eq!(title("nginx"), "nginx");
         assert_eq!(title("php"), "php");
+        assert_eq!(title("mysql-8.4"), "MySQL 8.4");
+        assert_eq!(title("redis-8.12"), "Redis 8.12");
+        assert_eq!(title("rustfs"), "RustFS (S3)");
         assert_eq!(member_number("php84-12"), "12");
+        assert_eq!(tool_of("php84"), Some((Tool::Php, "8.4".to_owned())));
+        assert_eq!(tool_of("mailpit"), Some((Tool::Mailpit, String::new())));
+        assert_eq!(tool_of("php84-1"), None);
     }
 }

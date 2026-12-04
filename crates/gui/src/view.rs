@@ -5,6 +5,7 @@
 
 use std::rc::Rc;
 
+use ochre_core::connection::Detail;
 use ochre_proto::{ProjectState, ServiceState, Tool};
 use slint::{Model, ModelRc, SharedString, VecModel};
 
@@ -16,7 +17,7 @@ use crate::state::{
     member_number,
 };
 use crate::ui;
-use crate::versions::{OfferView, SlotView};
+use crate::versions::{IdleView, OfferView, SlotView, data_folder};
 
 #[derive(Debug, Clone, Copy)]
 pub enum Connection {
@@ -71,6 +72,18 @@ pub fn tool_title(tool: Tool, version: &str) -> String {
         Tool::Redis => format!("Redis {version}"),
         Tool::Mailpit => format!("Mailpit {version}"),
         Tool::Rustfs => format!("RustFS {version}"),
+    }
+}
+
+/// The tool as the user reads it: `PHP`, `MySQL`.
+pub fn tool_label(tool: Tool) -> &'static str {
+    match tool {
+        Tool::Php => "PHP",
+        Tool::Nginx => "nginx",
+        Tool::Mysql => "MySQL",
+        Tool::Redis => "Redis",
+        Tool::Mailpit => "Mailpit",
+        Tool::Rustfs => "RustFS (S3)",
     }
 }
 
@@ -153,16 +166,21 @@ impl Ui {
 
     /// Replaced only when it changes: a new model on every status event
     /// rebuilds the Services list under the pointer and loses clicks.
-    pub fn idle_services(&self, titles: Vec<String>) {
+    pub fn idle_services(&self, idle: Vec<IdleView>) {
         self.apply(move |window| {
+            let rows: Vec<ui::Idle> = idle
+                .iter()
+                .map(|view| ui::Idle {
+                    title: view.title.as_str().into(),
+                    tool: tool_name(view.tool).into(),
+                    slot: view.slot.as_str().into(),
+                })
+                .collect();
             let current = window.get_idle_services();
-            let same = current.row_count() == titles.len()
-                && current
-                    .iter()
-                    .zip(&titles)
-                    .all(|(old, new)| old.as_str() == new);
+            let same = current.row_count() == rows.len()
+                && current.iter().zip(&rows).all(|(old, new)| old == *new);
             if !same {
-                window.set_idle_services(strings(titles));
+                window.set_idle_services(ModelRc::from(Rc::new(VecModel::from(rows))));
             }
         });
     }
@@ -255,14 +273,100 @@ impl Ui {
         });
     }
 
-    pub fn slots(&self, php: Vec<SlotView>, nginx: Vec<SlotView>) {
+    /// Each tool's installed versions, in the order given.
+    pub fn slots(&self, sections: Vec<(Tool, Vec<SlotView>)>) {
         self.apply(move |window| {
-            window.set_php_slot_rows(ModelRc::from(Rc::new(VecModel::from(
-                php.iter().map(slot_row).collect::<Vec<_>>(),
-            ))));
-            window.set_nginx_slot_rows(ModelRc::from(Rc::new(VecModel::from(
-                nginx.iter().map(slot_row).collect::<Vec<_>>(),
-            ))));
+            let web = sections
+                .iter()
+                .any(|(tool, rows)| matches!(tool, Tool::Php | Tool::Nginx) && !rows.is_empty());
+            let sections: Vec<ui::SlotSection> = sections
+                .iter()
+                .map(|(tool, rows)| ui::SlotSection {
+                    tool: tool_name(*tool).into(),
+                    title: tool_label(*tool).into(),
+                    slots: ModelRc::from(Rc::new(VecModel::from(
+                        rows.iter().map(slot_row).collect::<Vec<_>>(),
+                    ))),
+                })
+                .collect();
+            window.set_slot_sections(ModelRc::from(Rc::new(VecModel::from(sections))));
+            window.set_web_installed(web);
+        });
+    }
+
+    /// How to connect to a service or a database; `back` returns to the
+    /// databases panel.
+    pub fn show_connection(
+        &self,
+        title: String,
+        tool: Tool,
+        slot: String,
+        details: Vec<Detail>,
+        database: String,
+    ) {
+        self.apply(move |window| {
+            window.set_panel_notice(ui::Notice::default());
+            window.set_panel(ui::Panel {
+                kind: "connection".into(),
+                title: title.into(),
+                tool: tool_name(tool).into(),
+                slot: slot.into(),
+                details: ModelRc::from(Rc::new(VecModel::from(
+                    details
+                        .into_iter()
+                        .map(|(label, value)| ui::Detail {
+                            label: label.into(),
+                            value: value.into(),
+                        })
+                        .collect::<Vec<_>>(),
+                ))),
+                back: !database.is_empty(),
+                name: database.into(),
+                ..ui::Panel::default()
+            });
+        });
+    }
+
+    /// Opens the databases panel of a MySQL slot, empty until its list comes.
+    pub fn open_databases(&self, title: String, slot: String) {
+        self.apply(move |window| {
+            window.set_databases(strings(Vec::new()));
+            window.set_db_loading(true);
+            window.set_panel_notice(ui::Notice::default());
+            window.set_panel(ui::Panel {
+                kind: "databases".into(),
+                title: title.into(),
+                tool: "mysql".into(),
+                slot: slot.into(),
+                ..ui::Panel::default()
+            });
+        });
+    }
+
+    pub fn databases(&self, names: Vec<String>, clients: Vec<String>) {
+        self.apply(move |window| {
+            window.set_databases(strings(names));
+            window.set_db_clients(strings(clients));
+            window.set_db_loading(false);
+        });
+    }
+
+    /// An error shown in the open panel.
+    pub fn panel_notice(&self, notice: NoticeView) {
+        self.apply(move |window| {
+            window.set_db_loading(false);
+            if window.get_panel().kind.is_empty() {
+                window.set_notice(ui_notice(notice));
+            } else {
+                window.set_panel_notice(ui_notice(notice));
+            }
+        });
+    }
+
+    pub fn close_panel(&self) {
+        self.apply(|window| {
+            window.set_panel_notice(ui::Notice::default());
+            window.set_panel(ui::Panel::default());
         });
     }
 
@@ -289,13 +393,18 @@ impl Ui {
     }
 
     pub fn ask(&self, code: &str, first: String) {
+        self.ask_about(code, first, String::new(), String::new());
+    }
+
+    /// A question whose answer acts on `tool` and `target`.
+    pub fn ask_about(&self, code: &str, first: String, tool: String, target: String) {
         let code = code.to_owned();
         self.apply(move |window| {
             window.set_ask(ui::Ask {
                 code: code.into(),
                 first: first.into(),
-                tool: SharedString::new(),
-                target: SharedString::new(),
+                tool: tool.into(),
+                target: target.into(),
             });
         });
     }
@@ -395,6 +504,7 @@ fn site(view: &SiteView) -> ui::Site {
 }
 
 fn slot_row(view: &SlotView) -> ui::SlotRow {
+    let data = data_folder(view.tool, &view.slot).unwrap_or_default();
     ui::SlotRow {
         tool: tool_name(view.tool).into(),
         slot: view.slot.as_str().into(),
@@ -402,11 +512,19 @@ fn slot_row(view: &SlotView) -> ui::SlotRow {
         active: view.active.as_str().into(),
         manual: view.manual,
         previous: view.previous.as_str().into(),
-        used_by: view.used_by.join(", ").into(),
         warnings: notices(&view.warnings),
         newer: view.newer.as_str().into(),
         hold: view.hold,
         in_use: view.selected,
+        data_folder: data.0.into(),
+        data_name: data.1.into(),
+        min: view.pool.map_or(0, |pool| i32::from(pool.min)),
+        max: view.pool.map_or(0, |pool| i32::from(pool.max)),
+        idle: view
+            .pool
+            .map_or(0, |pool| i32::try_from(pool.idle).unwrap_or(i32::MAX)),
+        keep_running: view.pool.is_some_and(|pool| pool.run),
+        xdebug: view.xdebug.as_str().into(),
     }
 }
 
@@ -500,6 +618,22 @@ fn group(view: &GroupView) -> ui::Group {
                 .map(|warning| ui_notice(warning_notice(warning)))
                 .collect::<Vec<_>>(),
         ))),
+        tool: view
+            .tool
+            .as_ref()
+            .map(|(tool, _)| tool_name(*tool))
+            .unwrap_or_default()
+            .into(),
+        slot: view
+            .tool
+            .as_ref()
+            .map(|(_, slot)| slot.as_str())
+            .unwrap_or_default()
+            .into(),
+        run: view.run,
+        second_port: view.second_port.map_or(0, i32::from),
+        busy: count(view.busy),
+        queued: i32::try_from(view.queued).unwrap_or(i32::MAX),
     }
 }
 

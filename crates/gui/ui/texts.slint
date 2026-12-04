@@ -2,10 +2,13 @@
 
 // The one place where agent codes become translated sentences.
 
-import { SvcState, Notice, Group, Member, Ask, Task } from "types.slint";
+import { SvcState, Notice, Group, Member, Ask, Task, Panel } from "types.slint";
 
 export global Texts {
     public pure function ports(group: Group) -> string {
+        if group.second-port > 0 {
+            return ":" + group.port-low + ", :" + group.second-port;
+        }
         if group.port-low == group.port-high {
             return ":" + group.port-low;
         }
@@ -14,9 +17,122 @@ export global Texts {
 
     public pure function group-state(group: Group) -> string {
         if group.pool {
-            return @tr("{}/{} running", group.running, group.total);
+            return @tr("{}/{} running", group.running, group.total) + pool-load(group);
         }
         return state-name(group.state);
+    }
+
+    // Members serving a request and connections waiting for one.
+    pure function pool-load(group: Group) -> string {
+        if group.busy == 0 && group.queued == 0 {
+            return "";
+        }
+        if group.queued == 0 {
+            return "  ·  " + @tr("{} busy", group.busy);
+        }
+        return "  ·  " + @tr("{} busy, {} waiting", group.busy, group.queued);
+    }
+
+    public pure function pool-text(min: int, max: int, idle: int) -> string {
+        return @tr("{} to {} processes, extra ones stop after {} s idle", min, max, idle);
+    }
+
+    public pure function nothing-installed(tool: string, title: string) -> string {
+        if tool == "php" {
+            return @tr("No PHP version is installed.");
+        }
+        return @tr("{} is not installed.", title);
+    }
+
+    public pure function install-title(tool: string) -> string {
+        return @tr("Install {}", tool-name(tool));
+    }
+
+    // The file picker's title.
+    public pure function picker-title(tool: string) -> string {
+        return @tr("Install {} from a file", Texts.tool-name(tool));
+    }
+
+    public pure function detail-label(label: string) -> string {
+        if label == "host" {
+            return @tr("Host");
+        }
+        if label == "port" {
+            return @tr("Port");
+        }
+        if label == "database" {
+            return @tr("Database");
+        }
+        if label == "username" {
+            return @tr("User name");
+        }
+        if label == "password" {
+            return @tr("Password");
+        }
+        if label == "url" {
+            return @tr("URL");
+        }
+        if label == "smtp_port" {
+            return @tr("SMTP port");
+        }
+        if label == "endpoint" {
+            return @tr("Endpoint");
+        }
+        if label == "access_key" {
+            return @tr("Access key");
+        }
+        if label == "secret_key" {
+            return @tr("Secret key");
+        }
+        if label == "region" {
+            return @tr("Region");
+        }
+        if label == "path_style" {
+            return @tr("Path-style");
+        }
+        return label;
+    }
+
+    public pure function tool-name(tool: string) -> string {
+        if tool == "php" {
+            return "PHP";
+        }
+        if tool == "mysql" {
+            return "MySQL";
+        }
+        if tool == "redis" {
+            return "Redis";
+        }
+        if tool == "mailpit" {
+            return "Mailpit";
+        }
+        if tool == "rustfs" {
+            return "RustFS (S3)";
+        }
+        return tool;
+    }
+
+    public pure function panel-title(panel: Panel) -> string {
+        if panel.kind == "connection" {
+            return @tr("Connect to {}", panel.name == "" ? panel.title : panel.name + " (" + panel.title + ")");
+        }
+        if panel.kind == "databases" {
+            return @tr("Databases of {}", panel.title);
+        }
+        if panel.kind == "pool" {
+            return @tr("Processes of {}", panel.title);
+        }
+        if panel.kind == "remove_data" {
+            return @tr("Remove {}?", panel.title);
+        }
+        return "";
+    }
+
+    public pure function open-name(tool: string) -> string {
+        if tool == "mailpit" {
+            return @tr("Open the web UI");
+        }
+        return @tr("Open the console");
     }
 
     public pure function restarts(count: int) -> string {
@@ -224,13 +340,13 @@ export global Texts {
     // Version errors and the GUI's own actions.
     pure function version-notice-text(notice: Notice) -> string {
         if notice.code == "up_to_date" {
-            return @tr("PHP and nginx are on the newest patch of their branch.");
+            return @tr("Every installed version is on the newest patch of its branch.");
         }
         if notice.code == "updates_available" {
             return @tr("Newer patches are available: {}. Use Update on their row.", notice.first);
         }
         if notice.code == "nothing_installed" {
-            return @tr("Nothing to check: no PHP or nginx version is installed yet.");
+            return @tr("Nothing to check: no version is installed yet.");
         }
         if notice.code == "slot_installed" {
             return @tr("{} is installed.", notice.first);
@@ -246,6 +362,9 @@ export global Texts {
         }
         if notice.code == "slot_removed" {
             return @tr("{} is removed.", notice.first);
+        }
+        if notice.code == "slot_removed_data_kept" {
+            return @tr("{} is removed. Its data stays in {}.", notice.first, notice.second);
         }
         if notice.code == "nginx_selected" {
             return @tr("nginx {} now serves every site.", notice.first);
@@ -331,11 +450,41 @@ export global Texts {
         if notice.code == "folder_picker_failed" {
             return @tr("The folder picker failed: {}", notice.first);
         }
-        if notice.code == "port_in_use" {
+        if notice.code == "service_port_in_use" {
             return @tr("Port {} is held by {}, so the service does not start.", notice.first, notice.second);
         }
-        if notice.code == "port_in_use_unknown" {
+        if notice.code == "service_port_in_use_unknown" {
             return @tr("Port {} is held by another program, so the service does not start.", notice.first);
+        }
+        if notice.code == "service_blocked" {
+            return @tr("{} cannot start: {} holds its port.", notice.first, notice.second);
+        }
+        if notice.code == "service_blocked_unknown" {
+            return @tr("{} cannot start: another program holds its port {}.", notice.first, notice.second);
+        }
+        if notice.code == "xdebug_on" {
+            return @tr("Xdebug {} is on for {}.", notice.second, notice.first);
+        }
+        if notice.code == "xdebug_off" {
+            return @tr("Xdebug is off for {}.", notice.first);
+        }
+        if notice.code == "pool_saved" {
+            return @tr("{} now runs {} processes.", notice.first, notice.second);
+        }
+        if notice.code == "keep_running_on" {
+            return @tr("{} keeps running, even with no site.", notice.first);
+        }
+        if notice.code == "keep_running_off" {
+            return @tr("{} runs only while an enabled site needs it.", notice.first);
+        }
+        if notice.code == "pool_number_invalid" {
+            return @tr("The processes must be whole numbers: at least 1, and the most no fewer than the least.");
+        }
+        if notice.code == "file_picker_failed" {
+            return @tr("The file picker could not open: {}", notice.first);
+        }
+        if notice.code == "client_start_failed" {
+            return @tr("{} could not start: {}", notice.first, notice.second);
         }
         if notice.code == "file_not_recognized" {
             return @tr("{} is not a zip this tool's publisher makes.", notice.first);
@@ -387,6 +536,9 @@ export global Texts {
         if action == "restart" {
             return @tr("Restart");
         }
+        if action == "install_file" {
+            return @tr("Install from a file");
+        }
         return "";
     }
 
@@ -412,12 +564,27 @@ export global Texts {
         if ask.code == "untrust" {
             return @tr("Stop trusting Ochre's certificate authority? Browsers then warn on the sites' HTTPS addresses until it is trusted again. Windows asks to confirm.");
         }
+        if ask.code == "drop_database" {
+            return @tr("Drop the database {} and every table in it? This cannot be undone.", ask.target);
+        }
+        if ask.code == "xdebug_unverified" {
+            return @tr("php.net publishes no checksum for Xdebug, so Ochre cannot check the download for {}. Download it anyway?", ask.first);
+        }
+        if ask.code == "signature_unverified" {
+            return @tr("{} is signed with a key Ochre does not know, so its signature cannot be checked. Install it anyway?", ask.first);
+        }
         return "";
     }
 
     public pure function ask-button(ask: Ask) -> string {
-        if ask.code == "install_unverified" {
+        if ask.code == "install_unverified" || ask.code == "signature_unverified" {
             return @tr("Install");
+        }
+        if ask.code == "xdebug_unverified" {
+            return @tr("Download");
+        }
+        if ask.code == "drop_database" {
+            return @tr("Drop");
         }
         if ask.code == "update_hosts" {
             return @tr("Update hosts");
@@ -461,6 +628,9 @@ export global Texts {
         }
         if task.code == "loading_offers" {
             return @tr("Loading the versions on offer…");
+        }
+        if task.code == "xdebug" {
+            return @tr("Turning Xdebug on for {}…", task.first);
         }
         return "";
     }

@@ -47,6 +47,24 @@ export struct Group {
     // Why it cannot run; an empty code when nothing stops it.
     error: Notice,
     warnings: [Notice],
+    // php, nginx, mysql, redis, mailpit or rustfs; and its slot when the
+    // name gives one (mysql-8.4, php84).
+    tool: string,
+    slot: string,
+    // MySQL, Redis, Mailpit and RustFS: set to run. Their switch shows it.
+    run: bool,
+    // Mailpit's web UI, RustFS's console; 0 for the others.
+    second-port: int,
+    // A PHP version: members serving a request, connections waiting.
+    busy: int,
+    queued: int,
+}
+
+// An installed service that does not run because no enabled site needs it.
+export struct Idle {
+    title: string,
+    tool: string,
+    slot: string,
 }
 
 export struct Summary {
@@ -132,13 +150,29 @@ export struct SlotRow {
     active: string,
     manual: bool,
     previous: string,
-    used-by: string,
     warnings: [Notice],
     // A newer patch, known after Check for updates.
     newer: string,
     hold: bool,
     // nginx only: the version that serves every site.
     in-use: bool,
+    // MySQL, Redis, Mailpit and RustFS keep data: removing one asks about it.
+    data-folder: string,
+    // What the user types to delete the data.
+    data-name: string,
+    // PHP only: its pool settings, and the Xdebug version while it is on.
+    min: int,
+    max: int,
+    idle: int,
+    keep-running: bool,
+    xdebug: string,
+}
+
+// The installed versions of one tool on the Versions page.
+export struct SlotSection {
+    tool: string,
+    title: string,
+    slots: [SlotRow],
 }
 
 // A branch the publisher offers, at its newest patch.
@@ -164,8 +198,36 @@ export struct Task {
     total: float,
 }
 
+// What a project or a client needs to reach a service: a label code (host,
+// port, url...) and its value, empty when there is none.
+export struct Detail {
+    label: string,
+    value: string,
+}
+
+// A small window over the page, by kind: connection (how to reach a service
+// or a database), databases (a MySQL version's), pool (a PHP version's
+// processes), remove_data (removing a version that keeps data).
+export struct Panel {
+    kind: string,
+    title: string,
+    tool: string,
+    slot: string,
+    // connection: back is set when opened from the databases panel.
+    details: [Detail],
+    back: bool,
+    // pool: as typed.
+    min: string,
+    max: string,
+    idle: string,
+    // remove_data: where the data is and what to type to delete it.
+    folder: string,
+    name: string,
+}
+
 // A question before an action that cannot be undone, or that needs consent:
-// remove_site, remove_slot, install_unverified, update_hosts.
+// remove_site, remove_slot, install_unverified, update_hosts, drop_database,
+// xdebug_unverified.
 export struct Ask {
     code: string,
     first: string,

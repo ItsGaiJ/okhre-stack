@@ -6,7 +6,7 @@
 import { Theme } from "theme.slint";
 import { Texts } from "texts.slint";
 import { Summary, Conn, Tone, Site } from "types.slint";
-import { AgentBanner, Dot, IconButton, Icons, MemberDots } from "controls.slint";
+import { AgentBanner, Dot, IconButton, Icons, MemberDots, Scroller } from "controls.slint";
 
 component Stat inherits Rectangle {
     in property <string> value;
@@ -61,7 +61,7 @@ component SectionTitle inherits Text {
     font-weight: 600;
 }
 
-export component Overview inherits Flickable {
+export component Overview inherits Scroller {
     in property <Summary> summary;
     // The sites that answer.
     in property <[Site]> sites;
@@ -71,8 +71,9 @@ export component Overview inherits Flickable {
     callback open-services();
     callback open-logs(string);
 
-    content-width: self.width;
     content-height: body.preferred-height;
+    // The page's padding is inside it.
+    bar-x: self.width - 8px;
 
     body := VerticalLayout {
         width: parent.width;

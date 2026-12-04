@@ -46,6 +46,8 @@ pub struct Settings {
     /// Settings › Advanced › Show maintenance actions: rescan, clear the
     /// hosts block, untrust the CA.
     pub maintenance: bool,
+    /// Versions › *Install from a file*.
+    pub install_from_file: bool,
     pub sidebar_collapsed: bool,
 }
 
@@ -58,6 +60,7 @@ impl Default for Settings {
             services_view: ServicesView::default(),
             advanced: false,
             maintenance: false,
+            install_from_file: false,
             sidebar_collapsed: false,
         }
     }
@@ -113,6 +116,7 @@ mod tests {
             services_view: ServicesView::Cards,
             advanced: true,
             maintenance: true,
+            install_from_file: true,
             sidebar_collapsed: true,
         };
         let text = toml::to_string(&settings).unwrap();

@@ -597,12 +597,6 @@ msgstr "ajouté à la main"
 msgid "{} available"
 msgstr "{} disponible"
 
-msgid "not used by a site"
-msgstr "utilisé par aucun site"
-
-msgid "used by {}"
-msgstr "utilisé par {}"
-
 msgid "Update"
 msgstr "Mettre à jour"
 
@@ -615,11 +609,7 @@ msgstr "sans somme de contrôle"
 msgid "installed"
 msgstr "installé"
 
-msgid "Install PHP"
-msgstr "Installer PHP"
 
-msgid "Install nginx"
-msgstr "Installer nginx"
 
 msgid "Back"
 msgstr "Retour"
@@ -630,8 +620,6 @@ msgstr "Installer une version"
 msgid "No PHP version is installed."
 msgstr "Aucune version de PHP n'est installée."
 
-msgid "nginx is not installed."
-msgstr "nginx n'est pas installé."
 
 msgid "Nothing on offer could be read."
 msgstr "Aucune version proposée n'a pu être lue."
@@ -648,14 +636,10 @@ msgstr "Aller aux sites"
 msgid "Go to Versions"
 msgstr "Aller aux versions"
 
-msgid "PHP and nginx are on the newest patch of their branch."
-msgstr "PHP et nginx sont sur le dernier correctif de leur branche."
 
 msgid "Newer patches are available: {}. Use Update on their row."
 msgstr "Des correctifs plus récents sont disponibles : {}. Utilisez Mettre à jour sur leur ligne."
 
-msgid "Nothing to check: no PHP or nginx version is installed yet."
-msgstr "Rien à vérifier : aucune version de PHP ou de nginx n'est encore installée."
 
 msgid "{} is installed."
 msgstr "{} est installé."
@@ -800,3 +784,210 @@ msgstr "php.net n'a pas encore de version de Xdebug pour PHP {}."
 
 msgid "Saving the data of {}…"
 msgstr "Sauvegarde des données de {}…"
+
+msgid "Open the download page"
+msgstr "Ouvrir la page de téléchargement"
+
+msgid "Use these to connect a project or an app."
+msgstr "Utilisez-les pour connecter un projet ou une application."
+
+msgid "Connection details"
+msgstr "Infos de connexion"
+
+msgid "Copy {}"
+msgstr "Copier : {}"
+
+msgid "none"
+msgstr "aucun"
+
+msgid "Host"
+msgstr "Hôte"
+
+msgid "Port"
+msgstr "Port"
+
+msgid "Database"
+msgstr "Base de données"
+
+msgid "User name"
+msgstr "Utilisateur"
+
+msgid "Password"
+msgstr "Mot de passe"
+
+msgid "URL"
+msgstr "URL"
+
+msgid "SMTP port"
+msgstr "Port SMTP"
+
+msgid "Endpoint"
+msgstr "Point de terminaison"
+
+msgid "Access key"
+msgstr "Clé d'accès"
+
+msgid "Secret key"
+msgstr "Clé secrète"
+
+msgid "Region"
+msgstr "Région"
+
+msgid "Path-style"
+msgstr "Style chemin"
+
+msgid "Open in…"
+msgstr "Ouvrir dans…"
+
+msgid "Drop"
+msgstr "Supprimer"
+
+msgid "new_database"
+msgstr "nouvelle_base"
+
+msgid "New database name"
+msgstr "Nom de la nouvelle base"
+
+msgid "Create"
+msgstr "Créer"
+
+msgid "Loading…"
+msgstr "Chargement…"
+
+msgid "No database yet."
+msgstr "Aucune base pour l'instant."
+
+msgid "Fewest processes, always running"
+msgstr "Processus au minimum, toujours lancés"
+
+msgid "Most processes, under load"
+msgstr "Processus au maximum, sous charge"
+
+msgid "Seconds an extra process stays idle"
+msgstr "Secondes d'inactivité avant l'arrêt d'un processus en plus"
+
+msgid "Keep its data in {}"
+msgstr "Garder ses données dans {}"
+
+msgid "Delete its data too"
+msgstr "Supprimer aussi ses données"
+
+msgid "This deletes {} and everything in it. Type {} to confirm."
+msgstr "Ceci supprime {} et tout son contenu. Tapez {} pour confirmer."
+
+msgid "Name to confirm"
+msgstr "Nom à confirmer"
+
+msgid "Databases"
+msgstr "Bases de données"
+
+msgid "Keep running"
+msgstr "Toujours lancé"
+
+msgid "Keep {} running"
+msgstr "Garder {} lancé"
+
+msgid "Install from a file"
+msgstr "Installer depuis un fichier"
+
+msgid "{} busy"
+msgstr "{} occupé(s)"
+
+msgid "{} busy, {} waiting"
+msgstr "{} occupé(s), {} en attente"
+
+msgid "{} to {} processes, extra ones stop after {} s idle"
+msgstr "{} à {} processus, ceux en plus s'arrêtent après {} s d'inactivité"
+
+msgid "Install {}"
+msgstr "Installer {}"
+
+msgid "Connect to {}"
+msgstr "Se connecter à {}"
+
+msgid "Databases of {}"
+msgstr "Bases de données de {}"
+
+msgid "Processes of {}"
+msgstr "Processus de {}"
+
+msgid "Remove {}?"
+msgstr "Supprimer {} ?"
+
+msgid "Open the web UI"
+msgstr "Ouvrir l'interface web"
+
+msgid "Open the console"
+msgstr "Ouvrir la console"
+
+msgid "Every installed version is on the newest patch of its branch."
+msgstr "Chaque version installée est au dernier correctif de sa branche."
+
+msgid "Nothing to check: no version is installed yet."
+msgstr "Rien à vérifier : aucune version n'est encore installée."
+
+msgid "{} is removed. Its data stays in {}."
+msgstr "{} est supprimé. Ses données restent dans {}."
+
+msgid "{} cannot start: {} holds its port."
+msgstr "{} ne peut pas démarrer : {} occupe son port."
+
+msgid "{} cannot start: another program holds its port {}."
+msgstr "{} ne peut pas démarrer : un autre programme occupe son port {}."
+
+msgid "Xdebug {} is on for {}."
+msgstr "Xdebug {} est activé pour {}."
+
+msgid "Xdebug is off for {}."
+msgstr "Xdebug est désactivé pour {}."
+
+msgid "{} now runs {} processes."
+msgstr "{} lance désormais {} processus."
+
+msgid "{} keeps running, even with no site."
+msgstr "{} reste lancé, même sans site."
+
+msgid "{} runs only while an enabled site needs it."
+msgstr "{} ne tourne que lorsqu'un site activé en a besoin."
+
+msgid "The processes must be whole numbers: at least 1, and the most no fewer than the least."
+msgstr "Les processus doivent être des nombres entiers : au moins 1, et le maximum pas moins que le minimum."
+
+msgid "The file picker could not open: {}"
+msgstr "Le sélecteur de fichier n'a pas pu s'ouvrir : {}"
+
+msgid "{} could not start: {}"
+msgstr "{} n'a pas pu démarrer : {}"
+
+msgid "Drop the database {} and every table in it? This cannot be undone."
+msgstr "Supprimer la base {} et toutes ses tables ? Cette action est définitive."
+
+msgid "php.net publishes no checksum for Xdebug, so Ochre cannot check the download for {}. Download it anyway?"
+msgstr "php.net ne publie pas de somme de contrôle pour Xdebug : Ochre ne peut pas vérifier le téléchargement pour {}. Le télécharger quand même ?"
+
+msgid "{} is signed with a key Ochre does not know, so its signature cannot be checked. Install it anyway?"
+msgstr "{} est signé avec une clé qu'Ochre ne connaît pas : sa signature ne peut pas être vérifiée. L'installer quand même ?"
+
+msgid "Download"
+msgstr "Télécharger"
+
+msgid "Turning Xdebug on for {}…"
+msgstr "Activation d'Xdebug pour {}…"
+
+msgid "Change"
+msgstr "Modifier"
+
+msgid "Xdebug"
+msgstr "Xdebug"
+
+msgid "Xdebug {}"
+msgstr "Xdebug {}"
+
+msgid "LTS"
+msgstr "LTS"
+
+msgid "Innovation"
+msgstr "Innovation"
+
+msgid "Install {} from a file"
+msgstr "Installer {} depuis un fichier"

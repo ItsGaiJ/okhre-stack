@@ -2,8 +2,8 @@
 
 import { Theme } from "theme.slint";
 import { Texts } from "texts.slint";
-import { SlotRow, Offer, Task, Conn, Ask, Tone, Notice } from "types.slint";
-import { AgentBanner, Badge, Button, Dot, IconButton, Icons, ProgressBar } from "controls.slint";
+import { SlotRow, SlotSection, Offer, Task, Conn, Ask, Tone, Notice, Panel } from "types.slint";
+import { AgentBanner, Badge, Button, Dot, IconButton, Icons, ProgressBar, Scroller, Switch } from "controls.slint";
 
 component SlotLine inherits VerticalLayout {
     in property <SlotRow> entry;
@@ -12,6 +12,9 @@ component SlotLine inherits VerticalLayout {
     callback rollback(string, string);
     callback remove(SlotRow);
     callback use-nginx(string);
+    callback edit-pool(SlotRow);
+    callback keep-running(string, bool);
+    callback xdebug(string, bool);
 
     Rectangle {
         min-height: Theme.row-height;
@@ -71,14 +74,6 @@ component SlotLine inherits VerticalLayout {
                         }
                     }
                 }
-
-                // One nginx serves every site; its badge says which.
-                if root.entry.tool != "nginx": Text {
-                    text: root.entry.used-by == "" ? @tr("not used by a site") : @tr("used by {}", root.entry.used-by);
-                    color: Theme.muted;
-                    font-size: Theme.font-small;
-                    overflow: elide;
-                }
             }
 
             if root.entry.tool == "nginx" && !root.entry.in-use: VerticalLayout {
@@ -124,6 +119,68 @@ component SlotLine inherits VerticalLayout {
         }
     }
 
+    if root.entry.tool == "php": HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 4px;
+        padding-bottom: 4px;
+        spacing: 8px;
+        Text {
+            text: Texts.pool-text(root.entry.min, root.entry.max, root.entry.idle);
+            color: Theme.muted;
+            font-size: Theme.font-small;
+            horizontal-stretch: 1;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            Button {
+                text: @tr("Change");
+                enabled: !root.busy;
+                clicked => {
+                    root.edit-pool(root.entry);
+                }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            Switch {
+                checked: root.entry.keep-running;
+                label: @tr("Keep running");
+                toggled => {
+                    root.keep-running(root.entry.slot, !root.entry.keep-running);
+                }
+            }
+        }
+
+        Text {
+            text: @tr("Keep running");
+            color: Theme.text-2;
+            font-size: Theme.font-small;
+            vertical-alignment: center;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            Switch {
+                checked: root.entry.xdebug != "";
+                label: @tr("Xdebug");
+                toggled => {
+                    root.xdebug(root.entry.slot, root.entry.xdebug == "");
+                }
+            }
+        }
+
+        Text {
+            text: root.entry.xdebug == "" ? @tr("Xdebug") : @tr("Xdebug {}", root.entry.xdebug);
+            color: Theme.text-2;
+            font-size: Theme.font-small;
+            vertical-alignment: center;
+        }
+    }
+
     for warning in root.entry.warnings: Text {
         text: Texts.notice-text(warning);
         color: Theme.warn;
@@ -133,16 +190,16 @@ component SlotLine inherits VerticalLayout {
 }
 
 component SlotGroup inherits VerticalLayout {
-    in property <string> title;
-    in property <string> tool;
-    in property <string> empty;
-    in property <[SlotRow]> slots;
+    in property <SlotSection> section;
     in property <bool> busy;
     callback install-version(string);
     callback update(string, string);
     callback rollback(string, string);
     callback remove(SlotRow);
     callback use-nginx(string);
+    callback edit-pool(SlotRow);
+    callback keep-running(string, bool);
+    callback xdebug(string, bool);
 
     spacing: 4px;
 
@@ -150,9 +207,10 @@ component SlotGroup inherits VerticalLayout {
         spacing: 10px;
         alignment: start;
         Text {
-            text: root.title;
+            text: root.section.title;
             color: Theme.text;
-            font-weight: 600;
+            font-size: Theme.font-heading;
+            font-weight: 700;
             vertical-alignment: center;
         }
 
@@ -160,18 +218,27 @@ component SlotGroup inherits VerticalLayout {
             text: @tr("Install a version");
             enabled: !root.busy;
             clicked => {
-                root.install-version(root.tool);
+                root.install-version(root.section.tool);
             }
         }
     }
 
-    if root.slots.length == 0: Text {
-        text: root.empty;
+    if root.section.slots.length == 0: Text {
+        text: Texts.nothing-installed(root.section.tool, root.section.title);
         color: Theme.muted;
     }
-    for row in root.slots: SlotLine {
+    for row in root.section.slots: SlotLine {
         entry: row;
         busy: root.busy;
+        edit-pool(row) => {
+            root.edit-pool(row);
+        }
+        keep-running(slot, on) => {
+            root.keep-running(slot, on);
+        }
+        xdebug(slot, on) => {
+            root.xdebug(slot, on);
+        }
         update(tool, slot) => {
             root.update(tool, slot);
         }
@@ -218,6 +285,14 @@ component OfferLine inherits Rectangle {
                 tone: root.offer.support == "end_of_life" ? Tone.bad : Tone.warn;
             }
         }
+        // MySQL's lines: LTS gets patches for years, Innovation until the next release.
+        if root.offer.tool == "mysql" && (root.offer.support == "active" || root.offer.support == "innovation"): VerticalLayout {
+            alignment: center;
+            Badge {
+                text: root.offer.support == "active" ? @tr("LTS") : @tr("Innovation");
+                tone: root.offer.support == "active" ? Tone.ok : Tone.busy;
+            }
+        }
         if !root.offer.verified: VerticalLayout {
             alignment: center;
             Badge {
@@ -251,16 +326,16 @@ component OfferLine inherits Rectangle {
 
 export component Versions inherits VerticalLayout {
     in property <Conn> connection;
-    in property <[SlotRow]> php-slots;
-    in property <[SlotRow]> nginx-slots;
+    in property <[SlotSection]> sections;
     in property <[Offer]> offers;
-    // php or nginx while its offers are shown.
+    // The tool whose offers are shown; empty for the installed versions.
     in-out property <string> offers-tool;
     in property <Task> task;
     // What the last task or check found; empty when there is nothing to say.
     in-out property <Notice> result;
     // Settings > Advanced > Show maintenance actions.
     in property <bool> maintenance;
+    in property <bool> from-file;
     callback start-agent();
     callback check-updates();
     callback rescan();
@@ -269,7 +344,11 @@ export component Versions inherits VerticalLayout {
     callback update(string, string);
     callback rollback(string, string);
     callback use-nginx(string);
+    callback install-file(string);
+    callback keep-running(string, bool);
+    callback xdebug(string, bool);
     callback ask(Ask);
+    callback panel(Panel);
 
     property <bool> busy: root.task.code != "";
 
@@ -288,10 +367,21 @@ export component Versions inherits VerticalLayout {
                 }
             }
         }
+        // Settings > Advanced > Install from a file.
+        if root.offers-tool != "" && root.from-file: VerticalLayout {
+            alignment: center;
+            Button {
+                text: @tr("Install from a file");
+                enabled: !root.busy;
+                clicked => {
+                    root.install-file(root.offers-tool);
+                }
+            }
+        }
 
         Text {
             color: Theme.text;
-            text: root.offers-tool == "" ? @tr("Versions") : root.offers-tool == "php" ? @tr("Install PHP") : @tr("Install nginx");
+            text: root.offers-tool == "" ? @tr("Versions") : Texts.install-title(root.offers-tool);
             font-size: Theme.font-heading;
             font-weight: 600;
             horizontal-stretch: 1;
@@ -390,70 +480,59 @@ export component Versions inherits VerticalLayout {
         }
     }
 
-    if root.connection == Conn.connected && root.offers-tool == "": Flickable {
+    if root.connection == Conn.connected && root.offers-tool == "": Scroller {
         vertical-stretch: 1;
-        content-width: self.width;
         content-height: lists.preferred-height;
         lists := VerticalLayout {
             width: parent.width;
             spacing: 12px;
             alignment: start;
 
-            SlotGroup {
-                title: "PHP";
-                tool: "php";
-                empty: @tr("No PHP version is installed.");
-                slots: root.php-slots;
-                busy: root.busy;
-                install-version(tool) => {
-                    root.offers-tool = tool;
-                    root.show-offers(tool);
+            for section[index] in root.sections: VerticalLayout {
+                spacing: 12px;
+                if index > 0: Rectangle {
+                    height: 1px;
+                    background: Theme.border;
                 }
-                update(tool, slot) => {
-                    root.update(tool, slot);
-                }
-                rollback(tool, slot) => {
-                    root.rollback(tool, slot);
-                }
-                remove(row) => {
-                    root.ask({ code: "remove_slot", first: row.title, tool: row.tool, target: row.slot });
-                }
-            }
-
-            Rectangle {
-                height: 1px;
-                background: Theme.border;
-            }
-
-            SlotGroup {
-                title: "nginx";
-                tool: "nginx";
-                empty: @tr("nginx is not installed.");
-                slots: root.nginx-slots;
-                busy: root.busy;
-                use-nginx(slot) => {
-                    root.use-nginx(slot);
-                }
-                install-version(tool) => {
-                    root.offers-tool = tool;
-                    root.show-offers(tool);
-                }
-                update(tool, slot) => {
-                    root.update(tool, slot);
-                }
-                rollback(tool, slot) => {
-                    root.rollback(tool, slot);
-                }
-                remove(row) => {
-                    root.ask({ code: "remove_slot", first: row.title, tool: row.tool, target: row.slot });
+                SlotGroup {
+                    section: section;
+                    busy: root.busy;
+                    install-version(tool) => {
+                        root.offers-tool = tool;
+                        root.show-offers(tool);
+                    }
+                    use-nginx(slot) => {
+                        root.use-nginx(slot);
+                    }
+                    update(tool, slot) => {
+                        root.update(tool, slot);
+                    }
+                    rollback(tool, slot) => {
+                        root.rollback(tool, slot);
+                    }
+                    remove(row) => {
+                        if row.data-folder != "" {
+                            root.panel({ kind: "remove_data", title: row.title, tool: row.tool, slot: row.slot, folder: row.data-folder, name: row.data-name });
+                        } else {
+                            root.ask({ code: "remove_slot", first: row.title, tool: row.tool, target: row.slot });
+                        }
+                    }
+                    edit-pool(row) => {
+                        root.panel({ kind: "pool", title: row.title, tool: row.tool, slot: row.slot, min: row.min, max: row.max, idle: row.idle });
+                    }
+                    keep-running(slot, on) => {
+                        root.keep-running(slot, on);
+                    }
+                    xdebug(slot, on) => {
+                        root.xdebug(slot, on);
+                    }
                 }
             }
         }
     }
 
-    if root.connection == Conn.connected && root.offers-tool != "": Flickable {
+    if root.connection == Conn.connected && root.offers-tool != "": Scroller {
         vertical-stretch: 1;
-        content-width: self.width;
         content-height: offer-list.preferred-height;
         offer-list := VerticalLayout {
             width: parent.width;

@@ -27,6 +27,7 @@ export global Icons {
     out property <string> versions: "M8 2.5l5.5 3l-5.5 3l-5.5-3z M2.5 8.5l5.5 3l5.5-3 M2.5 11.5l5.5 3l5.5-3";
     out property <string> plus: "M8 3v10 M3 8h10";
     out property <string> more: "M3.5 7.5h1v1h-1z M7.5 7.5h1v1h-1z M11.5 7.5h1v1h-1z";
+    out property <string> copy: "M5.5 5.5h8v8h-8z M10.5 5.5v-3h-8v8h3";
     out property <string> open: "M9.5 2.5h4v4 M13.5 2.5l-6 6 M11.5 9.5v4h-9v-9h4";
 }
 
@@ -653,6 +654,56 @@ export component ProgressBar inherits Rectangle {
         width: parent.width * Math.clamp(root.value, 0, 1);
         border-radius: 3px;
         background: Theme.accent;
+    }
+}
+
+// A Flickable with a scroll bar while its content is taller than it. The bar
+// sits in the page's right padding by default; `bar-x` moves it.
+export component Scroller {
+    in property <length> content-height;
+    in property <length> bar-x: root.width + 4px;
+
+    // Like a Flickable in a layout: as tall as its content when there is room.
+    preferred-height: root.content-height;
+    min-height: 0px;
+
+    property <length> overflow: root.content-height - root.height;
+    property <length> thumb-height: Math.max(24px, root.height * root.height / Math.max(1px, root.content-height));
+
+    flick := Flickable {
+        width: root.width;
+        height: root.height;
+        content-width: self.width;
+        content-height: root.content-height;
+        @children
+    }
+
+    if root.overflow > 0: Rectangle {
+        x: root.bar-x - 4px;
+        width: 12px;
+
+        thumb := Rectangle {
+            x: 4px;
+            y: -flick.content-y / root.overflow * (root.height - root.thumb-height);
+            width: 4px;
+            height: root.thumb-height;
+            border-radius: 2px;
+            background: drag.has-hover || drag.pressed ? Theme.muted : Theme.off.with-alpha(0.6);
+        }
+
+        drag := TouchArea {
+            property <length> start;
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down {
+                    self.start = flick.content-y;
+                }
+            }
+            moved => {
+                if self.pressed {
+                    flick.content-y = Math.clamp(self.start - (self.mouse-y - self.pressed-y) * root.overflow / Math.max(1px, root.height - root.thumb-height), -root.overflow, 0px);
+                }
+            }
+        }
     }
 }
 

@@ -4,7 +4,7 @@
 //! one at a time. Errors from the user's own actions show above it; see
 //! `view::Ui::notice`.
 
-use ochre_proto::{HostsStatus, TlsStatus, WarningCode};
+use ochre_proto::{ErrorCode, HostsStatus, TlsStatus, WarningCode};
 
 use crate::state::GroupView;
 use crate::view::NoticeView;
@@ -20,13 +20,16 @@ pub struct RolledBack {
 
 pub struct Facts<'a> {
     pub hosts: Option<&'a HostsStatus>,
+    /// Domains of the projects switched off. The agent leaves them out of the
+    /// wanted entries, but the hosts file may keep them until the project goes.
+    pub idle_domains: &'a [String],
     pub tls: Option<&'a TlsStatus>,
     pub groups: &'a [GroupView],
     pub rolled_back: Option<&'a RolledBack>,
 }
 
-/// Most important first: the hosts file, the CA, a service to restart, a
-/// rollback. `dismissed` holds what the user closed; a notice whose content
+/// Most important first: the hosts file, the CA, a service another program
+/// keeps from starting, a service to restart, a rollback. `dismissed` holds what the user closed; a notice whose content
 /// changed shows again.
 pub fn status_notice(facts: &Facts, dismissed: &[NoticeView]) -> Option<NoticeView> {
     candidates(facts)
@@ -39,18 +42,29 @@ fn candidates(facts: &Facts) -> Vec<NoticeView> {
     if let Some(hosts) = facts.hosts {
         if hosts.malformed {
             out.push(NoticeView::new("hosts_malformed", "", ""));
-        } else if !hosts.in_sync {
-            let names = if hosts.missing.is_empty() {
-                &hosts.extra
-            } else {
-                &hosts.missing
-            };
-            let code = if hosts.missing.is_empty() {
-                "hosts_extra"
-            } else {
-                "hosts_out_of_sync"
-            };
-            out.push(NoticeView::new(code, &names.join(", "), "").with_action("update_hosts", ""));
+        } else if !hosts.missing.is_empty() {
+            out.push(
+                NoticeView::new("hosts_out_of_sync", &hosts.missing.join(", "), "")
+                    .with_action("update_hosts", ""),
+            );
+        } else {
+            let extra: Vec<&str> = hosts
+                .extra
+                .iter()
+                .filter(|domain| {
+                    !facts
+                        .idle_domains
+                        .iter()
+                        .any(|idle| idle.eq_ignore_ascii_case(domain))
+                })
+                .map(String::as_str)
+                .collect();
+            if !extra.is_empty() {
+                out.push(
+                    NoticeView::new("hosts_extra", &extra.join(", "), "")
+                        .with_action("update_hosts", ""),
+                );
+            }
         }
     }
     if let Some(tls) = facts.tls
@@ -58,6 +72,25 @@ fn candidates(facts: &Facts) -> Vec<NoticeView> {
         && !tls.ca_trusted
     {
         out.push(NoticeView::new("ca_not_trusted", "", "").with_action("trust", ""));
+    }
+    for group in facts.groups {
+        let Some(error) = &group.error else {
+            continue;
+        };
+        if error.code != ErrorCode::PortInUse {
+            continue;
+        }
+        let param = |key: &str| match error.params.get(key) {
+            Some(serde_json::Value::String(text)) => text.clone(),
+            Some(other) => other.to_string(),
+            None => String::new(),
+        };
+        let process = param("process");
+        out.push(if process.is_empty() {
+            NoticeView::new("service_blocked_unknown", &group.title, &param("port"))
+        } else {
+            NoticeView::new("service_blocked", &group.title, &process)
+        });
     }
     for group in facts.groups {
         let restart = group
@@ -127,6 +160,11 @@ mod tests {
             warnings: vec![
                 Warning::new(WarningCode::RestartRequired).with("reason", "max_requests"),
             ],
+            tool: None,
+            run: false,
+            second_port: None,
+            busy: 0,
+            queued: 0,
         }
     }
 
@@ -137,6 +175,7 @@ mod tests {
         let groups = [pool_to_restart()];
         let facts = Facts {
             hosts: Some(&out_of_sync),
+            idle_domains: &[],
             tls: Some(&untrusted),
             groups: &groups,
             rolled_back: None,
@@ -165,10 +204,71 @@ mod tests {
     }
 
     #[test]
+    fn a_service_kept_from_starting_names_the_program() {
+        let blocked = |process: Option<&str>| {
+            let mut error = ochre_proto::ErrorBody::new(ErrorCode::PortInUse).with("port", 18025);
+            if let Some(process) = process {
+                error = error.with("pid", 812).with("process", process);
+            }
+            GroupView {
+                name: "mailpit".to_owned(),
+                title: "Mailpit".to_owned(),
+                pool: false,
+                error: Some(error),
+                warnings: Vec::new(),
+                ..pool_to_restart()
+            }
+        };
+        let notice = |group: GroupView| {
+            let groups = [group];
+            let facts = Facts {
+                hosts: None,
+                idle_domains: &[],
+                tls: None,
+                groups: &groups,
+                rolled_back: None,
+            };
+            status_notice(&facts, &[]).unwrap()
+        };
+        assert_eq!(
+            notice(blocked(Some("MailHog.exe"))),
+            NoticeView::new("service_blocked", "Mailpit", "MailHog.exe")
+        );
+        assert_eq!(
+            notice(blocked(None)),
+            NoticeView::new("service_blocked_unknown", "Mailpit", "18025")
+        );
+    }
+
+    #[test]
+    fn a_switched_off_project_keeps_its_hosts_entry_quietly() {
+        let status = hosts(&[], &["shop.test", "old.test"]);
+        let notice = |idle: &[String]| {
+            let facts = Facts {
+                hosts: Some(&status),
+                idle_domains: idle,
+                tls: None,
+                groups: &[],
+                rolled_back: None,
+            };
+            status_notice(&facts, &[])
+        };
+        assert_eq!(
+            notice(&["Shop.test".to_owned()]).map(|notice| notice.first),
+            Some("old.test".to_owned())
+        );
+        assert_eq!(
+            notice(&["shop.test".to_owned(), "old.test".to_owned()]),
+            None
+        );
+    }
+
+    #[test]
     fn a_dismissed_notice_shows_again_when_it_changes() {
         let before = hosts(&["shop.test"], &[]);
         let facts = |hosts| Facts {
             hosts: Some(hosts),
+            idle_domains: &[],
             tls: None,
             groups: &[],
             rolled_back: None,
@@ -192,6 +292,7 @@ mod tests {
         let trusted = tls(true);
         let facts = Facts {
             hosts: Some(&extra),
+            idle_domains: &[],
             tls: Some(&trusted),
             groups: &[],
             rolled_back: Some(&rolled),

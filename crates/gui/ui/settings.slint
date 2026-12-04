@@ -52,6 +52,7 @@ export component Settings inherits VerticalLayout {
     in-out property <int> navigation; // 0 sidebar, 1 top bar
     in-out property <bool> advanced;
     in-out property <bool> maintenance;
+    in-out property <bool> install-from-file;
     in property <string> app-version;
     in property <string> build;
     in property <string> agent-version;
@@ -134,6 +135,11 @@ export component Settings inherits VerticalLayout {
             SwitchLine {
                 checked <=> root.advanced;
                 text: @tr("Show individual PHP processes");
+            }
+
+            SwitchLine {
+                checked <=> root.install-from-file;
+                text: @tr("Install from a file");
             }
 
             SwitchLine {

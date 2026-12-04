@@ -4,9 +4,10 @@
 //! offer. No Slint types here.
 
 use ochre_core::version::Version;
-use ochre_proto::{Available, SlotList, Tool, Warning};
+use ochre_proto::{Available, PoolSettings, ServiceState, SlotList, Tool, Warning};
 
 use crate::sites::pool_group;
+use crate::state::{GroupView, Tone};
 use crate::view::tool_title;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,6 +27,18 @@ pub struct SlotView {
     pub hold: bool,
     /// nginx only: the version that serves every site.
     pub selected: bool,
+    /// PHP only.
+    pub pool: Option<PoolSettings>,
+    /// PHP only: the Xdebug version while it is on, else empty.
+    pub xdebug: String,
+}
+
+/// An installed service that does not run: no enabled site needs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IdleView {
+    pub title: String,
+    pub tool: Tool,
+    pub slot: String,
 }
 
 /// One branch the publisher offers, at its newest patch.
@@ -69,6 +82,8 @@ pub fn slots(list: &SlotList, available: Option<&Available>) -> Vec<SlotView> {
                 warnings: info.warnings.clone(),
                 hold: info.hold,
                 selected: info.selected,
+                pool: info.pool,
+                xdebug: info.xdebug.clone().unwrap_or_default(),
             }
         })
         .collect()
@@ -102,16 +117,75 @@ pub fn offers(available: &Available, list: &SlotList) -> Vec<OfferView> {
 
 /// Installed services that do not run because no enabled site needs them:
 /// each PHP slot without its pool, and nginx while it has no row.
-pub fn idle(php: &[SlotView], nginx: &[SlotView], running: &[&str]) -> Vec<String> {
-    let mut idle: Vec<String> = php
+pub fn idle(php: &[SlotView], nginx: &[SlotView], running: &[&str]) -> Vec<IdleView> {
+    let mut idle: Vec<IdleView> = php
         .iter()
         .filter(|row| !running.contains(&pool_group(&row.slot).as_str()))
-        .map(|row| tool_title(row.tool, &row.slot))
+        .map(|row| IdleView {
+            title: tool_title(row.tool, &row.slot),
+            tool: row.tool,
+            slot: row.slot.clone(),
+        })
         .collect();
     if !nginx.is_empty() && !running.contains(&"nginx") {
-        idle.push("nginx".to_owned());
+        idle.push(IdleView {
+            title: "nginx".to_owned(),
+            tool: Tool::Nginx,
+            slot: String::new(),
+        });
     }
     idle
+}
+
+/// The PHP pools that are stopped and that no site or *Keep running* asks
+/// for: they show as idle, not as a pool that is off.
+pub fn unneeded_pools(php: &[SlotView], groups: &[GroupView]) -> Vec<String> {
+    php.iter()
+        .filter(|row| row.used_by.is_empty() && !row.pool.is_some_and(|pool| pool.run))
+        .map(|row| pool_group(&row.slot))
+        .filter(|name| {
+            groups
+                .iter()
+                .find(|group| &group.name == name)
+                .is_none_or(|group| {
+                    group
+                        .members
+                        .iter()
+                        .all(|member| member.state == ServiceState::Stopped)
+                })
+        })
+        .collect()
+}
+
+/// A PHP pool runs its fewest processes and starts more under load: its
+/// stopped extra members are no warning.
+pub fn calm_pools(php: &[SlotView], groups: &mut [GroupView]) {
+    for group in groups.iter_mut().filter(|group| group.tone == Tone::Warn) {
+        let min = php
+            .iter()
+            .find(|row| pool_group(&row.slot) == group.name)
+            .and_then(|row| row.pool)
+            .map(|pool| usize::from(pool.min));
+        let quiet = group
+            .members
+            .iter()
+            .all(|member| matches!(member.tone, Tone::Ok | Tone::Off));
+        if quiet && min.is_some_and(|min| group.running >= min) {
+            group.tone = Tone::Ok;
+        }
+    }
+}
+
+/// The data folder a tool keeps for a slot, relative to the root, and the
+/// name the user types to delete it (as `ochre <tool> remove --delete-data`
+/// asks); None for PHP and nginx.
+pub fn data_folder(tool: Tool, slot: &str) -> Option<(String, String)> {
+    let name = crate::view::tool_name(tool);
+    match tool {
+        Tool::Php | Tool::Nginx => None,
+        Tool::Mailpit | Tool::Rustfs => Some((format!(r"data\{name}"), name.to_owned())),
+        Tool::Mysql | Tool::Redis => Some((format!(r"data\{name}\{slot}"), slot.to_owned())),
+    }
 }
 
 /// What *Check for updates* found, as a message code and the newer patches.
@@ -129,6 +203,15 @@ pub fn check_outcome(rows: &[SlotView]) -> (&'static str, String) {
     } else {
         ("updates_available", newer.join(", "))
     }
+}
+
+/// A PHP version's processes as typed: at least one, the most no fewer
+/// than the least, and the idle time in seconds.
+pub fn pool_numbers(min: &str, max: &str, idle: &str) -> Option<(u8, u8, u32)> {
+    let min: u8 = min.trim().parse().ok()?;
+    let max: u8 = max.trim().parse().ok()?;
+    let idle: u32 = idle.trim().parse().ok()?;
+    (min >= 1 && max >= min).then_some((min, max, idle))
 }
 
 fn newest_in(available: &Available, slot: &str) -> Option<String> {
@@ -227,12 +310,107 @@ mod tests {
     #[test]
     fn installed_services_without_a_site_are_idle() {
         let php = slots(&list(), None);
-        assert_eq!(idle(&php, &[], &[]), ["PHP 8.4"]);
+        let titles = |idle: Vec<IdleView>| -> Vec<String> {
+            idle.into_iter().map(|row| row.title).collect()
+        };
+        assert_eq!(titles(idle(&php, &[], &[])), ["PHP 8.4"]);
+        assert_eq!(idle(&php, &[], &[])[0].slot, "8.4");
         assert!(idle(&php, &[], &["php84", "nginx"]).is_empty());
         let mut nginx = php.clone();
         nginx[0].tool = Tool::Nginx;
-        assert_eq!(idle(&[], &nginx, &[]), ["nginx"]);
+        assert_eq!(titles(idle(&[], &nginx, &[])), ["nginx"]);
         assert!(idle(&[], &nginx, &["nginx"]).is_empty());
+    }
+
+    fn pool(states: &[ServiceState]) -> Vec<GroupView> {
+        let mut services = crate::state::State::default();
+        services.replace_all(
+            states
+                .iter()
+                .enumerate()
+                .map(|(at, state)| ochre_proto::ServiceStatus {
+                    service: format!("php84-{}", at + 1),
+                    group: Some("php84".to_owned()),
+                    state: *state,
+                    pid: None,
+                    port: 15841,
+                    restarts: 0,
+                    since: "2026-12-04T12:00:00Z".to_owned(),
+                    error: None,
+                    warnings: Vec::new(),
+                    used_by: Vec::new(),
+                    busy: false,
+                    queued: 0,
+                    run: false,
+                    second_port: None,
+                })
+                .collect(),
+        );
+        services.groups()
+    }
+
+    #[test]
+    fn a_pool_at_its_fewest_processes_is_calm() {
+        let mut php = slots(&list(), None);
+        let settings = |min| PoolSettings {
+            min,
+            max: 4,
+            idle: 300,
+            run: true,
+        };
+        let tone = |php: &[SlotView]| {
+            let mut groups = pool(&[ServiceState::Running, ServiceState::Stopped]);
+            calm_pools(php, &mut groups);
+            groups[0].tone
+        };
+        assert_eq!(tone(&php), Tone::Warn);
+        php[0].pool = Some(settings(1));
+        assert_eq!(tone(&php), Tone::Ok);
+        php[0].pool = Some(settings(2));
+        assert_eq!(tone(&php), Tone::Warn);
+    }
+
+    #[test]
+    fn a_stopped_pool_nothing_asks_for_is_idle() {
+        let groups = |state: ServiceState| pool(&[state]);
+        let mut php = slots(&list(), None);
+        php[0].used_by.clear();
+        assert_eq!(
+            unneeded_pools(&php, &groups(ServiceState::Stopped)),
+            ["php84"]
+        );
+        assert_eq!(unneeded_pools(&php, &[]), ["php84"]);
+        assert!(unneeded_pools(&php, &groups(ServiceState::Running)).is_empty());
+        php[0].pool = Some(PoolSettings {
+            min: 1,
+            max: 8,
+            idle: 300,
+            run: true,
+        });
+        assert!(unneeded_pools(&php, &groups(ServiceState::Stopped)).is_empty());
+        assert!(unneeded_pools(&slots(&list(), None), &groups(ServiceState::Stopped)).is_empty());
+    }
+
+    #[test]
+    fn pool_numbers_are_whole_and_ordered() {
+        assert_eq!(pool_numbers("2", " 4 ", "60"), Some((2, 4, 60)));
+        assert_eq!(pool_numbers("0", "4", "60"), None);
+        assert_eq!(pool_numbers("5", "4", "60"), None);
+        assert_eq!(pool_numbers("2", "four", "60"), None);
+        assert_eq!(pool_numbers("2", "4", "-1"), None);
+    }
+
+    #[test]
+    fn services_with_data_name_their_folder() {
+        assert_eq!(data_folder(Tool::Php, "8.4"), None);
+        assert_eq!(
+            data_folder(Tool::Mysql, "8.4"),
+            Some((r"data\mysql\8.4".to_owned(), "8.4".to_owned()))
+        );
+        assert_eq!(
+            data_folder(Tool::Rustfs, "1.0"),
+            Some((r"data\rustfs".to_owned(), "rustfs".to_owned()))
+        );
     }
 
     #[test]

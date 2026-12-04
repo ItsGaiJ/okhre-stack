@@ -185,6 +185,11 @@ mod tests {
             members: Vec::new(),
             error: None,
             warnings: Vec::new(),
+            tool: None,
+            run: false,
+            second_port: None,
+            busy: 0,
+            queued: 0,
         }
     }
 

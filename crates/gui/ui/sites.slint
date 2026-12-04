@@ -3,7 +3,7 @@
 import { Theme } from "theme.slint";
 import { Texts } from "texts.slint";
 import { Site, SiteState, SiteForm, DomainRow, FormErrors, Conn, Ask, Tone } from "types.slint";
-import { AgentBanner, Button, Choice, Dot, Field, Icon, IconButton, Icons, MenuFrame, MenuItem, Switch } from "controls.slint";
+import { AgentBanner, Button, Choice, Dot, Field, Icon, IconButton, Icons, MenuFrame, MenuItem, Scroller, Switch } from "controls.slint";
 
 component GroupTitle inherits Text {
     color: Theme.text-2;
@@ -191,7 +191,7 @@ component FormRow inherits VerticalLayout {
     }
 }
 
-component SiteFormPanel inherits Flickable {
+component SiteFormPanel inherits Scroller {
     in-out property <SiteForm> form;
     in property <[DomainRow]> domains;
     in property <FormErrors> errors;
@@ -206,7 +206,6 @@ component SiteFormPanel inherits Flickable {
     callback save();
     callback cancel();
 
-    content-width: self.width;
     content-height: body.preferred-height;
 
     body := VerticalLayout {
@@ -535,9 +534,8 @@ export component Sites inherits VerticalLayout {
         wrap: word-wrap;
     }
 
-    if !root.form.open: Flickable {
+    if !root.form.open: Scroller {
         vertical-stretch: 1;
-        content-width: self.width;
         content-height: rows.preferred-height;
         rows := VerticalLayout {
             width: parent.width;

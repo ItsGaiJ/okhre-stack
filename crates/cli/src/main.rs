@@ -29,6 +29,7 @@ use serde_json::Value;
 use ochre_proto::client::ClientError;
 
 const AGENT_EXE: &str = "ochre-agent.exe";
+const GUI_EXE: &str = "ochre-gui.exe";
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 const STOP_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -110,9 +111,11 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// The GUI's own preferences
-    #[command(subcommand)]
-    Gui(GuiCommand),
+    /// Open the window, or bring the open one to the front
+    Gui {
+        #[command(subcommand)]
+        command: Option<GuiCommand>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -273,7 +276,10 @@ async fn run(command: Command) -> Result<ExitCode, Failure> {
         Command::Hosts(command) => hosts::run(command).await,
         Command::Tls(command) => tls::run(command).await,
         Command::Rescan { json } => slots::rescan(json).await,
-        Command::Gui(GuiCommand::Reset) => gui_reset(),
+        Command::Gui { command: None } => gui_open(),
+        Command::Gui {
+            command: Some(GuiCommand::Reset),
+        } => gui_reset(),
     }
 }
 
@@ -372,10 +378,23 @@ async fn logs(service: String, lines: u32, follow: bool, json: bool) -> Result<E
     }
 }
 
+/// A window already open comes to the front instead; the GUI sees to that.
+fn gui_open() -> Result<ExitCode, Failure> {
+    let exe = sibling_exe(GUI_EXE)?;
+    ochre_platform::launch::spawn_detached(&exe, &[])
+        .map_err(|err| Failure::Local(format!("cannot start {}: {err}", exe.display())))?;
+    Ok(ExitCode::SUCCESS)
+}
+
 fn agent_exe() -> Result<PathBuf, Failure> {
+    sibling_exe(AGENT_EXE)
+}
+
+/// An executable installed next to this one.
+fn sibling_exe(name: &str) -> Result<PathBuf, Failure> {
     let exe = std::env::current_exe()
         .ok()
-        .and_then(|path| path.parent().map(|dir| dir.join(AGENT_EXE)))
+        .and_then(|path| path.parent().map(|dir| dir.join(name)))
         .ok_or_else(|| Failure::Local("cannot locate the ochre executable".to_owned()))?;
     if exe.is_file() {
         Ok(exe)

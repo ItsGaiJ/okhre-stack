@@ -4,9 +4,11 @@
 #![windows_subsystem = "windows"]
 
 mod backend;
+mod databases;
 mod form;
 mod notices;
 mod settings;
+mod single;
 mod sites;
 mod state;
 mod versions;
@@ -56,12 +58,26 @@ fn main() -> anyhow::Result<()> {
         .with_ansi(false)
         .init();
 
+    let claim = single::claim();
+    if matches!(claim, single::Claim::Shown) {
+        return Ok(());
+    }
+
     slint::BackendSelector::new()
         .backend_name("winit".to_owned())
         .renderer_name("software".to_owned())
         .select()?;
 
     let window = AppWindow::new()?;
+    if let single::Claim::Held(holder) = claim {
+        let weak = window.as_weak();
+        let served = holder.serve(move || {
+            let _ = weak.upgrade_in_event_loop(|window| bring_to_front(&window));
+        });
+        if let Err(err) = served {
+            tracing::warn!("cannot answer later windows: {err}");
+        }
+    }
     window.set_app_version(VERSION.into());
     window.set_build(BUILD.into());
     let settings_path = settings::path();
@@ -80,6 +96,13 @@ fn main() -> anyhow::Result<()> {
         file.save_if_changed(&window);
     }
     Ok(())
+}
+
+fn bring_to_front(window: &AppWindow) {
+    window.window().set_minimized(false);
+    if let Err(err) = window.show() {
+        tracing::warn!("cannot show the window: {err}");
+    }
 }
 
 fn apply_settings(window: &AppWindow, settings: &Settings) {
@@ -109,6 +132,7 @@ fn apply_settings(window: &AppWindow, settings: &Settings) {
     });
     window.set_advanced(settings.advanced);
     window.set_maintenance(settings.maintenance);
+    window.set_install_from_file(settings.install_from_file);
     window.set_rail_wanted(settings.sidebar_collapsed);
 }
 
@@ -138,6 +162,7 @@ fn read_settings(window: &AppWindow) -> Settings {
         },
         advanced: window.get_advanced(),
         maintenance: window.get_maintenance(),
+        install_from_file: window.get_install_from_file(),
         sidebar_collapsed: window.get_rail_wanted(),
     }
 }
@@ -251,10 +276,13 @@ fn connect_callbacks(window: &AppWindow, commands: &UnboundedSender<UiCommand>) 
 }
 
 fn tool(name: &str) -> Tool {
-    if name == "nginx" {
-        Tool::Nginx
-    } else {
-        Tool::Php
+    match name {
+        "nginx" => Tool::Nginx,
+        "mysql" => Tool::Mysql,
+        "redis" => Tool::Redis,
+        "mailpit" => Tool::Mailpit,
+        "rustfs" => Tool::Rustfs,
+        _ => Tool::Php,
     }
 }
 
@@ -453,10 +481,87 @@ fn connect_versions(window: &AppWindow, commands: &UnboundedSender<UiCommand>) {
     let to_backend = sender(commands);
     window.on_use_nginx(move |slot| to_backend(UiCommand::UseNginx(slot.into())));
     let to_backend = sender(commands);
-    window.on_remove_slot(move |name, slot| {
+    window.on_remove_slot(move |name, slot, delete_data| {
         to_backend(UiCommand::RemoveSlot {
             tool: tool(&name),
             slot: slot.into(),
+            delete_data,
+        });
+    });
+    let to_backend = sender(commands);
+    window.on_install_file(move |name, title| {
+        to_backend(UiCommand::InstallFile {
+            tool: tool(&name),
+            title: title.into(),
+        });
+    });
+    let to_backend = sender(commands);
+    window.on_keep_running(move |slot, on| {
+        to_backend(UiCommand::KeepRunning {
+            slot: slot.into(),
+            on,
+        });
+    });
+    let to_backend = sender(commands);
+    window.on_xdebug(move |slot, on, unverified| {
+        to_backend(UiCommand::Xdebug {
+            slot: slot.into(),
+            on,
+            unverified,
+        });
+    });
+    let to_backend = sender(commands);
+    window.on_save_pool(move |slot, min, max, idle| {
+        to_backend(UiCommand::SavePool {
+            slot: slot.into(),
+            min: min.into(),
+            max: max.into(),
+            idle: idle.into(),
+        });
+    });
+    connect_services(window, commands);
+}
+
+/// The MySQL, Redis, Mailpit and RustFS rows, and the databases panel.
+fn connect_services(window: &AppWindow, commands: &UnboundedSender<UiCommand>) {
+    let to_backend = sender(commands);
+    window.on_set_run(move |name, slot, on| {
+        to_backend(UiCommand::SetRun {
+            tool: tool(&name),
+            slot: slot.into(),
+            on,
+        });
+    });
+    let to_backend = sender(commands);
+    window.on_show_connection(move |name, slot, database| {
+        to_backend(UiCommand::ShowConnection {
+            tool: tool(&name),
+            slot: slot.into(),
+            database: database.into(),
+        });
+    });
+    let to_backend = sender(commands);
+    window.on_open_databases(move |slot| to_backend(UiCommand::OpenDatabases(slot.into())));
+    let to_backend = sender(commands);
+    window.on_create_database(move |slot, name| {
+        to_backend(UiCommand::CreateDatabase {
+            slot: slot.into(),
+            name: name.into(),
+        });
+    });
+    let to_backend = sender(commands);
+    window.on_drop_database(move |slot, name| {
+        to_backend(UiCommand::DropDatabase {
+            slot: slot.into(),
+            name: name.into(),
+        });
+    });
+    let to_backend = sender(commands);
+    window.on_open_database(move |client, slot, name| {
+        to_backend(UiCommand::OpenDatabase {
+            client: client.into(),
+            slot: slot.into(),
+            name: name.into(),
         });
     });
 }
