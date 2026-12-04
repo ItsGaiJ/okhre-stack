@@ -4,7 +4,8 @@ A native, open-source local development environment for Windows (PHP, nginx, MyS
 Redis, Mailpit, RustFS), written in Rust with a Slint GUI.
 
 Status: **Phase 2** in progress (the FastCGI dispatcher for PHP, the framework the
-other services run in, MySQL, Redis, Mailpit and RustFS are done; Xdebug comes next). Phases 0 (technical spikes) and 1 (downloads, projects, local domains
+other services run in, MySQL, Redis, Mailpit, RustFS and Xdebug are done; the window's
+pages for them come next). Phases 0 (technical spikes) and 1 (downloads, projects, local domains
 with HTTPS) are done. Not ready for others to use yet.
 
 What works today:
@@ -23,6 +24,9 @@ What works today:
   GitHub releases (`ochre nginx install`), checked against the published SHA-256, updated
   with an automatic rollback when the new build does not start, and builds placed by hand
   under `bin\php\` or `bin\nginx\` picked up as they are.
+- Xdebug per PHP version (`ochre php xdebug 8.4 on`): php.net's build for that version is
+  downloaded once, and the version's `php-cgi` processes restart with it once their
+  current request ends. Off by default; off unloads it and keeps the download for next time.
 - MySQL (`ochre mysql install 8.4`): every release, checked against MySQL's own GPG
   signature, its data folder set up at the first start, and a copy of
   the data made before every update so a rollback puts it back. `ochre db create shop`
@@ -50,7 +54,7 @@ What works today:
   to start the agent. Sidebar or top bar, English
   and French, light and dark.
 
-Not there yet: Xdebug; MySQL, Redis, Mailpit and RustFS in the window; the tray icon.
+Not there yet: MySQL, Redis, Mailpit, RustFS and Xdebug in the window; the tray icon.
 
 ## Requirements
 
@@ -270,8 +274,9 @@ cargo build --workspace
 | `ochre tls trust \| untrust` | Trusts Ochre's CA for the current Windows user, or removes it; Windows asks to confirm. |
 | `ochre tls import-mkcert [--replace]` | Uses mkcert's CA instead of Ochre's own. |
 | `ochre logs <service> [-n 100] [-f] [--json]` | Last lines of a service's log; `-f` keeps following. nginx's log includes its `error.log` and `access.log` lines. |
-| `ochre php list [--json]` | Installed PHP versions: active patch, other patches, previous, used by, processes (`1-8`); `(always on)` when `run` is set. |
+| `ochre php list [--json]` | Installed PHP versions: active patch, other patches, previous, used by, processes (`1-8`), Xdebug (its version, or `off`); `(always on)` when `run` is set. |
 | `ochre php set <8.4> [--min N] [--max N] [--idle SECONDS] [--run \| --no-run] [--json]` | Changes a version's `php-cgi` processes in `etc\app.toml` (comments kept) and applies them at once, without a restart. `--run` keeps the version running with no project. |
+| `ochre php xdebug <8.4> on \| off [--unverified] [--json]` | Loads Xdebug into a PHP version or removes it; the version's processes restart once their current request ends. The first `on` downloads the newest Xdebug php.net built for that version into `bin\pecl\xdebug\`, which needs `--unverified`: php.net publishes no checksum for it. A request starts debugging with the `XDEBUG_TRIGGER` cookie, GET or POST value, while your editor listens on 127.0.0.1:9003. |
 | `ochre php available [--all] [--json]` | What php.net offers, with each version's support state. |
 | `ochre php install <8.4\|8.4.29> [--unverified]` | Downloads, verifies and registers PHP. Old patches have no published checksum and need `--unverified`. |
 | `ochre php install --file <zip> [--unverified]` | Installs a zip downloaded from php.net, named as php.net names it; it is checked against the published SHA-256 like a download, and left where it is. |
