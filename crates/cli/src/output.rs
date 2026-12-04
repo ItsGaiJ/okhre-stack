@@ -1086,38 +1086,26 @@ pub fn saving_data_line(tool: Tool, slot: &str) -> String {
 }
 
 pub fn databases(result: &Databases) -> String {
-    let mut text = format!(
-        "MySQL {} on 127.0.0.1:{}
-",
-        result.slot, result.port
-    );
+    let mut text = format!("MySQL {} on 127.0.0.1:{}\n", result.slot, result.port);
     if result.databases.is_empty() {
-        text.push_str(
-            "No databases yet: ochre db create <name>
-",
-        );
+        text.push_str("No databases yet: ochre db create <name>\n");
     }
     for name in &result.databases {
-        text.push_str(&format!(
-            "  {name}
-"
-        ));
+        text.push_str(&format!("  {name}\n"));
     }
     text
 }
 
 pub fn db_created(result: &DbChanged) -> String {
     format!(
-        "Created the database {} on MySQL {} (127.0.0.1:{}). Its .env lines: ochre db env {}
-",
+        "Created the database {} on MySQL {} (127.0.0.1:{}). Its .env lines: ochre db env {}\n",
         result.name, result.slot, result.port, result.name
     )
 }
 
 pub fn db_dropped(result: &DbChanged) -> String {
     format!(
-        "Deleted the database {} from MySQL {}.
-",
+        "Deleted the database {} from MySQL {}.\n",
         result.name, result.slot
     )
 }
@@ -1125,16 +1113,11 @@ pub fn db_dropped(result: &DbChanged) -> String {
 pub fn db_opened(client: DbClient, name: &str, port: u16) -> String {
     if client.args(port, name).is_empty() {
         format!(
-            "Started {}; connect it to 127.0.0.1:{port} as root, no password, database {name}.
-",
+            "Started {}; connect it to 127.0.0.1:{port} as root, no password, database {name}.\n",
             client.name()
         )
     } else {
-        format!(
-            "Opened {name} in {}.
-",
-            client.name()
-        )
+        format!("Opened {name} in {}.\n", client.name())
     }
 }
 
@@ -1250,10 +1233,7 @@ mod tests {
         let mut member = status("php84-1", ServiceState::Stopped, None);
         member.used_by = vec!["blog".into(), "shop".into()];
         let table = status_table(&[member], SystemTime::now());
-        assert!(table.ends_with(
-            "php84-1 is stopped but these projects need it: blog, shop
-"
-        ));
+        assert!(table.ends_with("php84-1 is stopped but these projects need it: blog, shop\n"));
     }
 
     #[test]
