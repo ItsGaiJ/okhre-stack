@@ -18,6 +18,8 @@ pub mod pipe;
 #[cfg(windows)]
 pub mod ports;
 #[cfg(windows)]
+pub mod programs;
+#[cfg(windows)]
 pub mod system;
 #[cfg(windows)]
 mod win;
