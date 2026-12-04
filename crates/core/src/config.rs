@@ -369,6 +369,8 @@ pub struct PhpPool {
     pub max: u8,
     pub idle: u32,
     pub max_requests: u32,
+    /// `bin/pecl/xdebug/<folder>/php_xdebug.dll` while Xdebug is on.
+    pub xdebug: Option<PathBuf>,
 }
 
 /// A change to a PHP version's pool settings; None keeps the current value.

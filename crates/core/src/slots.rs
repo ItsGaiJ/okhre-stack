@@ -189,6 +189,9 @@ pub struct SlotRecord {
     /// inspection, deleted at the next agent start.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub discard: BTreeSet<Version>,
+    /// PHP only: the folder under `bin/pecl/xdebug/` while Xdebug is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xdebug: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -229,6 +232,12 @@ impl Slots {
 
     fn record(&mut self, key: SlotKey) -> Result<&mut SlotRecord, SlotError> {
         self.0.get_mut(&key).ok_or(SlotError::SlotNotFound { key })
+    }
+
+    /// Turns Xdebug on (its folder under `bin/pecl/xdebug/`) or off.
+    pub fn set_xdebug(&mut self, key: SlotKey, folder: Option<String>) -> Result<(), SlotError> {
+        self.record(key)?.xdebug = folder;
+        Ok(())
     }
 
     /// The active patch's folder name, if the slot has one.

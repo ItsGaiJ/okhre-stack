@@ -71,6 +71,16 @@ impl Layout {
         self.php_conf_d(slot).join("00-ochre.ini")
     }
 
+    /// Generated while Xdebug is on for the slot, removed when it is off.
+    pub fn php_xdebug_ini(&self, slot: Slot) -> PathBuf {
+        self.php_conf_d(slot).join("50-xdebug.ini")
+    }
+
+    /// `bin/pecl/xdebug/`: a folder per Xdebug build, `3.5.3-8.4-vs17`.
+    pub fn xdebug_dir(&self) -> PathBuf {
+        self.root.join("bin").join("pecl").join("xdebug")
+    }
+
     /// `bin/php`, `bin/nginx`: one folder per installed patch.
     pub fn bin_dir(&self, tool: Tool) -> PathBuf {
         self.root.join("bin").join(tool.name())

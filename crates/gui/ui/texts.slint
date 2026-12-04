@@ -367,6 +367,9 @@ export global Texts {
         if notice.code == "db_name_invalid" {
             return @tr("{} cannot be a database name: use a-z, 0-9 and _, up to 64 characters, and not one of MySQL's own.", notice.first);
         }
+        if notice.code == "xdebug_not_available" {
+            return @tr("php.net has no Xdebug build for PHP {} yet.", notice.first);
+        }
         if notice.code == "agent_unknown" {
             return @tr("The agent sent a message this version of Ochre does not know. Update Ochre.");
         }

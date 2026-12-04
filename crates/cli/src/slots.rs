@@ -9,7 +9,8 @@ use std::process::ExitCode;
 use clap::Subcommand;
 use ochre_proto::client::ClientError;
 use ochre_proto::{
-    Call, Event, NginxUse, PhpSetPool, SlotInstall, SlotParams, Subscribe, Tool, ToolParams, Topic,
+    Call, Event, NginxUse, PhpSetPool, PhpXdebug, SlotInstall, SlotParams, Subscribe, Tool,
+    ToolParams, Topic,
 };
 use serde_json::Value;
 
@@ -103,6 +104,24 @@ pub enum PhpCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Turn Xdebug on or off for a version: ochre php xdebug 8.4 on
+    Xdebug {
+        slot: String,
+        #[arg(value_enum)]
+        switch: Switch,
+        /// Download Xdebug the first time: php.net publishes no checksum for it
+        #[arg(long)]
+        unverified: bool,
+        /// Print the agent's raw result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+pub enum Switch {
+    On,
+    Off,
 }
 
 pub async fn run_php(command: PhpCommand) -> Result<ExitCode, Failure> {
@@ -128,6 +147,21 @@ pub async fn run_php(command: PhpCommand) -> Result<ExitCode, Failure> {
             show(json, value, |value| {
                 Ok(output::pool_set(&slot, &parse(value)?))
             })?;
+            Ok(ExitCode::SUCCESS)
+        }
+        PhpCommand::Xdebug {
+            slot,
+            switch,
+            unverified,
+            json,
+        } => {
+            let call = Call::PhpXdebug(PhpXdebug {
+                slot,
+                enabled: matches!(switch, Switch::On),
+                unverified,
+            });
+            let value = client::connect().await?.call(call).await?;
+            show(json, value, |value| Ok(output::xdebug_set(&parse(value)?)))?;
             Ok(ExitCode::SUCCESS)
         }
     }

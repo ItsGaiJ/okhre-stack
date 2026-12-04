@@ -10,7 +10,7 @@ use ochre_proto::{
     Available, Databases, DbChanged, ErrorBody, ErrorCode, HostsStatus, NginxSelected,
     PoolSettings, ProjectInfo, ProjectState, Rescanned, ServiceState, ServiceStatus, SlotInstalled,
     SlotList, SlotRemoved, SlotRolledBack, SlotUpdated, TlsImported, TlsStatus, Tool, Warning,
-    WarningCode,
+    WarningCode, XdebugSet,
 };
 use serde_json::{Map, Value};
 
@@ -186,6 +186,10 @@ pub fn describe(error: &ErrorBody) -> String {
             "the publisher's indexes give different SHA-256 values for {}",
             param("file")
         ),
+        ErrorCode::ChecksumUnavailable if param("tool") == "xdebug" => format!(
+            "php.net publishes no checksum for Xdebug {}; add --unverified to download it anyway",
+            param("version")
+        ),
         ErrorCode::ChecksumUnavailable => format!(
             "{} {} has no published checksum; add --unverified to install it anyway",
             tool(),
@@ -307,6 +311,15 @@ pub fn describe(error: &ErrorBody) -> String {
                 param("name")
             ),
         },
+        ErrorCode::XdebugNotAvailable if has("compiler") => format!(
+            "php.net has no Xdebug built for PHP {} (NTS, x64, {})",
+            param("slot"),
+            param("compiler")
+        ),
+        ErrorCode::XdebugNotAvailable => format!(
+            "php.net has no Xdebug for PHP {}: the build does not say which compiler made it",
+            param("slot")
+        ),
         ErrorCode::Unknown => {
             "the agent sent an error this version of ochre does not know; update ochre".to_owned()
         }
@@ -457,6 +470,33 @@ pub fn pool_set(slot: &str, pool: &PoolSettings) -> String {
             "runs while a project uses it"
         }
     )
+}
+
+/// After `ochre php xdebug <slot> on | off`.
+pub fn xdebug_set(result: &XdebugSet) -> String {
+    let slot = &result.slot;
+    let mut text = String::new();
+    let version = result.version.as_deref().unwrap_or("?");
+    if result.downloaded {
+        text.push_str(&format!(
+            "Downloaded Xdebug {version} for PHP {slot} (php.net publishes no checksum).\n"
+        ));
+    }
+    let now = if result.running {
+        "its php-cgi processes restart once their current request ends"
+    } else {
+        "it applies when the version next starts"
+    };
+    if result.enabled {
+        text.push_str(&format!(
+            "Xdebug {version} is on for PHP {slot}: {now}.\n\
+             A request starts debugging with the XDEBUG_TRIGGER cookie, GET or POST value, \
+             while your editor listens on port 9003.\n"
+        ));
+    } else {
+        text.push_str(&format!("Xdebug is off for PHP {slot}: {now}.\n"));
+    }
+    text
 }
 
 /// After `ochre service on | off`: the switch and where the service is now.
@@ -840,7 +880,7 @@ pub fn slot_list(tool: Tool, list: &SlotList) -> String {
     } else {
         let mut columns = vec!["VERSION", "ACTIVE", "PATCHES", "PREVIOUS", "USED BY"];
         if tool == Tool::Php {
-            columns.push("PROCESSES");
+            columns.extend(["PROCESSES", "XDEBUG"]);
         }
         let mut rows = vec![header(&columns)];
         for slot in &list.slots {
@@ -894,6 +934,7 @@ pub fn slot_list(tool: Tool, list: &SlotList) -> String {
                     || "-".to_owned(),
                     |pool| format!("{}-{}", pool.min, pool.max),
                 ));
+                row.push(slot.xdebug.clone().unwrap_or_else(|| "off".to_owned()));
             }
             rows.push(row);
         }
@@ -1326,6 +1367,42 @@ mod tests {
         assert_eq!(
             error_code_name(ErrorCode::ServiceNotFound),
             "service_not_found"
+        );
+    }
+
+    #[test]
+    fn xdebug_says_what_happened_and_how_to_trigger_it() {
+        let mut result = XdebugSet {
+            slot: "8.4".into(),
+            enabled: true,
+            version: Some("3.5.3".into()),
+            downloaded: true,
+            running: true,
+        };
+        let text = xdebug_set(&result);
+        assert!(
+            text.starts_with("Downloaded Xdebug 3.5.3 for PHP 8.4"),
+            "{text}"
+        );
+        assert!(text.contains("Xdebug 3.5.3 is on for PHP 8.4: its php-cgi processes restart"));
+        assert!(text.contains("XDEBUG_TRIGGER"));
+        result.enabled = false;
+        result.downloaded = false;
+        result.running = false;
+        assert_eq!(
+            xdebug_set(&result),
+            "Xdebug is off for PHP 8.4: it applies when the version next starts.\n"
+        );
+        let error = ErrorBody::new(ErrorCode::ChecksumUnavailable)
+            .with("tool", "xdebug")
+            .with("version", "3.5.3");
+        assert!(describe(&error).ends_with("add --unverified to download it anyway"));
+        let error = ErrorBody::new(ErrorCode::XdebugNotAvailable)
+            .with("slot", "7.4")
+            .with("compiler", "vc15");
+        assert_eq!(
+            describe(&error),
+            "php.net has no Xdebug built for PHP 7.4 (NTS, x64, vc15)"
         );
     }
 

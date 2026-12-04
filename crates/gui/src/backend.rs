@@ -1271,6 +1271,7 @@ pub fn agent_notice(body: &ErrorBody) -> NoticeView {
             (param("port"), param("process"))
         }
         ErrorCode::FileNotRecognized => (param("file"), String::new()),
+        ErrorCode::XdebugNotAvailable => (param("slot"), param("compiler")),
         ErrorCode::ServiceNotInstalled => (titled("slot"), String::new()),
         ErrorCode::SignatureInvalid | ErrorCode::SignatureUnavailable => {
             (titled("version"), String::new())

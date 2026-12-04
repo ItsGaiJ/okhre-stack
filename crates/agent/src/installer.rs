@@ -22,11 +22,13 @@ use ochre_core::provider::php::PhpProvider;
 use ochre_core::provider::redis::RedisProvider;
 use ochre_core::provider::rustfs::RustfsProvider;
 use ochre_core::provider::{
-    Artifact, Catalog, Fetched, FileName, Identified, Provider, ProviderError, Support, sha256_hex,
+    Artifact, Catalog, Fetched, FileName, Identified, Provider, ProviderError, Support, ZipLayout,
+    sha256_hex,
 };
 use ochre_core::slots::{Patch, SlotError, SlotKey, SlotRecord, Slots, Source, Tool};
 use ochre_core::time::rfc3339;
 use ochre_core::version::{Slot, Version};
+use ochre_core::xdebug;
 use ochre_proto as proto;
 use ochre_proto::{Warning, WarningCode};
 
@@ -1072,6 +1074,212 @@ impl Installer {
         Ok(pool_settings(settings))
     }
 
+    /// `php.xdebug`: on uses the newest Xdebug already under
+    /// `bin/pecl/xdebug/` for the version's minor and compiler, else
+    /// downloads one; off keeps the DLL for next time. The version's
+    /// processes restart once their current request ends.
+    pub async fn set_xdebug(&self, params: proto::PhpXdebug) -> anyhow::Result<proto::XdebugSet> {
+        let _busy = self.busy.lock().await;
+        let key = parse_key(proto::Tool::Php, &params.slot)?;
+        let record = self
+            .store
+            .snapshot()
+            .get(key)
+            .cloned()
+            .ok_or(SlotError::SlotNotFound { key })?;
+        let (folder, downloaded) = if params.enabled {
+            let compiler = self.php_compiler(key, &record).await?;
+            match self.local_xdebug(key.slot, compiler.as_deref()) {
+                Some(folder) => (Some(folder), false),
+                None => {
+                    let folder = self
+                        .download_xdebug(key.slot, compiler, params.unverified)
+                        .await?;
+                    (Some(folder), true)
+                }
+            }
+        } else {
+            (None, false)
+        };
+        let version = folder
+            .as_deref()
+            .and_then(xdebug::folder_version)
+            .map(|version| version.to_string());
+        self.store
+            .change(|slots| slots.set_xdebug(key, folder.clone()))?;
+        self.changed(key);
+        tracing::info!(slot = %key.slot, xdebug = ?folder, "xdebug_set");
+        let running = self.used(key).await;
+        if running {
+            self.supervisor.reapply().await?;
+        }
+        Ok(proto::XdebugSet {
+            slot: key.slot.to_string(),
+            enabled: params.enabled,
+            version,
+            downloaded,
+            running,
+        })
+    }
+
+    /// The active patch's compiler, recorded at install, else asked of its
+    /// `php.exe`; None when even that does not say.
+    async fn php_compiler(
+        &self,
+        key: SlotKey,
+        record: &SlotRecord,
+    ) -> anyhow::Result<Option<String>> {
+        let active = record.active.ok_or(SlotError::SlotNotFound { key })?;
+        let patch = record
+            .patches
+            .get(&active)
+            .ok_or(SlotError::VersionNotFound {
+                key,
+                version: active,
+            })?;
+        if patch.compiler.is_some() {
+            return Ok(patch.compiler.clone());
+        }
+        let folder = self
+            .layout
+            .bin_dir(Tool::Php)
+            .join(patch.folder_name(active));
+        Ok(identify(&PhpProvider, &folder, self.spawner)
+            .await?
+            .compiler)
+    }
+
+    fn local_xdebug(&self, slot: Slot, compiler: Option<&str>) -> Option<String> {
+        let compiler = compiler?;
+        let entries = std::fs::read_dir(self.layout.xdebug_dir()).ok()?;
+        let folders: Vec<String> = entries
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .filter(|folder| {
+                self.layout
+                    .xdebug_dir()
+                    .join(folder)
+                    .join(xdebug::DLL)
+                    .is_file()
+            })
+            .collect();
+        xdebug::newest_folder(folders.iter().map(String::as_str), slot, compiler)
+            .map(|(_, folder)| folder.to_owned())
+    }
+
+    /// The newest stable Xdebug php.net built for the version: release
+    /// folders are listed newest first until one holds its zip, which is
+    /// downloaded, extracted to `bin/pecl/xdebug/<folder>/` and loaded once
+    /// into the version's `php.exe`.
+    async fn download_xdebug(
+        &self,
+        slot: Slot,
+        compiler: Option<String>,
+        unverified: bool,
+    ) -> anyhow::Result<String> {
+        let not_available = || AgentError::XdebugNotAvailable {
+            slot,
+            compiler: compiler.clone(),
+        };
+        let compiler = compiler.as_deref().ok_or_else(not_available)?;
+        let http = Http::new()?;
+        let listing = http
+            .text(xdebug::RELEASES)
+            .await
+            .map_err(|err| refused(Tool::Php, None, err))?;
+        let mut found = None;
+        for version in xdebug::releases(&listing) {
+            let url = xdebug::release_url(version);
+            let folder = http
+                .text(&url)
+                .await
+                .map_err(|err| refused(Tool::Php, None, err))?;
+            let name = xdebug::zip_name(version, slot, compiler);
+            if xdebug::lists(&folder, &name) {
+                found = Some((version, format!("{url}{name}"), name));
+                break;
+            }
+        }
+        let (version, url, name) = found.ok_or_else(not_available)?;
+        if !unverified {
+            return Err(AgentError::XdebugUnverified {
+                version: version.to_string(),
+            }
+            .into());
+        }
+        let downloads = self.layout.downloads_dir();
+        std::fs::create_dir_all(&downloads)
+            .with_context(|| format!("cannot create {}", downloads.display()))?;
+        let zip = downloads.join(safe_file_name(&name)?);
+        tracing::info!(%url, "downloading");
+        let sha256 = http
+            .download(&url, &zip, None, |_, _| {}, |_| {})
+            .await
+            .map_err(|err| refused(Tool::Php, None, err))?;
+        tracing::info!(%version, sha256 = %sha256_hex(&sha256), "downloaded xdebug, unverified");
+        let folder_name = xdebug::folder_name(version, slot, compiler);
+        let folder = self.layout.xdebug_dir().join(&folder_name);
+        let partial = self
+            .layout
+            .xdebug_dir()
+            .join(format!("{folder_name}.partial"));
+        remove_if_present(&partial)?;
+        let (from, into) = (zip.clone(), partial.clone());
+        tokio::task::spawn_blocking(move || extract(&from, &into, ZipLayout::FilesAtTop)).await??;
+        let placed = match self.check_xdebug(slot, &partial.join(xdebug::DLL)).await {
+            Ok(()) => {
+                remove_if_present(&folder)?;
+                std::fs::rename(&partial, &folder)
+                    .with_context(|| format!("cannot write {}", folder.display()))
+            }
+            Err(err) => Err(err),
+        };
+        let _ = std::fs::remove_file(&zip);
+        if let Err(err) = placed {
+            let _ = tokio::task::spawn_blocking(move || remove_retrying(&partial)).await;
+            return Err(err);
+        }
+        Ok(folder_name)
+    }
+
+    /// Loads `dll` into the version's `php.exe` once, with no php.ini.
+    async fn check_xdebug(&self, slot: Slot, dll: &Path) -> anyhow::Result<()> {
+        let key = SlotKey {
+            tool: Tool::Php,
+            slot,
+        };
+        let php_dir = self
+            .store
+            .snapshot()
+            .active_folder(key)
+            .map(|folder| self.layout.bin_dir(Tool::Php).join(folder))
+            .ok_or(SlotError::SlotNotFound { key })?;
+        let php = php_dir.join("php.exe");
+        let args = [
+            "-n".to_owned(),
+            "-d".to_owned(),
+            format!("zend_extension={}", dll.display()),
+            "-r".to_owned(),
+            "echo extension_loaded('xdebug') ? 'xdebug_loaded' : 'xdebug_missing';".to_owned(),
+        ];
+        let mut command = self.spawner.command(&php, &args, &php_dir);
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let output = tokio::time::timeout(PROBE_TIMEOUT, command.output())
+            .await
+            .map_err(|_| anyhow::anyhow!("{} did not exit", php.display()))?
+            .with_context(|| format!("cannot run {}", php.display()))?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        if stdout.contains("xdebug_loaded") {
+            return Ok(());
+        }
+        let mut detail = stdout.trim().to_owned();
+        detail.push_str(String::from_utf8_lossy(&output.stderr).trim());
+        Err(AgentError::BinaryNotIdentified {
+            folder: dll.display().to_string(),
+            detail: format!("PHP {slot} does not load it: {detail}"),
+        }
+        .into())
+    }
+
     /// `service.set_run`: writes `run` into app.toml, then starts or stops
     /// the service, also when `run` was already so.
     pub async fn set_run(&self, params: proto::ServiceSetRun) -> anyhow::Result<Snapshot> {
@@ -1961,6 +2169,11 @@ fn slot_info(
         used_by: projects_using(config, projects, slots, key),
         selected: selected(config, slots, key),
         pool: (key.tool == Tool::Php).then(|| pool_settings(config.php_settings(key.slot))),
+        xdebug: record
+            .xdebug
+            .as_deref()
+            .and_then(xdebug::folder_version)
+            .map(|version| version.to_string()),
         warnings: support_warning(key.tool, key.slot, support)
             .into_iter()
             .collect(),

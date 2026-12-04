@@ -313,13 +313,13 @@ impl<F: Factory> Dispatcher<F> {
     }
 
     /// Takes new settings without stopping what serves: members above `max`
-    /// and, when the build changed, every member are retired once their
-    /// current connection ends.
+    /// and, when the build or Xdebug changed, every member are retired once
+    /// their current connection ends.
     pub async fn configure(&self, pool: PhpPool) -> anyhow::Result<()> {
         let respec = {
             let mut inner = self.shared.lock();
             let old = std::mem::replace(&mut inner.pool, pool.clone());
-            old.path != pool.path
+            old.path != pool.path || old.xdebug != pool.xdebug
         };
         self.grow(&pool).await?;
         if respec {

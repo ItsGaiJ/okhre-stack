@@ -104,6 +104,14 @@ pub enum AgentError {
     DbNotFound { name: String },
     #[error("db_name_invalid: {name}: {reason}")]
     DbNameInvalid { name: String, reason: &'static str },
+    #[error("xdebug_not_available: PHP {slot} {compiler:?}")]
+    XdebugNotAvailable {
+        slot: Slot,
+        compiler: Option<String>,
+    },
+    /// `checksum_unavailable` with `tool` `xdebug`: Xdebug is not a slot tool.
+    #[error("checksum_unavailable: xdebug {version}")]
+    XdebugUnverified { version: String },
 }
 
 impl AgentError {
@@ -257,6 +265,19 @@ impl AgentError {
             AgentError::DbNameInvalid { name, reason } => ErrorBody::new(ErrorCode::DbNameInvalid)
                 .with("name", name.as_str())
                 .with("reason", *reason),
+            AgentError::XdebugNotAvailable { slot, compiler } => {
+                let body =
+                    ErrorBody::new(ErrorCode::XdebugNotAvailable).with("slot", slot.to_string());
+                match compiler {
+                    Some(compiler) => body.with("compiler", compiler.as_str()),
+                    None => body,
+                }
+            }
+            AgentError::XdebugUnverified { version } => {
+                ErrorBody::new(ErrorCode::ChecksumUnavailable)
+                    .with("tool", "xdebug")
+                    .with("version", version.as_str())
+            }
         }
     }
 }

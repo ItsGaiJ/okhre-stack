@@ -213,6 +213,7 @@ fn pool(min: u8, max: u8, idle: u32) -> PhpPool {
         max,
         idle,
         max_requests: 0,
+        xdebug: None,
     }
 }
 
@@ -342,6 +343,25 @@ async fn new_settings_retire_a_member_after_its_connection() {
     dispatcher.settle(Duration::from_secs(2)).await;
     assert_eq!(fakes.starts(), [2], "started again after the request");
     assert_eq!(request(port, "hello").await, "php84-1");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn turning_xdebug_on_or_off_restarts_the_members() {
+    let (fakes, dispatcher) = started(1, 1, 300, 0).await;
+    let mut on = pool(1, 1, 300);
+    on.xdebug = Some(PathBuf::from(
+        "bin/pecl/xdebug/3.5.3-8.4-vs17/php_xdebug.dll",
+    ));
+    dispatcher.configure(on.clone()).await.unwrap();
+    dispatcher.settle(Duration::from_secs(2)).await;
+    assert_eq!(fakes.starts(), [2], "restarted to load Xdebug");
+    dispatcher.configure(on).await.unwrap();
+    dispatcher.settle(Duration::from_secs(2)).await;
+    assert_eq!(fakes.starts(), [2], "the same settings restart nothing");
+    dispatcher.configure(pool(1, 1, 300)).await.unwrap();
+    dispatcher.settle(Duration::from_secs(2)).await;
+    assert_eq!(fakes.starts(), [3], "restarted without it");
+    assert_eq!(request(dispatcher.port(), "hello").await, "php84-1");
 }
 
 #[tokio::test(flavor = "multi_thread")]

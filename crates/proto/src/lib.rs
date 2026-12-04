@@ -56,6 +56,7 @@ pub enum Call {
     TlsStatus,
     TlsImportMkcert(ImportMkcert),
     PhpSetPool(PhpSetPool),
+    PhpXdebug(PhpXdebug),
     ServiceSetRun(ServiceSetRun),
     DbList(DbSlot),
     DbCreate(DbName),
@@ -202,6 +203,31 @@ pub struct PhpSetPool {
     pub idle: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<bool>,
+}
+
+/// `php.xdebug`: turns Xdebug on or off for a PHP version. The first time
+/// on downloads it, which needs `unverified`: php.net publishes no hash.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhpXdebug {
+    pub slot: String,
+    pub enabled: bool,
+    #[serde(default)]
+    pub unverified: bool,
+}
+
+/// `php.xdebug`'s result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XdebugSet {
+    pub slot: String,
+    pub enabled: bool,
+    /// The Xdebug version loaded while on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// Downloaded by this call, unverified.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub downloaded: bool,
+    /// The version runs: its processes restart once their request ends.
+    pub running: bool,
 }
 
 /// A PHP version's pool settings as saved in `app.toml`: `php.set_pool`'s
@@ -445,6 +471,7 @@ impl Call {
             Call::TlsStatus => "tls.status",
             Call::TlsImportMkcert(_) => "tls.import_mkcert",
             Call::PhpSetPool(_) => "php.set_pool",
+            Call::PhpXdebug(_) => "php.xdebug",
             Call::ServiceSetRun(_) => "service.set_run",
             Call::DbList(_) => "db.list",
             Call::DbCreate(_) => "db.create",
@@ -476,6 +503,7 @@ impl Call {
             | Call::ProjectUneject(p) => serde_json::to_value(p),
             Call::TlsImportMkcert(p) => serde_json::to_value(p),
             Call::PhpSetPool(p) => serde_json::to_value(p),
+            Call::PhpXdebug(p) => serde_json::to_value(p),
             Call::ServiceSetRun(p) => serde_json::to_value(p),
             Call::DbList(p) => serde_json::to_value(p),
             Call::DbCreate(p) | Call::DbDrop(p) => serde_json::to_value(p),
@@ -531,6 +559,7 @@ impl Call {
             "tls.status" => Call::TlsStatus,
             "tls.import_mkcert" => Call::TlsImportMkcert(typed(params)?),
             "php.set_pool" => Call::PhpSetPool(typed(params)?),
+            "php.xdebug" => Call::PhpXdebug(typed(params)?),
             "service.set_run" => Call::ServiceSetRun(typed(params)?),
             "db.list" => Call::DbList(typed(params)?),
             "db.create" => Call::DbCreate(typed(params)?),
@@ -811,6 +840,9 @@ pub struct SlotInfo {
     /// PHP only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pool: Option<PoolSettings>,
+    /// PHP only: the Xdebug version loaded while it is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xdebug: Option<String>,
     pub warnings: Vec<Warning>,
 }
 
@@ -1120,6 +1152,9 @@ pub enum ErrorCode {
     DbNotFound,
     /// `name`, `reason` (`characters`, `length`, `system`).
     DbNameInvalid,
+    /// `slot`, and `compiler` when known: php.net has no Xdebug built for
+    /// that PHP version (NTS, x64, its compiler).
+    XdebugNotAvailable,
     InternalError,
     /// A code from a newer agent.
     #[serde(other)]
@@ -1561,6 +1596,7 @@ mod tests {
             (ErrorCode::ConfigInvalid, "config_invalid"),
             (ErrorCode::SlotUpdateRolledBack, "slot_update_rolled_back"),
             (ErrorCode::ChecksumUnavailable, "checksum_unavailable"),
+            (ErrorCode::XdebugNotAvailable, "xdebug_not_available"),
             (ErrorCode::InternalError, "internal_error"),
         ];
         for (code, name) in codes {
@@ -1677,6 +1713,37 @@ mod tests {
                 run: Some(true),
             }),
             r#"{"id":7,"method":"php.set_pool","params":{"slot":"8.4","min":2,"max":4,"run":true}}"#,
+        );
+        round_trip(
+            Call::PhpXdebug(PhpXdebug {
+                slot: "8.4".into(),
+                enabled: true,
+                unverified: true,
+            }),
+            r#"{"id":7,"method":"php.xdebug","params":{"slot":"8.4","enabled":true,"unverified":true}}"#,
+        );
+        let plain = Request::parse(
+            r#"{"id":1,"method":"php.xdebug","params":{"slot":"8.4","enabled":false}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            plain.call,
+            Call::PhpXdebug(PhpXdebug {
+                slot: "8.4".into(),
+                enabled: false,
+                unverified: false,
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(XdebugSet {
+                slot: "8.4".into(),
+                enabled: true,
+                version: Some("3.5.3".into()),
+                downloaded: false,
+                running: true,
+            })
+            .unwrap(),
+            json!({"slot": "8.4", "enabled": true, "version": "3.5.3", "running": true})
         );
         assert_eq!(
             serde_json::to_value(PoolSettings {

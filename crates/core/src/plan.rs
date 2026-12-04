@@ -11,6 +11,7 @@ use crate::project::Project;
 use crate::service::{Health, Init, ServiceKind, ServiceSpec};
 use crate::slots::{SlotKey, Slots, Tool};
 use crate::version::Slot;
+use crate::xdebug;
 
 pub const NGINX: &str = "nginx";
 
@@ -367,6 +368,10 @@ pub fn php_pools(
         match slots.active_folder(key) {
             Some(folder) => {
                 let settings = config.php_settings(slot);
+                let xdebug = slots
+                    .get(key)
+                    .and_then(|record| record.xdebug.as_deref())
+                    .map(|folder| layout.xdebug_dir().join(folder).join(xdebug::DLL));
                 pools.push(PhpPool {
                     slot,
                     path: layout.bin_dir(Tool::Php).join(folder),
@@ -374,6 +379,7 @@ pub fn php_pools(
                     max: settings.max,
                     idle: settings.idle,
                     max_requests: settings.max_requests,
+                    xdebug,
                 });
             }
             None => missing.push(slot),
@@ -513,6 +519,7 @@ mod tests {
             max: 8,
             idle: 300,
             max_requests: 500,
+            xdebug: None,
         }
     }
 
@@ -622,6 +629,19 @@ mod tests {
         assert_eq!(
             forward_slashes(&pools[0].path),
             "D:/ochre dev/bin/php/8.4.28"
+        );
+        assert_eq!(pools[0].xdebug, None);
+        let key = SlotKey {
+            tool: Tool::Php,
+            slot: Slot { major: 8, minor: 4 },
+        };
+        slots
+            .set_xdebug(key, Some("3.5.3-8.4-vs17".to_owned()))
+            .unwrap();
+        let (pools, _) = php_pools(&layout(), &config, &slots, &wanted);
+        assert_eq!(
+            pools[0].xdebug.as_deref().map(forward_slashes),
+            Some("D:/ochre dev/bin/pecl/xdebug/3.5.3-8.4-vs17/php_xdebug.dll".to_owned())
         );
         assert_eq!(
             missing,

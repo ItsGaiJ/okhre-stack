@@ -255,6 +255,9 @@ impl Api {
             Call::PhpSetPool(params) => {
                 serde_json::to_value(self.installer.set_pool(params).await?)
             }
+            Call::PhpXdebug(params) => {
+                serde_json::to_value(self.installer.set_xdebug(params).await?)
+            }
             Call::ServiceSetRun(params) => {
                 serde_json::to_value(self.installer.set_run(params).await?)
             }

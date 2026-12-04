@@ -9,7 +9,7 @@ use ochre_core::config::{AppConfig, ConfigError, DEFAULT_APP_TOML, PhpPool};
 use ochre_core::layout::{Layout, forward_slashes};
 use ochre_core::service::ServiceSpec;
 use ochre_core::version::Slot;
-use ochre_core::{php_ini, plan};
+use ochre_core::{php_ini, plan, xdebug};
 
 use crate::error::AgentError;
 
@@ -61,6 +61,7 @@ pub fn prepare(layout: &Layout, pools: &[PhpPool]) -> anyhow::Result<()> {
     for pool in pools {
         ensure_php_ini(layout, pool)?;
         write_ochre_ini(layout, pool)?;
+        write_xdebug_ini(layout, pool)?;
     }
     Ok(())
 }
@@ -116,6 +117,30 @@ fn write_ochre_ini(layout: &Layout, pool: &PhpPool) -> anyhow::Result<()> {
     write_atomically(&path, text.as_bytes())?;
     tracing::info!(path = %path.display(), "wrote 00-ochre.ini");
     Ok(())
+}
+
+/// `50-xdebug.ini` while Xdebug is on and its DLL is there; removed otherwise.
+fn write_xdebug_ini(layout: &Layout, pool: &PhpPool) -> anyhow::Result<()> {
+    let path = layout.php_xdebug_ini(pool.slot);
+    match &pool.xdebug {
+        Some(dll) if dll.is_file() => {
+            let text = xdebug::ini(pool.slot, &forward_slashes(dll));
+            write_if_changed(&path, &text)
+        }
+        wanted => {
+            if let Some(dll) = wanted {
+                tracing::warn!(dll = %dll.display(), "xdebug is on but its dll is missing");
+            }
+            match std::fs::remove_file(&path) {
+                Ok(()) => {
+                    tracing::info!(path = %path.display(), "removed 50-xdebug.ini");
+                    Ok(())
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(err) => Err(err).with_context(|| format!("cannot remove {}", path.display())),
+            }
+        }
+    }
 }
 
 /// A MySQL slot's files before its service is made: `my.ini` the first

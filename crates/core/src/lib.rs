@@ -21,3 +21,4 @@ pub mod service;
 pub mod slots;
 pub mod time;
 pub mod version;
+pub mod xdebug;
