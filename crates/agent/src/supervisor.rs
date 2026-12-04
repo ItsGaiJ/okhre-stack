@@ -985,8 +985,15 @@ impl Supervisor {
             let data = self.layout.data_dir(wanted.key);
             std::fs::create_dir_all(&data)
                 .with_context(|| format!("cannot create {}", data.display()))?;
-            if wanted.key.tool == Tool::Mysql {
-                setup::write_mysql_files(&self.layout, wanted.key.slot, &wanted.spec)?;
+            match wanted.key.tool {
+                Tool::Mysql => {
+                    setup::write_mysql_files(&self.layout, wanted.key.slot, &wanted.spec)?;
+                }
+                Tool::Redis => {
+                    setup::write_redis_files(&self.layout, wanted.key.slot, &wanted.spec)?;
+                }
+                Tool::Rustfs => setup::create_rustfs_dirs(&self.layout)?,
+                Tool::Mailpit | Tool::Php | Tool::Nginx => {}
             }
             let existing = self
                 .tools()

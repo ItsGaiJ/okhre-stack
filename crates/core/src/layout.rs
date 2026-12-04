@@ -129,6 +129,32 @@ impl Layout {
             .join(format!("{slot}.{suffix}"))
     }
 
+    /// `etc/redis/8.12/`: the user's `redis.conf` and Ochre's `00-ochre.conf`.
+    pub fn redis_etc_dir(&self, slot: Slot) -> PathBuf {
+        self.root.join("etc").join("redis").join(slot.to_string())
+    }
+
+    /// The user's, written once; redis-server starts on it.
+    pub fn redis_conf(&self, slot: Slot) -> PathBuf {
+        self.redis_etc_dir(slot).join("redis.conf")
+    }
+
+    /// Generated: port, address and data folder; included last by `redis.conf`.
+    pub fn redis_ochre_conf(&self, slot: Slot) -> PathBuf {
+        self.redis_etc_dir(slot).join("00-ochre.conf")
+    }
+
+    /// Where RustFS would write log files of its own (it logs to stdout).
+    pub fn rustfs_log_dir(&self) -> PathBuf {
+        self.root.join("logs").join("rustfs")
+    }
+
+    /// RustFS's queue of event notifications not yet delivered; its default
+    /// is `%ProgramData%\RustFS`.
+    pub fn rustfs_events_dir(&self) -> PathBuf {
+        self.root.join("run").join("rustfs")
+    }
+
     /// The log of a MySQL, Redis, Mailpit or RustFS service: `logs/mysql-8.4.log`.
     pub fn service_log_file(&self, service: &str) -> PathBuf {
         self.root.join("logs").join(format!("{service}.log"))

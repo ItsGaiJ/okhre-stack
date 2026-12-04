@@ -25,6 +25,13 @@ pub const MYSQL_INIT_SQL: &str = "CREATE USER IF NOT EXISTS 'root'@'127.0.0.1' I
 GRANT ALL PRIVILEGES ON *.* TO 'root'@'127.0.0.1' WITH GRANT OPTION;
 ";
 
+/// RustFS's credentials, passed on its command line; its own defaults, shown
+/// to the user rather than left implicit.
+pub const RUSTFS_ACCESS_KEY: &str = "rustfsadmin";
+pub const RUSTFS_SECRET_KEY: &str = "rustfsadmin";
+/// RustFS's readiness check: storage, IAM and locks are up.
+pub const RUSTFS_HEALTH: &str = "/health/ready";
+
 pub fn php_member_name(slot: Slot, instance: u8) -> String {
     format!("{}-{instance}", slot.php_group())
 }
@@ -50,8 +57,8 @@ pub fn single_slot(config: &AppConfig, slots: &Slots, tool: Tool) -> Option<Slot
 }
 
 /// How a MySQL, Redis, Mailpit or RustFS slot runs from `dir`, its active
-/// patch; None until its ports are chosen, or for a tool whose spec comes
-/// with its own task (MySQL in Task 4; Redis and RustFS in Task 5).
+/// patch; None until its ports are chosen, and for PHP and nginx, which run
+/// as pools and nginx's own service.
 pub fn service_spec(
     layout: &Layout,
     key: SlotKey,
@@ -124,7 +131,72 @@ pub fn service_spec(
                 name,
             })
         }
-        Tool::Redis | Tool::Rustfs | Tool::Php | Tool::Nginx => None,
+        Tool::Redis => {
+            let port = settings.port?;
+            Some(ServiceSpec {
+                exe: dir.join("redis-server.exe"),
+                args: vec![cygwin_path(&layout.redis_conf(key.slot))],
+                env: Vec::new(),
+                cwd: dir.to_path_buf(),
+                port,
+                log_file: layout.service_log_file(&name),
+                followed_logs: Vec::new(),
+                health: Health::RedisPing,
+                held_ports: vec![port],
+                ready_timeout: None,
+                init: None,
+                group: None,
+                kind: ServiceKind::Redis,
+                name,
+            })
+        }
+        Tool::Rustfs => {
+            let (s3, console) = (settings.port?, settings.second_port?);
+            let path = |path: PathBuf| path.to_string_lossy().into_owned();
+            Some(ServiceSpec {
+                exe: dir.join("rustfs.exe"),
+                args: vec![
+                    "server".to_owned(),
+                    path(data),
+                    "--address".to_owned(),
+                    format!("127.0.0.1:{s3}"),
+                    "--console-enable".to_owned(),
+                    "--console-address".to_owned(),
+                    format!("127.0.0.1:{console}"),
+                    "--access-key".to_owned(),
+                    RUSTFS_ACCESS_KEY.to_owned(),
+                    "--secret-key".to_owned(),
+                    RUSTFS_SECRET_KEY.to_owned(),
+                ],
+                env: vec![
+                    (
+                        "RUSTFS_LOG_DIRECTORY".to_owned(),
+                        path(layout.rustfs_log_dir()),
+                    ),
+                    (
+                        "RUSTFS_TARGET_STORE_DIR".to_owned(),
+                        path(layout.rustfs_events_dir()),
+                    ),
+                ],
+                // Not the data folder: anything RustFS writes in its working
+                // folder there would read as a bucket.
+                cwd: dir.to_path_buf(),
+                port: s3,
+                log_file: layout.service_log_file(&name),
+                followed_logs: Vec::new(),
+                health: Health::Http {
+                    port: s3,
+                    path: RUSTFS_HEALTH.to_owned(),
+                },
+                held_ports: vec![s3, console],
+                ready_timeout: None,
+                init: None,
+                group: None,
+                kind: ServiceKind::Rustfs,
+                name,
+            })
+        }
+        Tool::Php | Tool::Nginx => None,
     }
 }
 
@@ -144,6 +216,60 @@ pub fn mysql_my_ini(layout: &Layout, slot: Slot) -> String {
 ",
         forward_slashes(&layout.mysql_conf_d(slot))
     )
+}
+
+/// `etc/redis/<slot>/redis.conf`, written once and the user's from then on.
+/// Its last line includes Ochre's file, so Ochre's values win.
+pub fn redis_user_conf(layout: &Layout, slot: Slot) -> String {
+    format!(
+        "# Redis {slot}. This file is yours: Ochre wrote it once and never changes it.
+# Ochre's own settings (port, address, data folder) are in 00-ochre.conf,
+# included by the last line below, so they win over the same keys here.
+# Paths are Cygwin paths: /cygdrive/d/folder for D:\\folder.
+
+# maxmemory 256mb
+# maxmemory-policy allkeys-lru
+
+# Keep this line last.
+include \"{}\"
+",
+        cygwin_path(&layout.redis_ochre_conf(slot))
+    )
+}
+
+/// `etc/redis/<slot>/00-ochre.conf`, written before every start: the port,
+/// 127.0.0.1 only, the data folder, and the log on stdout, which the agent
+/// keeps in the service's log.
+pub fn redis_ochre_conf(layout: &Layout, slot: Slot, port: u16) -> String {
+    let data = layout.data_dir(SlotKey {
+        tool: Tool::Redis,
+        slot,
+    });
+    format!(
+        "# Written by Ochre before every start: changes here are lost. Yours go in redis.conf.
+port {port}
+bind 127.0.0.1
+protected-mode yes
+dir \"{}\"
+logfile \"\"
+daemonize no
+",
+        cygwin_path(&data)
+    )
+}
+
+/// The path as the Cygwin build of Redis reads it: `D:\ochre\x` is
+/// `/cygdrive/d/ochre/x`, a share `\\server\x` is `//server/x`.
+pub fn cygwin_path(path: &Path) -> String {
+    let text = path.to_string_lossy().replace('\\', "/");
+    let bytes = text.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        let drive = char::from(bytes[0]).to_ascii_lowercase();
+        let rest = text[2..].trim_start_matches('/');
+        format!("/cygdrive/{drive}/{rest}")
+    } else {
+        text
+    }
 }
 
 /// `etc/mysql/<slot>/conf.d/00-ochre.cnf`, written before every start: the
@@ -553,6 +679,135 @@ mod tests {
         assert_eq!(service_name(key("redis 8.12")), "redis-8.12");
         assert_eq!(service_name(key("mailpit 1.29")), "mailpit");
         assert_eq!(service_name(key("rustfs 1.0")), "rustfs");
+    }
+
+    #[test]
+    fn redis_runs_on_its_conf_with_cygwin_paths() {
+        let mut slots = Slots::default();
+        let version = "8.12.0".parse().unwrap();
+        slots
+            .register(Tool::Redis, version, Patch::manual("8.12.0", version))
+            .unwrap();
+        let config = AppConfig::parse(
+            "[redis.\"8.12\"]
+run = true
+port = 15379
+",
+        )
+        .unwrap();
+        let services = tool_services(&layout(), &config, &slots);
+        let ToolService { spec, run, .. } = &services[0];
+        assert!(run);
+        assert_eq!(spec.name, "redis-8.12");
+        assert_eq!(spec.kind, ServiceKind::Redis);
+        assert_eq!(
+            forward_slashes(&spec.exe),
+            "D:/ochre dev/bin/redis/8.12.0/redis-server.exe"
+        );
+        assert_eq!(
+            spec.args,
+            ["/cygdrive/d/ochre dev/etc/redis/8.12/redis.conf"]
+        );
+        assert_eq!(spec.health, Health::RedisPing);
+        assert_eq!(spec.held_ports, [15379]);
+        assert_eq!(
+            forward_slashes(&spec.log_file),
+            "D:/ochre dev/logs/redis-8.12.log"
+        );
+
+        let slot = "8.12".parse().unwrap();
+        let ochre = redis_ochre_conf(&layout(), slot, 15379);
+        for line in [
+            "port 15379",
+            "bind 127.0.0.1",
+            "protected-mode yes",
+            "dir \"/cygdrive/d/ochre dev/data/redis/8.12\"",
+            "logfile \"\"",
+        ] {
+            assert!(ochre.lines().any(|l| l == line), "{line}");
+        }
+        let user = redis_user_conf(&layout(), slot);
+        assert_eq!(
+            user.lines().rfind(|l| !l.trim().is_empty()),
+            Some("include \"/cygdrive/d/ochre dev/etc/redis/8.12/00-ochre.conf\"")
+        );
+    }
+
+    #[test]
+    fn cygwin_paths() {
+        assert_eq!(cygwin_path(Path::new(r"D:\ochre\x")), "/cygdrive/d/ochre/x");
+        assert_eq!(cygwin_path(Path::new("c:/a b")), "/cygdrive/c/a b");
+        assert_eq!(
+            cygwin_path(Path::new(r"\\server\share\x")),
+            "//server/share/x"
+        );
+    }
+
+    #[test]
+    fn rustfs_listens_on_127_0_0_1_and_writes_inside_the_root() {
+        let mut slots = Slots::default();
+        let version = "1.0.7".parse().unwrap();
+        slots
+            .register(Tool::Rustfs, version, Patch::manual("1.0.7", version))
+            .unwrap();
+        let config = AppConfig::parse(
+            "[rustfs]
+run = true
+port = 15090
+console_port = 15091
+",
+        )
+        .unwrap();
+        let services = tool_services(&layout(), &config, &slots);
+        let ToolService { spec, .. } = &services[0];
+        assert_eq!(spec.name, "rustfs");
+        assert_eq!(spec.kind, ServiceKind::Rustfs);
+        assert_eq!(spec.args[0], "server");
+        assert_eq!(
+            forward_slashes(Path::new(&spec.args[1])),
+            "D:/ochre dev/data/rustfs"
+        );
+        assert_eq!(
+            spec.args[2..],
+            [
+                "--address",
+                "127.0.0.1:15090",
+                "--console-enable",
+                "--console-address",
+                "127.0.0.1:15091",
+                "--access-key",
+                "rustfsadmin",
+                "--secret-key",
+                "rustfsadmin"
+            ]
+        );
+        let env: Vec<(String, String)> = spec
+            .env
+            .iter()
+            .map(|(key, value)| (key.clone(), forward_slashes(Path::new(value))))
+            .collect();
+        assert_eq!(
+            env,
+            [
+                (
+                    "RUSTFS_LOG_DIRECTORY".to_owned(),
+                    "D:/ochre dev/logs/rustfs".to_owned()
+                ),
+                (
+                    "RUSTFS_TARGET_STORE_DIR".to_owned(),
+                    "D:/ochre dev/run/rustfs".to_owned()
+                )
+            ]
+        );
+        assert_eq!(forward_slashes(&spec.cwd), "D:/ochre dev/bin/rustfs/1.0.7");
+        assert_eq!(spec.held_ports, [15090, 15091]);
+        assert_eq!(
+            spec.health,
+            Health::Http {
+                port: 15090,
+                path: "/health/ready".to_owned()
+            }
+        );
     }
 
     #[test]
