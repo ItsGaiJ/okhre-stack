@@ -1343,7 +1343,7 @@ impl Installer {
     }
 
     /// The `mysql.exe` of `slot`, or of the only MySQL slot installed, whose
-    /// service must be running.
+    /// service must be running; one still starting is waited for.
     async fn db_client(&self, slot: Option<&str>) -> anyhow::Result<(Slot, mysql::Client)> {
         let tool = Tool::Mysql;
         let slots = self.store.snapshot();
@@ -1358,7 +1358,7 @@ impl Installer {
                 tool,
                 slot: Some(slot),
             })?;
-        if !self.supervisor.tool_is_up(key) {
+        if self.supervisor.tool_settled(key).await != Some(ServiceState::Running) {
             return Err(AgentError::InvalidParams {
                 reason: "service_not_running",
             }

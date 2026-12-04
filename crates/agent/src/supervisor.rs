@@ -278,8 +278,14 @@ impl Supervisor {
             Ok(()) | Err(ServiceError::AlreadyRunning) => {}
             Err(err) => return Err(service_error(&handle, err)),
         }
-        let wait = spec.ready_timeout.unwrap_or(READY_TIMEOUT) + INIT_SETTLE_TIMEOUT;
-        Ok(Some(handle.settle(wait).await))
+        Ok(Some(handle.settle(start_wait(&spec)).await))
+    }
+
+    /// A slot's service once it is done starting, if it was; None when the
+    /// slot has none.
+    pub async fn tool_settled(&self, key: SlotKey) -> Option<ServiceState> {
+        let (handle, spec) = self.tool(key)?;
+        Some(handle.settle(start_wait(&spec)).await)
     }
 
     /// Stops a slot's service and waits until it has.
@@ -1098,6 +1104,11 @@ impl Supervisor {
             .state
             .send(StateUpdate::Removed(tool.handle.name.clone()));
     }
+}
+
+/// As long as a start may take: minutes for MySQL upgrading its data.
+fn start_wait(spec: &ServiceSpec) -> Duration {
+    spec.ready_timeout.unwrap_or(READY_TIMEOUT) + INIT_SETTLE_TIMEOUT
 }
 
 fn settle_timeout(spec: &ServiceSpec) -> Duration {
