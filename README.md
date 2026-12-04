@@ -5,7 +5,7 @@ Redis, Mailpit, RustFS), written in Rust with a Slint GUI. No Electron, no Windo
 services, no admin rights for daily use.
 
 Status: **Phase 2** in progress (the FastCGI dispatcher for PHP, the framework the
-other services run in, and MySQL are done; Redis, Mailpit, RustFS and Xdebug come next). Phases 0 (technical spikes) and 1 (downloads, projects, local domains
+other services run in, MySQL, Redis, Mailpit and RustFS are done; Xdebug comes next). Phases 0 (technical spikes) and 1 (downloads, projects, local domains
 with HTTPS) are done. Not ready for others to use yet.
 
 What works today:
@@ -28,6 +28,9 @@ What works today:
   signature, its data folder set up at the first start, and a copy of
   the data made before every update so a rollback puts it back. `ochre db create shop`
   and `ochre db env shop` give a project its database and its `.env` lines.
+- Redis, Mailpit (mail caught for testing) and RustFS (S3 storage), each from its
+  GitHub releases with the published SHA-256 checked, on 127.0.0.1 only. `ochre service
+  on redis` keeps one running, also after a restart; `ochre redis env` prints its `.env` lines.
 - Projects: `ochre project add <folder>` guesses the preset (Laravel, Symfony, WordPress,
   plain PHP or static), the PHP version and a `.test` domain, and serves the folder on its
   own `http://localhost:<port>`. A PHP version runs only while an enabled project uses it.
@@ -48,7 +51,7 @@ What works today:
   to start the agent. Sidebar or top bar, English
   and French, light and dark.
 
-Not there yet: Redis, Mailpit, RustFS, Xdebug, MySQL in the window, the tray icon.
+Not there yet: Xdebug; MySQL, Redis, Mailpit and RustFS in the window; the tray icon.
 
 ## Requirements
 
@@ -209,6 +212,37 @@ in `8.4.after-<version>\`. Ochre never deletes these folders on its own, except 
 `before-` copy once its rollback is gone; `ochre mysql remove 8.4 --delete-data`
 deletes them all with the data.
 
+## Redis, Mailpit and RustFS
+
+```powershell
+ochre redis install        # without a version: the newest
+ochre mailpit install
+ochre rustfs install
+ochre service on redis     # starts it now and with the agent; off stops it for good
+ochre redis env            # the REDIS_* lines for a Laravel .env (also mailpit, rustfs)
+```
+
+Each comes from its project's GitHub releases (`redis-windows/redis-windows`,
+`axllent/mailpit`, `rustfs/rustfs`), checked against the SHA-256 GitHub publishes for
+the file; a release without one is not offered. `ochre service on | off` also works for
+`mysql-8.4` and `php84` (a PHP version kept running with no project).
+
+- **Redis** is the Cygwin build. Each `major.minor` is a slot with its own port (15379
+  for the first) and data folder, `data\redis\8.12\`. `etc\redis\8.12\redis.conf` is
+  written once and is yours; its last line includes `00-ochre.conf` (port, `bind
+  127.0.0.1`, data folder), rewritten at every start, so those keys win. Paths in either
+  file are Cygwin paths: `/cygdrive/d/folder` for `D:\folder`. Laravel needs
+  `REDIS_CLIENT=predis` unless PHP has the `redis` extension.
+- **Mailpit** catches every mail sent to SMTP port 11025; its web UI is
+  `http://127.0.0.1:18025`. Mails are kept in `data\mailpit\mailpit.db`.
+- **RustFS** answers S3 calls on 15090, with its console on
+  `http://127.0.0.1:15091/rustfs/console/`; files are kept in `data\rustfs\`. The key and
+  secret are `rustfsadmin` / `rustfsadmin`. `ochre rustfs env` gives the `AWS_*` lines
+  but no bucket: create one in the console, then set `AWS_BUCKET`.
+
+One Mailpit and one RustFS run at a time: the highest installed version, or `slot` in
+`[mailpit]` or `[rustfs]` in `etc\app.toml`, where their ports can be changed too.
+
 ## Using it
 
 ```powershell
@@ -251,6 +285,9 @@ cargo build --workspace
 | `ochre db list \| create \| drop [--mysql 8.4] <name>` | A MySQL version's databases (the only installed one when `--mysql` is left out). Names are `a-z`, `0-9` and `_`. `drop` asks for the name to be typed. MySQL must be running. |
 | `ochre db env <name> [--mysql 8.4]` | Prints the `DB_*` lines a Laravel `.env` needs for that database. |
 | `ochre db open <name> [--with heidisql\|dbeaver\|tableplus]` | Opens the database in HeidiSQL or DBeaver, connected; TablePlus has no way to be told, so it only starts. |
+| `ochre redis \| mailpit \| rustfs list \| available \| install [--file <zip>] \| update \| rollback \| remove` | The same for Redis (slots `8.12`), Mailpit and RustFS, from their GitHub releases; see [Redis, Mailpit and RustFS](#redis-mailpit-and-rustfs). |
+| `ochre redis \| mailpit \| rustfs env [<slot>]` | Prints the lines a Laravel `.env` needs for it; Redis takes a slot when more than one is installed. |
+| `ochre service on \| off <name>` | `mysql-8.4`, `redis-8.12`, `mailpit`, `rustfs` or `php84` (`mysql` or `redis` alone when one version is installed): starts it now and with the agent, or stops it and keeps it stopped. Sets `run` in `etc\app.toml`. |
 | `ochre rescan [--json]` | Registers builds copied into `bin\php\` or `bin\nginx\` by hand. |
 | `ochre gui reset` | Deletes the window's settings (`%APPDATA%\Ochre Stack\gui.toml`); the window opens with the defaults. Works without the agent. |
 
