@@ -4,8 +4,8 @@ A native, open-source local development environment for Windows (PHP, nginx, MyS
 Redis, Mailpit, RustFS), written in Rust with a Slint GUI.
 
 Status: **Phase 2** in progress (the FastCGI dispatcher for PHP, the framework the
-other services run in, MySQL, Redis, Mailpit, RustFS and Xdebug are done; the window's
-pages for them come next). Phases 0 (technical spikes) and 1 (downloads, projects, local domains
+other services run in, MySQL, Redis, Mailpit, RustFS, Xdebug and their pages in the
+window are done). Phases 0 (technical spikes) and 1 (downloads, projects, local domains
 with HTTPS) are done. Not ready for others to use yet.
 
 What works today:
@@ -30,10 +30,11 @@ What works today:
 - MySQL (`ochre mysql install 8.4`): every release, checked against MySQL's own GPG
   signature, its data folder set up at the first start, and a copy of
   the data made before every update so a rollback puts it back. `ochre db create shop`
-  and `ochre db env shop` give a project its database and its `.env` lines.
+  and `ochre db env shop` give a project its database and how to connect to it.
 - Redis, Mailpit (mail caught for testing) and RustFS (S3 storage), each from its
   GitHub releases with the published SHA-256 checked, on 127.0.0.1 only. `ochre service
-  on redis` keeps one running, also after a restart; `ochre redis env` prints its `.env` lines.
+  on redis` keeps one running, also after a restart; `ochre redis env` shows how to
+  connect to it.
 - Projects: `ochre project add <folder>` guesses the preset (Laravel, Symfony, WordPress,
   plain PHP or static), the PHP version and a `.test` domain, and serves the folder on its
   own `http://localhost:<port>`. A PHP version runs only while an enabled project uses it.
@@ -44,17 +45,23 @@ What works today:
   holding 80 (`httpd.exe`, or Windows' `http.sys`); 80 is tried again at every nginx start.
 - A per-user named pipe speaking newline-delimited JSON, and the `ochre` command-line
   client on top of it.
-- A small Slint window (`ochre-gui`) with its own title bar: an overview of what runs and
-  which sites answer; a Sites page to add, edit, switch on and off, open and remove
-  projects; a Services page to switch services on and off and restart them (as a list or
-  as cards, with a log panel under the list), where installed versions that no enabled
-  site needs show as idle; a Logs page that follows nginx or a whole PHP
-  pool with each line tagged by its process; a Versions page to install, update, roll back
-  and remove PHP and nginx, and to choose the nginx that serves every site; and a button
-  to start the agent. Sidebar or top bar, English
-  and French, light and dark.
+- A small Slint window (`ochre-gui`, one per Windows user) with its own title bar:
+  - an overview of what runs and which sites answer;
+  - a Sites page to add, edit, switch on and off, open and remove projects;
+  - a Services page to switch services on and off and restart them, as a list or as
+    cards, with a log panel under the list. It also holds how to connect to each service,
+    MySQL's databases, and Mailpit's and RustFS's web pages. Installed versions that no
+    enabled site needs show as idle;
+  - a Logs page that follows nginx or a whole PHP pool, with each line tagged by its
+    process;
+  - a Versions page to install, update, roll back and remove PHP, nginx, MySQL, Redis,
+    Mailpit and RustFS. It also sets a PHP version's processes, *Keep running* and
+    Xdebug, and chooses the nginx that serves every site;
+  - a button to start the agent.
 
-Not there yet: MySQL, Redis, Mailpit, RustFS and Xdebug in the window; the tray icon.
+  Sidebar or top bar, English and French, light and dark.
+
+Not there yet: the tray icon.
 
 ## Requirements
 
@@ -184,7 +191,7 @@ reset` (removes the window's settings), then delete the root folder.
 ochre mysql install 8.4    # without a version: the newest LTS line
 ochre start mysql-8.4      # or run = true under [mysql."8.4"] in etc\app.toml
 ochre db create shop
-ochre db env shop          # the DB_* lines for a Laravel .env
+ochre db env shop          # host, port, database, user, password and URL
 ```
 
 Each line (`8.4`, `9.7`, `26.10`) is a slot with its own port (15306 for the first) and
@@ -222,7 +229,7 @@ ochre redis install        # without a version: the newest
 ochre mailpit install
 ochre rustfs install
 ochre service on redis     # starts it now and with the agent; off stops it for good
-ochre redis env            # the REDIS_* lines for a Laravel .env (also mailpit, rustfs)
+ochre redis env            # host, port, password and URL (also mailpit, rustfs)
 ```
 
 Each comes from its project's GitHub releases (`redis-windows/redis-windows`,
@@ -240,8 +247,8 @@ the file; a release without one is not offered. `ochre service on | off` also wo
   `http://127.0.0.1:18025`. Mails are kept in `data\mailpit\mailpit.db`.
 - **RustFS** answers S3 calls on 15090, with its console on
   `http://127.0.0.1:15091/rustfs/console/`; files are kept in `data\rustfs\`. The key and
-  secret are `rustfsadmin` / `rustfsadmin`. `ochre rustfs env` gives the `AWS_*` lines
-  but no bucket: create one in the console, then set `AWS_BUCKET`.
+  secret are `rustfsadmin` / `rustfsadmin`. `ochre rustfs env` gives the endpoint, keys
+  and region, with path-style addressing on, but no bucket: create one in the console.
 
 One Mailpit and one RustFS run at a time: the highest installed version, or `slot` in
 `[mailpit]` or `[rustfs]` in `etc\app.toml`, where their ports can be changed too.
@@ -287,12 +294,13 @@ cargo build --workspace
 | `ochre nginx use <slot> [--json]` | One nginx serves every project: this sets `[nginx] slot` in `etc\app.toml` (comments kept) and restarts nginx from that version. Removing that version clears the setting. |
 | `ochre mysql list \| available \| install [--file <zip>] \| update \| rollback \| remove` | The same for MySQL, from the list built into Ochre; see [MySQL](#mysql). Innovation lines and 8.0 get a warning. `remove --delete-data` asks for the version to be typed and also deletes the copies updates left. |
 | `ochre db list \| create \| drop [--mysql 8.4] <name>` | A MySQL version's databases (the only installed one when `--mysql` is left out). Names are `a-z`, `0-9` and `_`. `drop` asks for the name to be typed. MySQL must be running. |
-| `ochre db env <name> [--mysql 8.4]` | Prints the `DB_*` lines a Laravel `.env` needs for that database. |
+| `ochre db env <name> [--mysql 8.4]` | Prints how to connect to that database: host, port, database, user, password and URL. |
 | `ochre db open <name> [--with heidisql\|dbeaver\|tableplus]` | Opens the database in HeidiSQL or DBeaver, connected; TablePlus has no way to be told, so it only starts. |
 | `ochre redis \| mailpit \| rustfs list \| available \| install [--file <zip>] \| update \| rollback \| remove` | The same for Redis (slots `8.12`), Mailpit and RustFS, from their GitHub releases; see [Redis, Mailpit and RustFS](#redis-mailpit-and-rustfs). |
-| `ochre redis \| mailpit \| rustfs env [<slot>]` | Prints the lines a Laravel `.env` needs for it; Redis takes a slot when more than one is installed. |
+| `ochre redis \| mailpit \| rustfs env [<slot>]` | Prints how to connect to it (host, port and URL; RustFS's endpoint, keys and region); Redis takes a slot when more than one is installed. |
 | `ochre service on \| off <name>` | `mysql-8.4`, `redis-8.12`, `mailpit`, `rustfs` or `php84` (`mysql` or `redis` alone when one version is installed): starts it now and with the agent, or stops it and keeps it stopped. Sets `run` in `etc\app.toml`. |
 | `ochre rescan [--json]` | Registers builds copied into `bin\php\` or `bin\nginx\` by hand. |
+| `ochre gui` | Opens the window, or brings the open one to the front. |
 | `ochre gui reset` | Deletes the window's settings (`%APPDATA%\Ochre Stack\gui.toml`); the window opens with the defaults. Works without the agent. |
 
 The root can also come from the `OCHRE_ROOT` environment variable. Exit codes:
@@ -302,9 +310,10 @@ another Windows user), 3 usage error.
 When the agent cannot start, `ochre agent start` and the window's *Start agent* say
 why; for a broken `app.toml`, with the file, the line and the key.
 
-`.\target\debug\ochre-gui.exe` opens the window. It connects to the running agent, or
-offers to start it (the agent then reads its root from `OCHRE_ROOT` or its own folder).
-Closing the window leaves the agent and its services running.
+`.\target\debug\ochre-gui.exe` (or `ochre gui`) opens the window. It connects to the
+running agent, or offers to start it (the agent then reads its root from `OCHRE_ROOT` or
+its own folder). Each Windows user has one window: opening it again brings the open one
+to the front. Closing the window leaves the agent and its services running.
 
 *Add site* on the Sites page opens a form: choose the site's folder with *Browse…* (or
 type its path and press Enter), and the rest is filled in from the folder (name, preset,
@@ -315,11 +324,38 @@ window offers *Update hosts*, which starts `ochre-helper.exe` through the UAC pr
 the hosts file out of date (*Update hosts*), Ochre's CA not trusted (*Trust*, like `ochre
 tls trust`), a setting that needs a restart (*Restart*), or an update rolled back. *Open*
 goes to the site's first domain once the hosts file has it, else to
-`http://localhost:<port>`. The Versions page checks for new versions only when asked
-(*Check for new versions*), says what each install, update, rollback or removal did, and
-asks before installing a build with no published checksum. The nginx that serves every
-site is marked *in use*; *Use this version* on another one does what `ochre nginx use`
-does.
+`http://localhost:<port>`.
+
+The Versions page has a section per tool:
+
+- It checks for new versions only when asked (*Check for new versions*).
+- It says what each install, update, rollback or removal did.
+- It asks before installing a build with no published checksum or signature, and before
+  Xdebug's first download.
+- MySQL's lines are marked *LTS* or *Innovation*.
+- The nginx that serves every site is marked *in use*; *Use this version* on another one
+  does what `ochre nginx use` does.
+- A PHP version shows its processes (*Change* edits min, max and idle, like
+  `ochre php set`), and has switches for *Keep running* and *Xdebug*.
+- Removing MySQL, Redis, Mailpit or RustFS keeps its data unless you choose to delete
+  it and type its name.
+
+On the Services page, MySQL, Redis, Mailpit and RustFS have their run switch (`ochre
+service on | off`), their ports, and a … menu:
+
+- *Connection details* shows what `ochre <tool> env` prints, each value with its own
+  *Copy*.
+- *Open the web UI* (Mailpit) and *Open the console* (RustFS).
+- *Databases* (MySQL) creates and drops databases, gives each one's connection
+  details, and opens them in HeidiSQL, DBeaver or TablePlus when installed.
+
+A PHP pool shows how many processes are busy and how many requests wait. A service that
+cannot start because another program holds its port names that program.
+
+Settings › Advanced › *Install from a file* adds *Install from a file* next to *Back* in
+the list of versions on offer (`--file`): a Windows file dialog opening in Downloads. When MySQL's servers
+refuse the download, the notice offers it with *Open the download page*, whatever the
+setting.
 
 Settings › Advanced › *Show maintenance actions* adds *Rescan bin folder* to the Versions
 page (`ochre rescan`), and to Settings *Remove Ochre's domains* (`ochre hosts clear`) and
