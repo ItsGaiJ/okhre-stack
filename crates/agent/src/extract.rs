@@ -5,10 +5,14 @@
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use ochre_core::provider::{UnsafeEntry, ZipLayout, entry_target};
 
 use crate::download::partial_path;
+
+const RENAME_TRIES: u32 = 20;
+const RENAME_WAIT: Duration = Duration::from_millis(250);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ExtractError {
@@ -43,7 +47,7 @@ pub fn extract(zip: &Path, target: &Path, layout: ZipLayout) -> Result<(), Extra
     let partial = partial_path(target);
     remove_if_present(&partial)?;
     let result = unpack(zip, &partial, layout)
-        .and_then(|()| std::fs::rename(&partial, target).map_err(|err| io_error(target, err)));
+        .and_then(|()| rename_retrying(&partial, target).map_err(|err| io_error(target, err)));
     if result.is_err() {
         let _ = std::fs::remove_dir_all(&partial);
     }
@@ -94,6 +98,25 @@ pub fn remove_if_present(path: &Path) -> Result<(), ExtractError> {
     match std::fs::remove_dir_all(path) {
         Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(io_error(path, err)),
         _ => Ok(()),
+    }
+}
+
+/// A folder rename that waits out a scanner holding a file just written
+/// or a server just stopped. Blocking.
+pub fn rename_retrying(from: &Path, to: &Path) -> std::io::Result<()> {
+    rename_with(from, to, RENAME_TRIES, RENAME_WAIT)
+}
+
+fn rename_with(from: &Path, to: &Path, tries: u32, wait: Duration) -> std::io::Result<()> {
+    let mut tried = 0;
+    loop {
+        match std::fs::rename(from, to) {
+            Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied && tried < tries => {
+                tried += 1;
+                std::thread::sleep(wait);
+            }
+            other => return other,
+        }
     }
 }
 
@@ -223,6 +246,33 @@ mod tests {
         assert!(!partial_path(&target).exists());
         assert!(!dir.join("sub").join("evil.dll").exists());
         assert!(!dir.join("evil.dll").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// An open file inside a folder stands in for a scanner: Windows refuses
+    /// to rename the folder until it is closed.
+    #[cfg(windows)]
+    #[test]
+    fn a_rename_waits_out_a_brief_lock_but_not_a_lasting_one() {
+        let dir = temp_dir("lock");
+        let from = dir.join("8.4.29.partial");
+        let to = dir.join("8.4.29");
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::write(from.join("php.exe"), b"MZ").unwrap();
+
+        let held = File::open(from.join("php.exe")).unwrap();
+        let err = rename_with(&from, &to, 2, Duration::from_millis(10)).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+        assert!(from.is_dir());
+
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            drop(held);
+        });
+        rename_with(&from, &to, 40, Duration::from_millis(25)).unwrap();
+        release.join().unwrap();
+        assert_eq!(std::fs::read(to.join("php.exe")).unwrap(), b"MZ");
+        assert!(!from.exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

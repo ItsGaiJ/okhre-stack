@@ -14,12 +14,10 @@ use ochre_core::layout::Layout;
 use ochre_core::version::{Slot, Version};
 
 use crate::error::AgentError;
-use crate::extract::remove_if_present;
+use crate::extract::{remove_if_present, rename_retrying};
 use crate::process::Spawner;
 
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(30);
-const RENAME_TRIES: u32 = 20;
-const RENAME_WAIT: Duration = Duration::from_millis(250);
 
 /// The slot's `bin/mysql.exe`, connecting as `root` over TCP like a project.
 pub struct Client {
@@ -167,7 +165,7 @@ pub fn copy_dir(from: &Path, to: &Path) -> anyhow::Result<()> {
         return Err(err).with_context(|| format!("cannot copy {}", from.display()));
     }
     remove_if_present(to)?;
-    rename(&partial, to).with_context(|| format!("cannot write {}", to.display()))
+    rename_retrying(&partial, to).with_context(|| format!("cannot write {}", to.display()))
 }
 
 fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -190,9 +188,10 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
 pub fn restore(data: &Path, copy: &Path, aside: &Path) -> anyhow::Result<()> {
     if data.exists() {
         let aside = free_name(aside);
-        rename(data, &aside).with_context(|| format!("cannot move {} aside", data.display()))?;
+        rename_retrying(data, &aside)
+            .with_context(|| format!("cannot move {} aside", data.display()))?;
     }
-    rename(copy, data).with_context(|| format!("cannot restore {}", data.display()))
+    rename_retrying(copy, data).with_context(|| format!("cannot restore {}", data.display()))
 }
 
 fn free_name(path: &Path) -> PathBuf {
@@ -205,23 +204,6 @@ fn free_name(path: &Path) -> PathBuf {
         n += 1;
     }
     candidate
-}
-
-/// A folder rename that waits out a scanner holding a file just written
-/// or a server just stopped. Blocking.
-fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
-    let mut tries = 0;
-    loop {
-        match std::fs::rename(from, to) {
-            Err(err)
-                if err.kind() == std::io::ErrorKind::PermissionDenied && tries < RENAME_TRIES =>
-            {
-                tries += 1;
-                std::thread::sleep(RENAME_WAIT);
-            }
-            other => return other,
-        }
-    }
 }
 
 #[cfg(test)]
