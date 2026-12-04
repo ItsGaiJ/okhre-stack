@@ -16,13 +16,14 @@ use ochre_core::plan;
 use ochre_core::ports::{first_free, service_range, service_second_port};
 use ochre_core::project::Project;
 use ochre_core::provider::mailpit::MailpitProvider;
-use ochre_core::provider::mysql::MysqlProvider;
+use ochre_core::provider::mysql::{self as mysql_pages, MysqlProvider};
 use ochre_core::provider::nginx::NginxProvider;
 use ochre_core::provider::php::PhpProvider;
 use ochre_core::provider::redis::RedisProvider;
 use ochre_core::provider::rustfs::RustfsProvider;
 use ochre_core::provider::{
-    Artifact, Catalog, Fetched, FileName, Identified, Provider, ProviderError, Support, sha256_hex,
+    Artifact, Catalog, Fetched, FileName, Identified, Provider, ProviderError, Support, hex,
+    sha256_hex,
 };
 use ochre_core::slots::{Patch, SlotError, SlotKey, SlotRecord, Slots, Source, Tool};
 use ochre_core::time::rfc3339;
@@ -32,12 +33,15 @@ use ochre_proto::{Warning, WarningCode};
 
 use crate::download::{DownloadError, Http, hash_file, partial_path};
 use crate::error::{AgentError, error_body};
-use crate::events::{Event, Snapshot};
+use crate::events::{Event, ServiceState, Snapshot};
 use crate::extract::{extract, remove_if_present};
 use crate::process::Spawner;
+use crate::signature::{
+    FileCheck, Md5, Signature, SignatureError, Signed, StreamCheck, TrustedKey,
+};
 use crate::state::{StateSender, StateUpdate};
 use crate::supervisor::Supervisor;
-use crate::{ports, setup};
+use crate::{mysql, ports, setup};
 
 /// A fresh build's first run can wait while Windows scans it.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -201,9 +205,18 @@ fn service_ports(config: &AppConfig) -> HashSet<u16> {
         .collect()
 }
 
-fn support_warning(slot: Slot, support: Option<&Support>) -> Option<Warning> {
-    match support? {
-        Support::Active => None,
+fn support_warning(tool: Tool, slot: Slot, support: Option<&Support>) -> Option<Warning> {
+    let support = support?;
+    if tool == Tool::Mysql {
+        let code = match support {
+            Support::Innovation => WarningCode::MysqlInnovation,
+            Support::EndOfLife { .. } => WarningCode::MysqlEndOfLife,
+            _ => return None,
+        };
+        return Some(Warning::new(code).with("slot", slot.to_string()));
+    }
+    match support {
+        Support::Active | Support::Innovation => None,
         Support::Unsupported => {
             Some(Warning::new(WarningCode::NginxUnsupported).with("slot", slot.to_string()))
         }
@@ -244,6 +257,28 @@ pub fn clean_up(layout: &Layout, store: &SlotStore) {
         match remove_if_present(&folder) {
             Ok(()) => tracing::info!(folder = %folder.display(), "deleted an old patch"),
             Err(err) => tracing::warn!(%err, "cannot delete an old patch"),
+        }
+    }
+    // A MySQL slot's `before-` copy lives as long as the rollback it serves.
+    let slots = store.snapshot();
+    for (key, record) in slots.installed(Tool::Mysql) {
+        let keep = record
+            .previous
+            .as_ref()
+            .and(record.active)
+            .map(|active| mysql::copy_before(layout, key.slot, active));
+        let before = format!("{}.before-", key.slot);
+        for copy in mysql::copies(layout, key.slot) {
+            let stale = copy
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(&before));
+            if stale && Some(&copy) != keep.as_ref() {
+                match remove_if_present(&copy) {
+                    Ok(()) => tracing::info!(copy = %copy.display(), "deleted an old data copy"),
+                    Err(err) => tracing::warn!(%err, "cannot delete an old data copy"),
+                }
+            }
         }
     }
     let dirs = Tool::ALL
@@ -543,7 +578,7 @@ impl Installer {
                 proto::AvailableVersion {
                     version: artifact.version.to_string(),
                     slot: key.slot.to_string(),
-                    verified: artifact.sha256.is_some(),
+                    verified: artifact.checkable(),
                     installed: slots
                         .get(key)
                         .is_some_and(|record| record.patches.contains_key(&artifact.version)),
@@ -558,8 +593,12 @@ impl Installer {
                 let (state, date) = match support {
                     Support::Active => ("active", None),
                     Support::SecurityOnly { until } => ("security_only", Some(until.clone())),
-                    Support::EndOfLife { since } => ("end_of_life", Some(since.clone())),
+                    // MySQL's pages give no date.
+                    Support::EndOfLife { since } => {
+                        ("end_of_life", Some(since.clone()).filter(|d| !d.is_empty()))
+                    }
                     Support::Unsupported => ("unsupported", None),
+                    Support::Innovation => ("innovation", None),
                 };
                 proto::BranchInfo {
                     slot: slot.to_string(),
@@ -612,7 +651,7 @@ impl Installer {
             return Err(SlotError::VersionAlreadyInstalled { key, version }.into());
         }
         let patch = self.fetch(provider, &artifact, params.unverified).await?;
-        let warnings = support_warning(key.slot, catalog.support.get(&key.slot))
+        let warnings = support_warning(key.tool, key.slot, catalog.support.get(&key.slot))
             .into_iter()
             .collect();
         self.register(key, version, patch, warnings).await
@@ -684,10 +723,6 @@ impl Installer {
             .with_context(|| format!("cannot copy {} to {}", file.display(), partial.display()))?;
         std::fs::rename(&partial, &zip)
             .with_context(|| format!("cannot write {}", zip.display()))?;
-        let sha256 = hash_file(&zip)
-            .await
-            .with_context(|| format!("cannot read {}", zip.display()))?;
-
         let catalog = match self.catalog(provider).await {
             Ok(catalog) => catalog,
             Err(err) => {
@@ -695,45 +730,19 @@ impl Installer {
                 Catalog::default()
             }
         };
-        let named_version = match named {
-            FileName::Version(version) => Some(version),
-            FileName::Unversioned => None,
-        };
-        let listed = catalog
-            .artifacts
-            .iter()
-            .find(|artifact| artifact.sha256 == Some(sha256))
-            .map(|artifact| artifact.version);
-        let expected = match (listed, named_version) {
-            (Some(version), _) => Some(version),
-            (None, Some(version)) => {
-                if let Some(published) = catalog
-                    .artifacts
-                    .iter()
-                    .find(|artifact| artifact.version == version)
-                    .and_then(|artifact| artifact.sha256)
-                {
-                    let _ = std::fs::remove_file(&zip);
-                    return Err(DownloadError::ChecksumMismatch {
-                        file: name.to_owned(),
-                        expected: sha256_hex(&published),
-                        actual: sha256_hex(&sha256),
-                    }
-                    .into());
-                }
-                Some(version)
+        let checked = match named {
+            FileName::Version(version) if tool == Tool::Mysql => {
+                check_signed_file(tool, &catalog, file, &zip, version, unverified).await
             }
-            (None, None) => None,
+            _ => check_hashed_file(tool, &catalog, name, &zip, named, unverified).await,
         };
-        let verified = listed.is_some();
-        if !verified && !unverified {
-            let _ = std::fs::remove_file(&zip);
-            return Err(AgentError::ChecksumUnavailable {
-                tool,
-                version: expected.map_or_else(|| name.to_owned(), |v| v.to_string()),
+        let (expected, verified, sha256) = match checked {
+            Ok(checked) => checked,
+            Err(err) => {
+                let _ = std::fs::remove_file(&zip);
+                return Err(err);
             }
-            .into());
-        }
+        };
         let (version, mut patch) = self.unpack(provider, &zip, expected).await?;
         patch.sha256 = Some(sha256_hex(&sha256));
         patch.verified = verified;
@@ -741,7 +750,7 @@ impl Installer {
             tool,
             slot: version.slot(),
         };
-        let warnings = support_warning(key.slot, catalog.support.get(&key.slot))
+        let warnings = support_warning(key.tool, key.slot, catalog.support.get(&key.slot))
             .into_iter()
             .collect();
         self.register(key, version, patch, warnings).await
@@ -770,9 +779,10 @@ impl Installer {
             .into());
         }
         let catalog = self.catalog(provider).await?;
-        let warnings: Vec<Warning> = support_warning(key.slot, catalog.support.get(&key.slot))
-            .into_iter()
-            .collect();
+        let warnings: Vec<Warning> =
+            support_warning(key.tool, key.slot, catalog.support.get(&key.slot))
+                .into_iter()
+                .collect();
         let artifact = catalog
             .pick(key.slot, None)
             .ok_or_else(|| AgentError::VersionNotFound {
@@ -793,19 +803,49 @@ impl Installer {
         if from == Some(to) {
             return Ok(result(false));
         }
+        let data = self.layout.data_dir(key);
+        let keeps_data = key.tool == Tool::Mysql && has_files(&data);
+        if keeps_data {
+            self.check_room(&data).await?;
+        }
         if !before.patches.contains_key(&to) {
             let patch = self.fetch(provider, &artifact, params.unverified).await?;
             self.store
                 .change(|slots| slots.register(key.tool, to, patch))?;
         }
+        let was_up = self.supervisor.tool_is_up(key);
+        let copy = if keeps_data {
+            match self.save_data(key, to, &data).await {
+                Ok(copy) => Some(copy),
+                Err(err) => {
+                    if was_up {
+                        self.start_again(key).await;
+                    }
+                    return Err(err);
+                }
+            }
+        } else {
+            None
+        };
         self.store
             .change(|slots| slots.activate(key, to, SystemTime::now()))?;
 
-        if let Some(service) = self.restart_and_check(key, true).await {
+        if let Some(service) = self.restart_and_check(key, true, was_up).await {
+            if let Some(copy) = copy {
+                self.supervisor.stop_tool(key).await;
+                let aside = mysql::set_aside_failed(&self.layout, key.slot, to);
+                match blocking(move || mysql::restore(&data, &copy, &aside)).await {
+                    Ok(()) => tracing::info!(slot = %key, "data put back"),
+                    Err(err) => tracing::error!(slot = %key, "cannot put the data back: {err:#}"),
+                }
+            }
             self.store
                 .change(|slots| slots.restore_after_failed_update(key, before, to));
             if let Err(err) = self.supervisor.reapply().await {
                 tracing::error!(slot = %key, "cannot start the old patch again: {err:#}");
+            }
+            if key.tool.is_service() && was_up {
+                self.start_again(key).await;
             }
             self.changed(key);
             let from = from.map(|v| v.to_string()).unwrap_or_default();
@@ -848,12 +888,41 @@ impl Installer {
     ) -> anyhow::Result<proto::SlotRolledBack> {
         let key = parse_key(params.tool, &params.slot)?;
         let _busy = self.busy.lock().await;
+        let now = SystemTime::now();
+        // Checked on a copy first: the data is put back only for a rollback
+        // that will happen.
+        self.store.snapshot().rollback(key, now)?;
+        let was_up = self.supervisor.tool_is_up(key);
+        let active = self
+            .store
+            .snapshot()
+            .get(key)
+            .and_then(|record| record.active);
+        if key.tool == Tool::Mysql
+            && let Some(active) = active
+        {
+            let copy = mysql::copy_before(&self.layout, key.slot, active);
+            if copy.is_dir() {
+                self.supervisor.stop_tool(key).await;
+                let data = self.layout.data_dir(key);
+                let aside = mysql::set_aside_after(&self.layout, key.slot, active);
+                if let Err(err) = blocking(move || mysql::restore(&data, &copy, &aside)).await {
+                    if was_up {
+                        self.start_again(key).await;
+                    }
+                    return Err(err);
+                }
+                tracing::info!(slot = %key, "data put back");
+            } else {
+                tracing::warn!(slot = %key, copy = %copy.display(), "no data copy; the data stays as it is");
+            }
+        }
         let (from, to) = self.store.change(|slots| -> Result<_, SlotError> {
             let from = slots.get(key).and_then(|record| record.active);
-            Ok((from, slots.rollback(key, SystemTime::now())?))
+            Ok((from, slots.rollback(key, now)?))
         })?;
         self.changed(key);
-        if let Some(service) = self.restart_and_check(key, false).await {
+        if let Some(service) = self.restart_and_check(key, false, was_up).await {
             tracing::warn!(slot = %key, %service, "the rolled-back patch does not run");
         }
         Ok(proto::SlotRolledBack {
@@ -928,6 +997,13 @@ impl Installer {
                 remove_if_present(&data)?;
                 tracing::info!(data = %data.display(), "deleted the data folder");
                 deleted.push(data.display().to_string());
+                if key.tool == Tool::Mysql {
+                    for copy in mysql::copies(&self.layout, key.slot) {
+                        remove_if_present(&copy)?;
+                        tracing::info!(copy = %copy.display(), "deleted a data copy");
+                        deleted.push(copy.display().to_string());
+                    }
+                }
             } else {
                 warnings.push(
                     Warning::new(WarningCode::DataKept).with("path", data.display().to_string()),
@@ -1015,21 +1091,7 @@ impl Installer {
             Some(slot) => parse_key(params.tool, slot)?.slot,
             None if tool.single() => plan::single_slot(&config, &slots, tool)
                 .ok_or(AgentError::ServiceNotInstalled { tool, slot: None })?,
-            None => {
-                let mut installed = slots.installed(tool).map(|(key, _)| key.slot);
-                match (installed.next(), installed.next()) {
-                    (Some(slot), None) => slot,
-                    (None, _) => {
-                        return Err(AgentError::ServiceNotInstalled { tool, slot: None }.into());
-                    }
-                    (Some(_), Some(_)) => {
-                        return Err(AgentError::InvalidParams {
-                            reason: "slot_required",
-                        }
-                        .into());
-                    }
-                }
-            }
+            None => only_slot(&slots, tool)?,
         };
         let key = SlotKey { tool, slot };
         if slots.active_folder(key).is_none() {
@@ -1166,10 +1228,11 @@ impl Installer {
         Ok(result)
     }
 
-    /// Restarts the slot's services on its active patch when it runs, and
-    /// returns the first one that did not reach `running`.
-    async fn restart_and_check(&self, key: SlotKey, update: bool) -> Option<String> {
-        if !self.used(key).await {
+    /// Restarts the slot's services on its active patch when it runs, or
+    /// `was_up` before the update stopped it, and returns the first one
+    /// that did not reach `running`.
+    async fn restart_and_check(&self, key: SlotKey, update: bool, was_up: bool) -> Option<String> {
+        if !was_up && !self.used(key).await {
             return None;
         }
         let group = plan::service_name(key);
@@ -1186,7 +1249,67 @@ impl Installer {
         }
         #[cfg(not(debug_assertions))]
         let _ = update;
+        if key.tool.is_service() {
+            return match self.supervisor.start_tool(key).await {
+                Ok(Some(ServiceState::Running) | None) => None,
+                Ok(Some(state)) => {
+                    tracing::warn!(slot = %key, ?state, "the service did not reach running");
+                    Some(group)
+                }
+                Err(err) => {
+                    tracing::warn!(slot = %key, "{err:#}");
+                    Some(group)
+                }
+            };
+        }
         self.supervisor.group_failure(&group)
+    }
+
+    /// Starts a service the update or rollback stopped, after a failure.
+    async fn start_again(&self, key: SlotKey) {
+        match self.supervisor.start_tool(key).await {
+            Ok(_) => {}
+            Err(err) => tracing::error!(slot = %key, "cannot start the service again: {err:#}"),
+        }
+    }
+
+    /// Fails with `disk_full` when the root's drive cannot hold a copy of
+    /// `data` (its size plus 10%).
+    async fn check_room(&self, data: &Path) -> anyhow::Result<()> {
+        let (data, root) = (data.to_path_buf(), self.layout.root().to_path_buf());
+        let (needed, free) = blocking(move || {
+            let size =
+                mysql::size(&data).with_context(|| format!("cannot read {}", data.display()))?;
+            Ok((
+                mysql::room_for(size),
+                ochre_platform::system::free_space(&root)?,
+            ))
+        })
+        .await?;
+        if free < needed {
+            return Err(AgentError::DiskFull { needed, free }.into());
+        }
+        Ok(())
+    }
+
+    /// Stops MySQL and copies its data folder to `<slot>.before-<to>`.
+    async fn save_data(
+        &self,
+        key: SlotKey,
+        to: Version,
+        data: &Path,
+    ) -> anyhow::Result<std::path::PathBuf> {
+        self.emit(Event::SavingData {
+            tool: wire_tool(key.tool),
+            slot: key.slot.to_string(),
+        });
+        self.supervisor.stop_tool(key).await;
+        let copy = mysql::copy_before(&self.layout, key.slot, to);
+        let (from, into) = (data.to_path_buf(), copy.clone());
+        let started = Instant::now();
+        blocking(move || mysql::copy_dir(&from, &into)).await?;
+        tracing::info!(slot = %key, copy = %copy.display(), ms = started.elapsed().as_millis(), "data saved");
+        Ok(copy)
     }
 
     /// Fetches the provider's indexes at once; an optional one that fails
@@ -1213,7 +1336,7 @@ impl Installer {
                 Err(err) if !index.required => {
                     tracing::warn!(url = index.url, %err, "optional index unavailable");
                 }
-                Err(err) => return Err(err.into()),
+                Err(err) => return Err(refused(provider.tool(), None, err)),
             }
         }
         let catalog = provider.list_versions(&fetched)?;
@@ -1235,7 +1358,7 @@ impl Installer {
     ) -> anyhow::Result<Patch> {
         let tool = provider.tool();
         let version = artifact.version;
-        if artifact.sha256.is_none() && !unverified {
+        if !artifact.checkable() && !unverified {
             return Err(AgentError::ChecksumUnavailable {
                 tool,
                 version: version.to_string(),
@@ -1245,16 +1368,20 @@ impl Installer {
         if self.layout.bin_dir(tool).join(version.to_string()).exists() {
             return Err(already_installed(tool, version).into());
         }
+        let signed = match &artifact.signature {
+            Some(text) => accept_signature(tool, version, signed_by_mysql(text), unverified)?,
+            None => None,
+        };
         let downloads = self.layout.downloads_dir();
         std::fs::create_dir_all(&downloads)
             .with_context(|| format!("cannot create {}", downloads.display()))?;
         let zip = downloads.join(safe_file_name(&artifact.file_name)?);
         let started = Instant::now();
-        let sha256 = self.download(tool, artifact, &zip).await?;
+        let sha256 = self.download(tool, artifact, &zip, signed.as_ref()).await?;
         tracing::info!(%version, ms = started.elapsed().as_millis(), "downloaded");
         let (_, mut patch) = self.unpack(provider, &zip, Some(version)).await?;
         patch.sha256 = Some(sha256_hex(&sha256));
-        patch.verified = artifact.sha256.is_some();
+        patch.verified = artifact.sha256.is_some() || signed.is_some();
         Ok(patch)
     }
 
@@ -1335,18 +1462,31 @@ impl Installer {
         ))
     }
 
+    /// Downloads the artifact into `zip`, checking its SHA-256, MD5 and
+    /// signature as it streams; a zip already there is reused when it
+    /// passes the same checks. A file that fails them is deleted.
     async fn download(
         &self,
         tool: Tool,
         artifact: &Artifact,
         zip: &Path,
+        signed: Option<&Signed>,
     ) -> anyhow::Result<[u8; 32]> {
-        if let Some(expected) = artifact.sha256
-            && zip.is_file()
-        {
-            if hash_file(zip).await.is_ok_and(|hash| hash == expected) {
+        let checkable = artifact.sha256.is_some() || artifact.md5.is_some() || signed.is_some();
+        if checkable && zip.is_file() {
+            let reusable = match artifact.sha256 {
+                Some(expected) if artifact.md5.is_none() && signed.is_none() => {
+                    hash_file(zip).await.ok().filter(|hash| *hash == expected)
+                }
+                _ => check_file(zip, signed.cloned())
+                    .await
+                    .ok()
+                    .filter(|checked| passes(artifact, checked))
+                    .map(|checked| checked.sha256),
+            };
+            if let Some(sha256) = reusable {
                 tracing::info!(zip = %zip.display(), "reusing the downloaded zip");
-                return Ok(expected);
+                return Ok(sha256);
             }
             let _ = std::fs::remove_file(zip);
         }
@@ -1361,9 +1501,32 @@ impl Installer {
             });
         };
         tracing::info!(url = %artifact.url, "downloading");
-        Ok(Http::new()?
-            .download(&artifact.url, zip, artifact.sha256, progress)
-            .await?)
+        let mut md5 = Md5::new();
+        let stream = signed.cloned().map(StreamCheck::start);
+        let sha256 = Http::new()?
+            .download(&artifact.url, zip, artifact.sha256, progress, |chunk| {
+                md5.update(chunk);
+                if let Some(stream) = &stream {
+                    stream.feed(chunk);
+                }
+            })
+            .await
+            .map_err(|err| refused(tool, Some(artifact.version.slot()), err))?;
+        let signature = match stream {
+            Some(stream) => Some(stream.finish().await),
+            None => None,
+        };
+        judge(
+            tool,
+            artifact,
+            zip,
+            FileCheck {
+                sha256,
+                md5: md5.finish(),
+                signature,
+            },
+        )?;
+        Ok(sha256)
     }
 
     /// The folder must hold the version the index or the file name
@@ -1389,6 +1552,270 @@ impl Installer {
         }
         Ok(identified)
     }
+}
+
+/// A MySQL zip the user downloaded: checked against the signature and MD5
+/// Ochre's list gives for its version, or an `.asc` next to the zip for a
+/// version not in the list. Returns the version, whether the signature was
+/// checked, and the zip's SHA-256.
+async fn check_signed_file(
+    tool: Tool,
+    catalog: &Catalog,
+    file: &Path,
+    zip: &Path,
+    version: Version,
+    unverified: bool,
+) -> anyhow::Result<(Option<Version>, bool, [u8; 32])> {
+    let listed = catalog.pick(version.slot(), Some(version)).cloned();
+    let mut text = listed
+        .as_ref()
+        .and_then(|artifact| artifact.signature.clone());
+    if text.is_none() {
+        let mut asc = file.as_os_str().to_owned();
+        asc.push(".asc");
+        let asc = std::path::PathBuf::from(asc);
+        if let Ok(found) = std::fs::read_to_string(&asc) {
+            tracing::info!(path = %asc.display(), "using the signature next to the zip");
+            text = Some(found);
+        }
+    }
+    let signed = match text {
+        Some(text) => accept_signature(tool, version, signed_by_mysql(&text), unverified)?,
+        None if unverified => None,
+        None => {
+            return Err(AgentError::SignatureUnavailable {
+                tool,
+                version: version.to_string(),
+                reason: "no_signature",
+            }
+            .into());
+        }
+    };
+    let checked = check_file(zip, signed.clone()).await?;
+    let sha256 = checked.sha256;
+    let artifact = listed.unwrap_or_else(|| Artifact {
+        version,
+        url: String::new(),
+        file_name: file
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        sha256: None,
+        size: None,
+        md5: None,
+        signature: None,
+    });
+    judge(tool, &artifact, zip, checked)?;
+    Ok((Some(version), signed.is_some(), sha256))
+}
+
+/// A zip checked against the SHA-256 the index lists. Returns the version
+/// to expect, whether the index listed the hash, and the zip's SHA-256.
+async fn check_hashed_file(
+    tool: Tool,
+    catalog: &Catalog,
+    name: &str,
+    zip: &Path,
+    named: FileName,
+    unverified: bool,
+) -> anyhow::Result<(Option<Version>, bool, [u8; 32])> {
+    let sha256 = hash_file(zip)
+        .await
+        .with_context(|| format!("cannot read {}", zip.display()))?;
+    let named_version = match named {
+        FileName::Version(version) => Some(version),
+        FileName::Unversioned => None,
+    };
+    let listed = catalog
+        .artifacts
+        .iter()
+        .find(|artifact| artifact.sha256 == Some(sha256))
+        .map(|artifact| artifact.version);
+    let expected = match (listed, named_version) {
+        (Some(version), _) => Some(version),
+        (None, Some(version)) => {
+            if let Some(published) = catalog
+                .artifacts
+                .iter()
+                .find(|artifact| artifact.version == version)
+                .and_then(|artifact| artifact.sha256)
+            {
+                return Err(DownloadError::ChecksumMismatch {
+                    file: name.to_owned(),
+                    expected: sha256_hex(&published),
+                    actual: sha256_hex(&sha256),
+                }
+                .into());
+            }
+            Some(version)
+        }
+        (None, None) => None,
+    };
+    let verified = listed.is_some();
+    if !verified && !unverified {
+        return Err(AgentError::ChecksumUnavailable {
+            tool,
+            version: expected.map_or_else(|| name.to_owned(), |v| v.to_string()),
+        }
+        .into());
+    }
+    Ok((expected, verified, sha256))
+}
+
+/// A 403 or 429 from MySQL's servers: they refuse Ochre, and the user can
+/// download the build by hand from the line's page and install it from the
+/// file. Ochre never asks again as another client.
+fn refused(tool: Tool, slot: Option<Slot>, err: DownloadError) -> anyhow::Error {
+    match err {
+        DownloadError::Status {
+            url,
+            status: 403 | 429,
+        } if tool == Tool::Mysql => AgentError::DownloadRefused {
+            url,
+            page: slot.map_or_else(
+                || mysql_pages::DOWNLOADS.to_owned(),
+                mysql_pages::download_page,
+            ),
+        }
+        .into(),
+        other => other.into(),
+    }
+}
+
+/// A signature MySQL's release key made before it expired.
+fn signed_by_mysql(text: &str) -> Result<Signed, SignatureError> {
+    let signature = Signature::parse(text)?;
+    let key = TrustedKey::mysql()?;
+    signature.made_by(&key)?;
+    Ok(Signed { signature, key })
+}
+
+/// A signature Ochre cannot check fails with `signature_unavailable`,
+/// unless the user accepted that (`unverified`): the build then installs
+/// as unverified.
+fn accept_signature(
+    tool: Tool,
+    version: Version,
+    signed: Result<Signed, SignatureError>,
+    unverified: bool,
+) -> anyhow::Result<Option<Signed>> {
+    match signed {
+        Ok(signed) => Ok(Some(signed)),
+        Err(err) if unverified => {
+            tracing::warn!(%version, %err, "the signature cannot be checked; installing unverified");
+            Ok(None)
+        }
+        Err(err) => Err(AgentError::SignatureUnavailable {
+            tool,
+            version: version.to_string(),
+            reason: unavailable_reason(&err),
+        }
+        .into()),
+    }
+}
+
+fn unavailable_reason(err: &SignatureError) -> &'static str {
+    match err {
+        SignatureError::OtherKey(_) => "other_key",
+        SignatureError::AfterExpiry => "after_expiry",
+        SignatureError::Key(_) | SignatureError::Unreadable(_) | SignatureError::Mismatch(_) => {
+            "unreadable"
+        }
+    }
+}
+
+/// Reads a zip once for its hashes and, given one, its signature.
+async fn check_file(path: &Path, signed: Option<Signed>) -> anyhow::Result<FileCheck> {
+    let path = path.to_path_buf();
+    let checked = tokio::task::spawn_blocking(move || {
+        crate::signature::check_file(&path, signed.as_ref())
+            .with_context(|| format!("cannot read {}", path.display()))
+    })
+    .await??;
+    Ok(checked)
+}
+
+fn passes(artifact: &Artifact, checked: &FileCheck) -> bool {
+    artifact
+        .sha256
+        .is_none_or(|expected| expected == checked.sha256)
+        && artifact
+            .md5
+            .is_none_or(|expected| checked.md5 == Some(expected))
+        && !matches!(checked.signature, Some(Err(_)))
+}
+
+/// The MD5 the page gave, then the signature: a zip that fails either is
+/// deleted.
+fn judge(tool: Tool, artifact: &Artifact, zip: &Path, checked: FileCheck) -> anyhow::Result<()> {
+    if let Some(expected) = artifact.md5
+        && checked.md5 != Some(expected)
+    {
+        let _ = std::fs::remove_file(zip);
+        return Err(DownloadError::ChecksumMismatch {
+            file: artifact.file_name.clone(),
+            expected: hex(&expected),
+            actual: checked.md5.map(|md5| hex(&md5)).unwrap_or_default(),
+        }
+        .into());
+    }
+    if let Some(Err(err)) = checked.signature {
+        let _ = std::fs::remove_file(zip);
+        let version = artifact.version.to_string();
+        tracing::error!(%version, %err, "signature check failed");
+        return Err(if err.is_mismatch() {
+            AgentError::SignatureInvalid {
+                tool,
+                version,
+                detail: err.to_string(),
+            }
+        } else {
+            AgentError::SignatureUnavailable {
+                tool,
+                version,
+                reason: unavailable_reason(&err),
+            }
+        }
+        .into());
+    }
+    Ok(())
+}
+
+/// Deletes a folder a process just let go of, or a scanner still reads.
+/// Blocking.
+fn remove_retrying(dir: &Path) {
+    for _ in 0..20 {
+        match remove_if_present(dir) {
+            Ok(()) => return,
+            Err(_) => std::thread::sleep(Duration::from_millis(250)),
+        }
+    }
+    if let Err(err) = remove_if_present(dir) {
+        tracing::warn!(%err, "cannot delete a failed build's folder");
+    }
+}
+
+/// The only installed slot of `tool`: a call that names none means it.
+fn only_slot(slots: &Slots, tool: Tool) -> Result<Slot, AgentError> {
+    let mut installed = slots.installed(tool).map(|(key, _)| key.slot);
+    match (installed.next(), installed.next()) {
+        (Some(slot), None) => Ok(slot),
+        (None, _) => Err(AgentError::ServiceNotInstalled { tool, slot: None }),
+        (Some(_), Some(_)) => Err(AgentError::InvalidParams {
+            reason: "slot_required",
+        }),
+    }
+}
+
+/// A folder holding at least one entry.
+fn has_files(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_some())
+}
+
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+) -> anyhow::Result<T> {
+    tokio::task::spawn_blocking(work).await?
 }
 
 fn already_installed(tool: Tool, version: Version) -> SlotError {
@@ -1450,21 +1877,9 @@ fn slot_info(
         used_by: projects_using(config, projects, slots, key),
         selected: selected(config, slots, key),
         pool: (key.tool == Tool::Php).then(|| pool_settings(config.php_settings(key.slot))),
-        warnings: support_warning(key.slot, support).into_iter().collect(),
-    }
-}
-
-/// Deletes a folder a process just let go of, or a scanner still reads.
-/// Blocking.
-fn remove_retrying(dir: &Path) {
-    for _ in 0..20 {
-        match remove_if_present(dir) {
-            Ok(()) => return,
-            Err(_) => std::thread::sleep(Duration::from_millis(250)),
-        }
-    }
-    if let Err(err) = remove_if_present(dir) {
-        tracing::warn!(%err, "cannot delete a failed build's folder");
+        warnings: support_warning(key.tool, key.slot, support)
+            .into_iter()
+            .collect(),
     }
 }
 

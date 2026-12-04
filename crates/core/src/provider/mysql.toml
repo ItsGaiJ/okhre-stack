@@ -1,0 +1,135 @@
+# The MySQL builds Ochre offers: the current Windows ZIP of each line, as
+# MySQL's downloads page (https://dev.mysql.com/downloads/mysql/?os=3) lists
+# them, with the MD5 and the GPG signature that page publishes. MySQL's pages
+# refuse clients they do not know, so Ochre cannot read them; this list is
+# updated by hand when MySQL releases, and ships with Ochre.
+#
+# Ochre downloads https://cdn.mysql.com/Downloads/MySQL-<line>/mysql-<version>-winx64.zip,
+# which keeps older patches too. Each ZIP is checked against its signature
+# with MySQL's key built into the agent, so a wrong entry cannot install a
+# changed file.
+#
+# To update a line: on its page (https://dev.mysql.com/downloads/mysql/<line>.html?os=3),
+# take the "Windows (x86, 64-bit), ZIP Archive" row: its version, its MD5, and
+# the text its Signature link returns. `size` is the Content-Length the CDN
+# gives for the ZIP. `support` is `lts`, `innovation` or `end_of_life`.
+
+[[build]]
+version = "26.10.0.1"
+support = "innovation"
+size = 384547931
+md5 = "06a466692c2472bf5d59c943f19f0c61"
+signature = """
+-----BEGIN PGP SIGNATURE-----
+
+iQIzBAABCAAdFiEEvKQ0F8O0hd0SjsbUt7O3iKjTeFwFAmrvivYACgkQt7O3iKjT
+eFzQBA//V2/aq1E7RqQgxO0cT85ghFd9aIPvztSTQ8VjkgHXQ33JStjdBju/DzDN
+AOz6v1NPyMgZePszwXD6jH68RMBaADkNb8UAPnCekapdy2O4gD/y68QyaSX4pIw1
+IA6tN8fjJveZGjcU8flgpnfR0pZaZ6HYogv4oG5WUewjThGz0zmA4F7WuE+jpnN8
+JyOzPSAR3Hdq7cnLtdWAM+6opKPpaigy/IxXKYz90+ux2YMLL3Unxze0zHzwYvXB
+JiFox+ulwG3knVHZWWMSs+ZU32bmbIGb/vtubNzerqI5V5FSvaqmuBZInrA1tQmM
+vfQiXLiFIfM/5NrJTw38UdKbGU/pbEv3jUEHCU/S8MZeIRR4zV79eYBeOtl5TckN
+H2TgA3wYBYCbOAce/bed9ObMeE2OpsmQKs+lWioyGst1kYLHWQbN9P3AgrPpckFg
+fGE7Wi9wCQaqzruClCf5JpPy7PAcbwnwpfKQL8Imf0/fpuCsiSSgYqchmUI7HYIf
+99lqXlrnk/0Khi/pxe7h1/3xA6Y6ruWfrFxD6DUm/uYwVPwDGpk3gmHQGTLSst/0
+mk1p1gr1m9mBHhjCyyLu11x/ONv+AaC3dRmsZ5i9r6q7mIDe/shf1Ogs8D3jxs9t
+Nb6ZnujTk6Ptb4xj/vOCLXX3VW48NhDTAFWBVG5Q71aavbLN6Ws=
+=zLcO
+-----END PGP SIGNATURE-----
+"""
+
+[[build]]
+version = "26.7.0"
+support = "innovation"
+size = 346094875
+md5 = "225a7586d6a24c308b78d726a70841c6"
+signature = """
+-----BEGIN PGP SIGNATURE-----
+
+iQIzBAABCAAdFiEEvKQ0F8O0hd0SjsbUt7O3iKjTeFwFAmpSWqgACgkQt7O3iKjT
+eFx10g//Z+LEzZCqxTa+1Lvu35u+cRthaOu3KEgVidAe8B0Xk6RDtKosMP6YW0py
+rHl0ybV6X6He4PIDZdZpxMyq4o+82iYoyN/Y+Y6DUT4bDbQ/NL4e1Y6Bse/H5SJ5
+k7R5VkimgAKQPHfpvJpjwc5OeoK0F2oj0dVefSwxCFXMqDqlbc2bFEjgXBgtCNqi
+HGrkZ849ivt77bghbqnlUkxN9H3pSNWUjViT87hW4VEC6j4/zeXFsA+rLKtsJ1KM
+pUcZiHdT8z3oeG//LzAfQLjGlzbfkfcyhScb6nAt0BtJ+1UiVKUl9ArjkKcqbzXQ
+JwaQzD1gToTcH+9DN/H2ZTiTvgpQh6a6xT2CaVt0w7I7UN7P963Qb7LXjcj+FmQM
+gqJAE3Ngs898FxowoeE5PeupeEgF7GyS8A3yaDKh0n3ciqNHoOwkNeiWrcbP6c9x
+9XsstHqjG0bQDBIHMCTtNhB7VF0GfXjxVyuTFA9QzB1d93glOUA1ifm0TWfhr89a
+jGYfgXLhyIubui4AimjQPTdZWjHAMKGqDkJYNfYoZpvRZK0aK+/fR3SOaR1uYdv9
+TVYlAkhi/Yo3QTvShVdHjX7JsDud4zHaszVwSZoJz5mEqdrUAjVX6nxDLLtaB2Dz
+HwFlRBbZ90c0cmrqlERxGYs8DU9GVqjlhZWMOG0XTHwUQ2kMQ1M=
+=cVNp
+-----END PGP SIGNATURE-----
+"""
+
+[[build]]
+version = "9.7.4.1"
+support = "lts"
+size = 344069278
+md5 = "a00c88c6c714867dcfaa2733d1ef2c5d"
+signature = """
+-----BEGIN PGP SIGNATURE-----
+
+iQIzBAABCAAdFiEEvKQ0F8O0hd0SjsbUt7O3iKjTeFwFAmr2vf8ACgkQt7O3iKjT
+eFxcBw//Sbdb9TP4JkbG8W4IFZlV+6G+Y1OR5EWbRabMNtBsY0yh/Z6v2EQpIPIZ
+wr7jks8aCGNlWK0seLznLzcfguPmzdX3uJYd3A6BEa6aRIUvnDiVjQgBXOJy7bX6
+LGgA8mNDSDudu+u/yX8tG3p9fZGLC9EZ3h61KFHiWHzMV3iJYBzR7mtxn24ib5J6
+j0wAu0T5IQh/4CAykiK7AejkeGviEzSxllq2Qn8IdvoVmJMKWAX7WjT+/vaYhkT+
+MTeBHF1VO//81+y/9ymALBVBGFQ6+XSrSDle3p3087watBEQ2qSHh+EH6DMeB6Gr
+9XvCsLlbrkVX+zaVCKQcRWn4XvD0Cbhze2fRE1FeStTIZSICGXJkusns5mFlZsWZ
+qiSwYe2eFLev3+gjtlJZU1KRQabr6+rOXLmNX2M4C8UNMd/W+8QUZ3ZCRkYtjzak
+0svcgtsuqNPWlPWn0gQ7KPloi6jTz1KRbc16YqEmvLCayFOdhlMw8qO0YpwmcLEi
+7F2lKkfrS7a2W0XIV7Zj/ud2MoEThKF+CEpP+BIohc0YEbEffLxqbFPAHAXopz6J
+S0fEPxdb2MuSaWmlh2d0VhOKWrYYApY7Bb6aRPEUvKqjwQs39ZXvcSfddMmBc12w
+IbXS5Y2MyisjWe+aI8HsxFebW2M24G/rvZrx2KYu3qu1nSAM4Bg=
+=rKEG
+-----END PGP SIGNATURE-----
+"""
+
+[[build]]
+version = "8.4.13.1"
+support = "lts"
+size = 281355352
+md5 = "d05e97a33b1bb0f49d88f09447bc3f9c"
+signature = """
+-----BEGIN PGP SIGNATURE-----
+
+iQIzBAABCAAdFiEEvKQ0F8O0hd0SjsbUt7O3iKjTeFwFAmrzLSgACgkQt7O3iKjT
+eFwV0g/+PH3d2E9sRvoCV/W4YlnlNLlUFl/ojK6SxcXeh9sxWDcxB7ON712UjEsU
+/yXuUxefy0u/J+A6rXM+sY9c3pCnqf7sxjKLTFtVTLBqezaiE5+XCbdyouJU9acd
+wByOPv9S30nj8PbJ7f92ln/kAZB8urBuyJTO0HcpfdgxchpuPNWbBfkR1ylRbsFz
+nJrWoDjLyqucXoetpvT2wGOCKRR+k5sK8SUTVkFkeYvl+swwL9CoeajoqKNLS5BT
+4q8/acTC78Mt9x4J7ErmqIdT50Sckuuj0qWilMZyM+cYj0vHbcr1GU2pLoWiOcAx
+NGHjQeTxS7TvM3El1J2HTbTWqdo69PJ6vU+WlRN5kWlvE2976gzhgBrrkvz40jZY
+7WBwGtMTgpXMeEAazOkMcOe6wTBnNsxowNqRKpn98mEHNYNTVRSAyNH8Y4jJqPgu
+dDwqbNTnniXe63HAtQajxpSVj1LaKCCvaT+rOZ65osBkaaD0ATQqSxF0DvC3ThHn
+nowy56g5/lwpzsg4u9V6IEgBfC2pAOPKNZGuIzpciPTUEWqKNTx6mTsWY9OB++lv
+QI++XOoJxfy4K/3GUuwm45UfqbSH1rHGPcgOXzwUbxlxitJ8WhxBIv0rPB9ZsqkY
+4DT9NJQluEt51KAXeR6dkdCUYZP6y44rbbG7Nk4iSzUXTr6YpoA=
+=jQ6O
+-----END PGP SIGNATURE-----
+"""
+
+[[build]]
+version = "8.0.46"
+support = "end_of_life"
+size = 248009349
+md5 = "003f527d5df61b663ff191038cd676bd"
+signature = """
+-----BEGIN PGP SIGNATURE-----
+
+iQIzBAABCAAdFiEEvKQ0F8O0hd0SjsbUt7O3iKjTeFwFAmnYy2MACgkQt7O3iKjT
+eFy6Aw//agGWdIHfziG6YBlzOPZ7n0C+1Hb9zbaCo+K8scs9w4LQxlSWk1b6EMDw
+3MWpUD1yzHRgzLGNo0qa3kKtPuHmcGHTtYMHKcxGCihR0nySdah0dXesoMDWb11m
+u8lgid+EJKviyWXVvT65CE3mUM9PvGfnc/x77BzWSqvUuxW03EvqgAS1APomuxOV
+lIMXeogZEcVMMQ3Os+nr2q59HgAsAyG2TY311Rve/R0jJKEySW4KA/93OCSpRxSl
+0bi8J+JUtSCP0pfAoliOFmEmYu0Ov5hesvBHV5LhtDfZFGExKbqJy3ZMWSOoIhwr
+p/+l4M9ZXHHA80fMiS0HXd5KMVM6oB+t8Eo0F0ovl0ky3Aexafx21lVeD+2YAat+
+FDEJPPVb7UvowOkafqWOwSELFfyd50192TVpfRPoZhOOAlzxomT5nwhiC0ft8uJx
+lVuMKoZljWj+zPGZRLNiEPJ9kCcnu+0BaArhj2hy9a0xOJ5knrzgaDPwFGq2TC82
+LStcqgOAFGaVpY4x6AQhEU0OFa/sZ2ISALlHZc3KGVAIFGEB2yvQOGXgOUle9Tuc
+MzaeA4QoN2cQlDj2AXmRViJV9qJ8bdRTw2Z2i5WawUc6uEq2NJ+rH+TFChgZ8fER
+F6oSo0PFUKyUZ1sXusKuvpElOSEG/Wh+4ip/9Pe779yWzSgtGE4=
+=tTDw
+-----END PGP SIGNATURE-----
+"""

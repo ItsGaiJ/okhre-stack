@@ -767,3 +767,24 @@ msgstr "Ses données restent dans {}."
 
 msgid "The agent sent a message this version of Ochre does not know. Update Ochre."
 msgstr "L'agent a envoyé un message que cette version d'Ochre ne connaît pas. Mettez Ochre à jour."
+
+msgid "MySQL {} is an Innovation release: it gets no fixes once the next one is out."
+msgstr "MySQL {} est une version Innovation : elle ne reçoit plus de correctifs dès que la suivante sort."
+
+msgid "MySQL {} gets no fixes any more."
+msgstr "MySQL {} ne reçoit plus de correctifs."
+
+msgid "{} does not match its signature; nothing was installed."
+msgstr "{} ne correspond pas à sa signature ; rien n'a été installé."
+
+msgid "{} cannot be checked: Ochre cannot verify its signature."
+msgstr "{} ne peut pas être vérifié : Ochre ne peut pas contrôler sa signature."
+
+msgid "MySQL's server refused the download. Download the ZIP from {} in your browser, then install it from the file."
+msgstr "Le serveur de MySQL a refusé le téléchargement. Téléchargez le ZIP depuis {} dans votre navigateur, puis installez-le depuis le fichier."
+
+msgid "Not enough free space to copy the data before the update: {} MB needed, {} MB free. Nothing was changed."
+msgstr "Pas assez d'espace libre pour copier les données avant la mise à jour : {} Mo nécessaires, {} Mo libres. Rien n'a été modifié."
+
+msgid "Saving the data of {}…"
+msgstr "Sauvegarde des données de {}…"

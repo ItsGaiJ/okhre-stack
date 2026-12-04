@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `ochre php …`, `ochre nginx …` and `ochre rescan`.
+//! `ochre php …`, `ochre nginx …`, `ochre mysql …` and `ochre rescan`.
 
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -23,7 +23,7 @@ pub enum SlotCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Show the versions the publisher offers (php.net, nginx on GitHub)
+    /// Show the versions the publisher offers
     Available {
         /// List every patch, not only the newest of each version
         #[arg(long)]
@@ -40,7 +40,7 @@ pub enum SlotCommand {
         /// Install a zip downloaded from the publisher instead
         #[arg(long, value_name = "ZIP")]
         file: Option<PathBuf>,
-        /// Accept a build published without a checksum
+        /// Accept a build Ochre cannot check (no checksum or signature)
         #[arg(long)]
         unverified: bool,
         /// Print the agent's raw result as JSON, without a progress line
@@ -50,7 +50,7 @@ pub enum SlotCommand {
     /// Install the newest patch of a version and switch to it
     Update {
         slot: String,
-        /// Accept a build published without a checksum
+        /// Accept a build Ochre cannot check (no checksum or signature)
         #[arg(long)]
         unverified: bool,
         /// Print the agent's raw result as JSON, without a progress line
@@ -248,7 +248,13 @@ fn confirm_data_deletion(tool: Tool, slot: &str) -> Result<bool, Failure> {
             output::tool_name(tool)
         )));
     };
-    eprint!("This deletes {folder} and everything in it. Type {name} to confirm: ");
+    if tool == Tool::Mysql {
+        eprint!(
+            "This deletes {folder}, the copies updates left beside it, and everything in them. Type {name} to confirm: "
+        );
+    } else {
+        eprint!("This deletes {folder} and everything in it. Type {name} to confirm: ");
+    }
     let mut line = String::new();
     std::io::stdin()
         .read_line(&mut line)
@@ -307,6 +313,11 @@ async fn with_progress(call: Call, json: bool) -> Result<Value, Failure> {
                 }
                 Some(Event::BuildCheck { tool, version }) => {
                     let line = output::build_check_line(tool, &version);
+                    width = width.max(line.len());
+                    eprint!("\r{line:<width$}");
+                }
+                Some(Event::SavingData { tool, slot }) => {
+                    let line = output::saving_data_line(tool, &slot);
                     width = width.max(line.len());
                     eprint!("\r{line:<width$}");
                 }

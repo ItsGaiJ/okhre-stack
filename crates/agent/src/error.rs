@@ -82,6 +82,22 @@ pub enum AgentError {
     FileNotRecognized { tool: Tool, file: String },
     #[error("service_not_installed: {tool} {slot:?}")]
     ServiceNotInstalled { tool: Tool, slot: Option<Slot> },
+    #[error("signature_invalid: {tool} {version}: {detail}")]
+    SignatureInvalid {
+        tool: Tool,
+        version: String,
+        detail: String,
+    },
+    #[error("signature_unavailable: {tool} {version}: {reason}")]
+    SignatureUnavailable {
+        tool: Tool,
+        version: String,
+        reason: &'static str,
+    },
+    #[error("download_refused: {url}")]
+    DownloadRefused { url: String, page: String },
+    #[error("disk_full: {needed} bytes needed, {free} free")]
+    DiskFull { needed: u64, free: u64 },
 }
 
 impl AgentError {
@@ -207,6 +223,25 @@ impl AgentError {
                     None => body,
                 }
             }
+            AgentError::SignatureInvalid { tool, version, .. } => {
+                ErrorBody::new(ErrorCode::SignatureInvalid)
+                    .with("tool", tool.name())
+                    .with("version", version.as_str())
+            }
+            AgentError::SignatureUnavailable {
+                tool,
+                version,
+                reason,
+            } => ErrorBody::new(ErrorCode::SignatureUnavailable)
+                .with("tool", tool.name())
+                .with("version", version.as_str())
+                .with("reason", *reason),
+            AgentError::DownloadRefused { url, page } => ErrorBody::new(ErrorCode::DownloadRefused)
+                .with("url", url.as_str())
+                .with("page", page.as_str()),
+            AgentError::DiskFull { needed, free } => ErrorBody::new(ErrorCode::DiskFull)
+                .with("needed", *needed)
+                .with("free", *free),
         }
     }
 }

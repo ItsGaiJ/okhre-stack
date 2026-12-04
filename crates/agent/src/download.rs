@@ -16,12 +16,22 @@ pub const ALLOWED_HOSTS: &[&str] = &[
     "api.github.com",
     "github.com",
     "release-assets.githubusercontent.com",
+    "cdn.mysql.com",
 ];
 
 /// A download that stops sending data for this long fails.
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 const MAX_REDIRECTS: usize = 5;
+/// Ochre's own name, with where to find out what it is; never another
+/// client's.
+const USER_AGENT: &str = concat!(
+    "OchreStack/",
+    env!("CARGO_PKG_VERSION"),
+    " (+",
+    env!("CARGO_PKG_REPOSITORY"),
+    ")"
+);
 
 #[derive(Debug, thiserror::Error)]
 pub enum DownloadError {
@@ -99,7 +109,7 @@ impl Http {
         let client = reqwest::Client::builder()
             .https_only(true)
             .redirect(policy)
-            .user_agent(concat!("OchreStack/", env!("CARGO_PKG_VERSION")))
+            .user_agent(USER_AGENT)
             .connect_timeout(IDLE_TIMEOUT)
             .read_timeout(IDLE_TIMEOUT)
             .build()
@@ -148,6 +158,7 @@ impl Http {
         dest: &Path,
         expected: Option<[u8; 32]>,
         progress: impl FnMut(u64, Option<u64>),
+        on_chunk: impl FnMut(&[u8]),
     ) -> Result<[u8; 32], DownloadError> {
         let response = self.get(url).await?;
         let total = response.content_length();
@@ -155,7 +166,19 @@ impl Http {
             response,
             pending: Vec::new(),
         };
-        save(reader, url, dest, expected, total, progress, IDLE_TIMEOUT).await
+        save(
+            reader,
+            Target {
+                url,
+                dest,
+                expected,
+                total,
+            },
+            progress,
+            on_chunk,
+            IDLE_TIMEOUT,
+        )
+        .await
     }
 }
 
@@ -208,18 +231,31 @@ impl<R: tokio::io::AsyncRead + Unpin> Source for Reader<R> {
     }
 }
 
-/// Streams `source` into `dest.partial`, hashing as it goes, then renames it
-/// to `dest`. A hash that differs from `expected` deletes the file. Calls
-/// `progress(received, total)` at most every 250 ms, and once at the end.
-async fn save(
-    mut source: impl Source,
-    url: &str,
-    dest: &Path,
+/// Where [`save`] writes, and what it expects.
+struct Target<'a> {
+    url: &'a str,
+    dest: &'a Path,
     expected: Option<[u8; 32]>,
     total: Option<u64>,
+}
+
+/// Streams `source` into `dest.partial`, hashing as it goes and handing each
+/// chunk to `on_chunk`, then renames it to `dest`. A hash that differs from
+/// `expected` deletes the file. Calls `progress(received, total)` at most
+/// every 250 ms, and once at the end.
+async fn save(
+    mut source: impl Source,
+    target: Target<'_>,
     mut progress: impl FnMut(u64, Option<u64>),
+    mut on_chunk: impl FnMut(&[u8]),
     idle: Duration,
 ) -> Result<[u8; 32], DownloadError> {
+    let Target {
+        url,
+        dest,
+        expected,
+        total,
+    } = target;
     let partial = partial_path(dest);
     let mut file = tokio::fs::File::create(&partial)
         .await
@@ -239,6 +275,7 @@ async fn save(
                 break;
             }
             hasher.update(&buf[..read]);
+            on_chunk(&buf[..read]);
             file.write_all(&buf[..read])
                 .await
                 .map_err(|err| io_error(&partial, err))?;
@@ -308,6 +345,15 @@ mod tests {
 
     const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
+    fn target(dest: &Path, expected: Option<[u8; 32]>, total: Option<u64>) -> Target<'_> {
+        Target {
+            url: "https://x",
+            dest,
+            expected,
+            total,
+        }
+    }
+
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("ochre-dl-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -320,13 +366,12 @@ mod tests {
         let dir = temp_dir("ok");
         let dest = dir.join("php.zip");
         let mut calls = Vec::new();
+        let mut seen = Vec::new();
         let hash = save(
             Reader(&b"abc"[..]),
-            "https://x",
-            &dest,
-            parse_sha256(ABC),
-            Some(3),
+            target(&dest, parse_sha256(ABC), Some(3)),
             |received, total| calls.push((received, total)),
+            |chunk| seen.extend_from_slice(chunk),
             IDLE_TIMEOUT,
         )
         .await
@@ -335,6 +380,7 @@ mod tests {
         assert_eq!(std::fs::read(&dest).unwrap(), b"abc");
         assert!(!partial_path(&dest).exists());
         assert_eq!(calls.last(), Some(&(3, Some(3))));
+        assert_eq!(seen, b"abc");
         assert_eq!(sha256_hex(&hash_file(&dest).await.unwrap()), ABC);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -345,11 +391,9 @@ mod tests {
         let dest = dir.join("php.zip");
         let err = save(
             Reader(&b"abd"[..]),
-            "https://x",
-            &dest,
-            parse_sha256(ABC),
-            None,
+            target(&dest, parse_sha256(ABC), None),
             |_, _| {},
+            |_| {},
             IDLE_TIMEOUT,
         )
         .await
@@ -368,11 +412,9 @@ mod tests {
         let (_writer, reader) = tokio::io::duplex(16);
         let err = save(
             Reader(reader),
-            "https://x",
-            &dest,
-            None,
-            None,
+            target(&dest, None, None),
             |_, _| {},
+            |_| {},
             Duration::from_millis(50),
         )
         .await
@@ -393,5 +435,12 @@ mod tests {
         assert!(!allowed("https://downloads.php.net.evil.com/x"));
         assert!(!allowed("https://evil.com/downloads.php.net"));
         assert!(!allowed("https://windows.php.net/downloads/"));
+        assert!(allowed(
+            "https://cdn.mysql.com//Downloads/MySQL-8.4/mysql-8.4.13.1-winx64.zip"
+        ));
+        assert!(!allowed("https://www.mysql.com/"));
+        assert!(!allowed(
+            "https://dev.mysql.com/get/Downloads/MySQL-8.4/x.zip"
+        ));
     }
 }

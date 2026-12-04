@@ -93,6 +93,13 @@ pub fn describe(error: &ErrorBody) -> String {
                 "'{}' is not a version: give one like 8.4 or 8.4.29",
                 param("version")
             ),
+            "slot_required" => {
+                "more than one version is installed: name the one you mean, like --mysql 8.4"
+                    .to_owned()
+            }
+            "service_not_running" => {
+                "it is not running: start it first (ochre status lists the names)".to_owned()
+            }
             _ => format!("the agent rejected the request: {}", param("detail")),
         },
         ErrorCode::ServiceNotFound => format!("no service or group named '{}'", param("name")),
@@ -260,9 +267,45 @@ pub fn describe(error: &ErrorBody) -> String {
             format!("{} {} is not installed", tool(), param("slot"))
         }
         ErrorCode::ServiceNotInstalled => format!("{} is not installed", tool()),
+        ErrorCode::SignatureInvalid => format!(
+            "{} {} does not match its signature, so nothing was installed",
+            tool(),
+            param("version")
+        ),
+        ErrorCode::SignatureUnavailable => {
+            let why = match param("reason").as_str() {
+                "no_signature" => "no signature was found for it",
+                "other_key" => "it is signed with a key Ochre does not know",
+                "after_expiry" => "it was signed after Ochre's copy of the key expired",
+                _ => "its signature cannot be read",
+            };
+            format!(
+                "{} {} cannot be checked: {why}; add --unverified to install it anyway",
+                tool(),
+                param("version")
+            )
+        }
+        ErrorCode::DownloadRefused => format!(
+            "the server refused the download of {}. Download the ZIP in your browser from {}, then: ochre mysql install --file <the zip>",
+            param("url"),
+            param("page")
+        ),
+        ErrorCode::DiskFull => format!(
+            "not enough free space to copy the data before the update: {} needed, {} free. Nothing was changed",
+            megabytes(&error.params, "needed"),
+            megabytes(&error.params, "free")
+        ),
         ErrorCode::Unknown => {
             "the agent sent an error this version of ochre does not know; update ochre".to_owned()
         }
+    }
+}
+
+/// A byte count param as `1234.5 MB`.
+fn megabytes(params: &Map<String, Value>, key: &str) -> String {
+    match params.get(key).and_then(Value::as_u64) {
+        Some(bytes) => format!("{:.1} MB", bytes as f64 / 1_000_000.0),
+        None => "?".to_owned(),
     }
 }
 
@@ -533,6 +576,11 @@ pub fn describe_warning(warning: &Warning) -> String {
         WarningCode::FolderInUse => {
             format!("the folder is already served by {} too", param("projects"))
         }
+        WarningCode::MysqlInnovation => format!(
+            "MySQL {} is an Innovation release: it gets no fixes once the next one is out; the LTS versions do",
+            param("slot")
+        ),
+        WarningCode::MysqlEndOfLife => format!("MySQL {} gets no fixes any more", param("slot")),
         WarningCode::DataKept => format!(
             "its data stays in {}; add --delete-data to delete it",
             param("path")
@@ -855,7 +903,9 @@ fn support_text(available: &Available, slot: &str) -> String {
                 "unsupported" => format!("{}, no fixes", nginx_branch(slot)),
                 "active" => "active".to_owned(),
                 "security_only" => format!("security fixes until {date}"),
+                "end_of_life" if branch.date.is_none() => "end of life".to_owned(),
                 "end_of_life" => format!("end of life since {date}"),
+                "innovation" => "innovation".to_owned(),
                 other => other.to_owned(),
             }
         }
@@ -910,7 +960,11 @@ pub fn installed(result: &SlotInstalled) -> String {
     }
     text.push('.');
     if !result.verified {
-        text.push_str(" It has no published checksum.");
+        text.push_str(if result.tool == Tool::Mysql {
+            " Its signature was not checked."
+        } else {
+            " It has no published checksum."
+        });
     }
     text.push('\n');
     text.push_str(&warning_lines(&result.warnings));
@@ -995,6 +1049,10 @@ pub fn build_check_line(tool: Tool, version: &str) -> String {
         "Checking the {} {version} build (Windows may scan it first)…",
         tool_name(tool)
     )
+}
+
+pub fn saving_data_line(tool: Tool, slot: &str) -> String {
+    format!("Saving the {} {slot} data…", tool_name(tool))
 }
 
 pub fn progress_line(tool: Tool, version: &str, received: u64, total: Option<u64>) -> String {
@@ -1205,6 +1263,37 @@ mod tests {
         assert_eq!(
             error_code_name(ErrorCode::ServiceNotFound),
             "service_not_found"
+        );
+    }
+
+    #[test]
+    fn mysql_errors_say_what_to_do() {
+        let error = ErrorBody::new(ErrorCode::DownloadRefused)
+            .with("url", "https://dev.mysql.com/get/x.zip")
+            .with(
+                "page",
+                "https://dev.mysql.com/downloads/mysql/8.4.html?os=3",
+            );
+        let text = describe(&error);
+        assert!(
+            text.contains("https://dev.mysql.com/downloads/mysql/8.4.html?os=3"),
+            "{text}"
+        );
+        assert!(text.contains("ochre mysql install --file"), "{text}");
+        let error = ErrorBody::new(ErrorCode::DiskFull)
+            .with("needed", 2_500_000_000u64)
+            .with("free", 1_000_000_000u64);
+        assert_eq!(
+            describe(&error),
+            "not enough free space to copy the data before the update: 2500.0 MB needed, 1000.0 MB free. Nothing was changed"
+        );
+        let error = ErrorBody::new(ErrorCode::SignatureUnavailable)
+            .with("tool", "mysql")
+            .with("version", "8.0.30")
+            .with("reason", "other_key");
+        assert_eq!(
+            describe(&error),
+            "MySQL 8.0.30 cannot be checked: it is signed with a key Ochre does not know; add --unverified to install it anyway"
         );
     }
 }

@@ -170,6 +170,12 @@ export global Texts {
         if notice.code == "slot_not_installed" {
             return @tr("PHP {} is used by a site but not installed.", notice.first);
         }
+        if notice.code == "mysql_innovation" {
+            return @tr("MySQL {} is an Innovation release: it gets no fixes once the next one is out.", notice.first);
+        }
+        if notice.code == "mysql_end_of_life" {
+            return @tr("MySQL {} gets no fixes any more.", notice.first);
+        }
         if notice.code == "nginx_unsupported" {
             return @tr("nginx {} gets no fixes any more: only the newest stable and mainline branches do.", notice.first);
         }
@@ -340,6 +346,18 @@ export global Texts {
         if notice.code == "data_kept" {
             return @tr("Its data stays in {}.", notice.first);
         }
+        if notice.code == "signature_invalid" {
+            return @tr("{} does not match its signature; nothing was installed.", notice.first);
+        }
+        if notice.code == "signature_unavailable" {
+            return @tr("{} cannot be checked: Ochre cannot verify its signature.", notice.first);
+        }
+        if notice.code == "download_refused" {
+            return @tr("MySQL's server refused the download. Download the ZIP from {} in your browser, then install it from the file.", notice.first);
+        }
+        if notice.code == "disk_full" {
+            return @tr("Not enough free space to copy the data before the update: {} MB needed, {} MB free. Nothing was changed.", notice.first, notice.second);
+        }
         if notice.code == "agent_unknown" {
             return @tr("The agent sent a message this version of Ochre does not know. Update Ochre.");
         }
@@ -410,6 +428,9 @@ export global Texts {
         }
         if task.code == "checking_build" {
             return @tr("Checking the {} build…", task.first);
+        }
+        if task.code == "saving_data" {
+            return @tr("Saving the data of {}…", task.first);
         }
         if task.code == "rolling_back" {
             return @tr("Rolling back {}…", task.first);

@@ -84,6 +84,8 @@ fn parse_releases(text: &str) -> Result<Vec<Artifact>, ProviderError> {
             file_name,
             sha256: Some(sha256),
             size: asset.size,
+            md5: None,
+            signature: None,
         });
     }
     Ok(artifacts)

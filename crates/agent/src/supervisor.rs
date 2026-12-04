@@ -268,6 +268,27 @@ impl Supervisor {
         })
     }
 
+    /// Starts a slot's service, and waits as long as its start may take
+    /// (minutes for MySQL upgrading its data); its state then.
+    pub async fn start_tool(&self, key: SlotKey) -> anyhow::Result<Option<ServiceState>> {
+        let Some((handle, spec)) = self.tool(key) else {
+            return Ok(None);
+        };
+        match handle.start().await {
+            Ok(()) | Err(ServiceError::AlreadyRunning) => {}
+            Err(err) => return Err(service_error(&handle, err)),
+        }
+        let wait = spec.ready_timeout.unwrap_or(READY_TIMEOUT) + INIT_SETTLE_TIMEOUT;
+        Ok(Some(handle.settle(wait).await))
+    }
+
+    /// Stops a slot's service and waits until it has.
+    pub async fn stop_tool(&self, key: SlotKey) {
+        if let Some((handle, _)) = self.tool(key) {
+            handle.stop().await;
+        }
+    }
+
     fn tool(&self, key: SlotKey) -> Option<(ServiceHandle, ServiceSpec)> {
         self.tools()
             .get(&key)

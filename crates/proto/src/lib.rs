@@ -723,6 +723,11 @@ pub enum WarningCode {
     LocalPortInUse,
     /// `path`: a removed service's data folder, left on disk.
     DataKept,
+    /// `slot`: a MySQL Innovation line, patched only until the next
+    /// Innovation release.
+    MysqlInnovation,
+    /// `slot`: a MySQL line that gets no more patches.
+    MysqlEndOfLife,
     /// A code from a newer agent.
     #[serde(other)]
     Unknown,
@@ -906,6 +911,11 @@ pub enum Event {
         tool: Tool,
         version: String,
     },
+    /// An update copies the slot's data folder before it swaps the build.
+    SavingData {
+        tool: Tool,
+        slot: String,
+    },
     SlotUpdated {
         tool: Tool,
         slot: String,
@@ -943,6 +953,7 @@ impl Event {
             Event::SlotChanged { .. }
             | Event::DownloadProgress { .. }
             | Event::BuildCheck { .. }
+            | Event::SavingData { .. }
             | Event::SlotUpdated { .. }
             | Event::SlotUpdateRolledBack { .. } => Some(Topic::Slots),
             Event::ProjectChanged { .. } | Event::HostsOutOfSync { .. } => Some(Topic::Projects),
@@ -1045,6 +1056,19 @@ pub enum ErrorCode {
     FileNotRecognized,
     /// `tool`, and `slot` when given: nothing of it is installed.
     ServiceNotInstalled,
+    /// `tool`, `version`: the build does not match its GPG signature; the
+    /// file was deleted.
+    SignatureInvalid,
+    /// `tool`, `version`, `reason` (`no_signature`, `unreadable`,
+    /// `other_key`, `after_expiry`): no signature Ochre can check, and no
+    /// `unverified`.
+    SignatureUnavailable,
+    /// `url`, `page`: the publisher's server refused the download (HTTP 403
+    /// or 429); `page` is where a person can download it by hand.
+    DownloadRefused,
+    /// `needed`, `free`: bytes; the update saves the data first and the
+    /// drive has too little room.
+    DiskFull,
     InternalError,
     /// A code from a newer agent.
     #[serde(other)]
@@ -1164,6 +1188,14 @@ mod tests {
         round_trip(
             Call::SlotRescan,
             r#"{"id":7,"method":"slot.rescan","params":{}}"#,
+        );
+        assert_eq!(
+            serde_json::to_value(Event::SavingData {
+                tool: Tool::Mysql,
+                slot: "8.4".into(),
+            })
+            .unwrap(),
+            json!({"event": "saving_data", "params": {"tool": "mysql", "slot": "8.4"}})
         );
         let unknown = Request::parse(r#"{"id":1,"method":"slot.list","params":{"tool":"perl"}}"#);
         assert_eq!(unknown.unwrap_err().error.code, ErrorCode::InvalidParams);
@@ -1470,10 +1502,10 @@ mod tests {
     #[test]
     fn codes_from_a_newer_agent_are_read_as_unknown() {
         let error: ErrorBody =
-            serde_json::from_str(r#"{"code":"db_exists","params":{"name":"shop"}}"#).unwrap();
+            serde_json::from_str(r#"{"code":"queue_full","params":{"name":"shop"}}"#).unwrap();
         assert_eq!(error.code, ErrorCode::Unknown);
         let warning: Warning =
-            serde_json::from_str(r#"{"code":"mysql_innovation","params":{}}"#).unwrap();
+            serde_json::from_str(r#"{"code":"disk_almost_full","params":{}}"#).unwrap();
         assert_eq!(warning.code, WarningCode::Unknown);
     }
 

@@ -75,6 +75,9 @@ enum Command {
     /// Install, update and remove nginx versions; choose the one that runs
     #[command(subcommand)]
     Nginx(slots::NginxCommand),
+    /// Install, update and remove MySQL versions
+    #[command(subcommand)]
+    Mysql(slots::SlotCommand),
     /// Add, show and change projects
     #[command(subcommand)]
     Project(projects::ProjectCommand),
@@ -243,6 +246,7 @@ async fn run(command: Command) -> Result<ExitCode, Failure> {
         } => logs(service, lines, follow, json).await,
         Command::Php(command) => slots::run_php(command).await,
         Command::Nginx(command) => slots::run_nginx(command).await,
+        Command::Mysql(command) => slots::run(ochre_proto::Tool::Mysql, command).await,
         Command::Project(command) => projects::run(command).await,
         Command::Hosts(command) => hosts::run(command).await,
         Command::Tls(command) => tls::run(command).await,

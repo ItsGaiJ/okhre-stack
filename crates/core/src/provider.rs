@@ -33,6 +33,17 @@ pub struct Artifact {
     /// None when the publisher gives no checksum (PHP's `archives/`).
     pub sha256: Option<[u8; 32]>,
     pub size: Option<u64>,
+    /// MySQL: the MD5 its page shows, checked next to the signature.
+    pub md5: Option<[u8; 16]>,
+    /// MySQL: its detached GPG signature, armored.
+    pub signature: Option<String>,
+}
+
+impl Artifact {
+    /// A build the publisher gives something to check it against.
+    pub fn checkable(&self) -> bool {
+        self.sha256.is_some() || self.signature.is_some()
+    }
 }
 
 /// How long a branch still gets fixes; dates are `YYYY-MM-DD`.
@@ -47,6 +58,8 @@ pub enum Support {
     },
     /// An nginx branch that is neither the newest stable nor the newest mainline.
     Unsupported,
+    /// A MySQL Innovation line: no patches after the next Innovation release.
+    Innovation,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -237,11 +250,19 @@ pub fn version_between(name: &str, prefix: &str, suffix: &str) -> Option<Version
 }
 
 pub fn parse_sha256(hex: &str) -> Option<[u8; 32]> {
+    parse_hex(hex)
+}
+
+pub fn parse_md5(hex: &str) -> Option<[u8; 16]> {
+    parse_hex(hex)
+}
+
+fn parse_hex<const N: usize>(hex: &str) -> Option<[u8; N]> {
     let hex = hex.trim();
-    if hex.len() != 64 {
+    if hex.len() != N * 2 {
         return None;
     }
-    let mut bytes = [0u8; 32];
+    let mut bytes = [0u8; N];
     for (byte, pair) in bytes.iter_mut().zip(hex.as_bytes().chunks(2)) {
         let text = std::str::from_utf8(pair).ok()?;
         *byte = u8::from_str_radix(text, 16).ok()?;
@@ -264,6 +285,10 @@ impl Sha256 {
 }
 
 pub fn sha256_hex(bytes: &[u8; 32]) -> String {
+    hex(bytes)
+}
+
+pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
@@ -364,5 +389,8 @@ mod tests {
         assert_eq!(parse_sha256(&hex.to_uppercase()), Some(bytes));
         assert_eq!(parse_sha256("abc"), None);
         assert_eq!(parse_sha256(&"zz".repeat(32)), None);
+        let md5 = "d05e97a33b1bb0f49d88f09447bc3f9c";
+        assert_eq!(super::hex(&parse_md5(md5).unwrap()), md5);
+        assert_eq!(parse_md5(hex), None);
     }
 }

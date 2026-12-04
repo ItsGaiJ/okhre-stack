@@ -281,7 +281,7 @@ impl Backend {
             }
             Event::BuildCheck { .. } => {
                 if let Some(task) = &mut self.agent.task
-                    && matches!(task.code, "installing" | "updating")
+                    && matches!(task.code, "installing" | "updating" | "saving_data")
                 {
                     task.code = "checking_build";
                     task.received = 0;
@@ -295,6 +295,16 @@ impl Backend {
                 if let Some(task) = &mut self.agent.task {
                     task.received = received;
                     task.total = total;
+                    self.ui.task(Some(task.clone()));
+                }
+            }
+            Event::SavingData { .. } => {
+                if let Some(task) = &mut self.agent.task
+                    && task.code == "updating"
+                {
+                    task.code = "saving_data";
+                    task.received = 0;
+                    task.total = None;
                     self.ui.task(Some(task.clone()));
                 }
             }
@@ -1154,9 +1164,10 @@ pub fn warning_notice(warning: &Warning) -> NoticeView {
         WarningCode::PhpSecurityOnly => (code_name(warning.code), param("slot"), param("until")),
         WarningCode::PhpEndOfLife => (code_name(warning.code), param("slot"), param("since")),
         WarningCode::ManualFoldersKept => (code_name(warning.code), param("paths"), String::new()),
-        WarningCode::SlotNotInstalled | WarningCode::NginxUnsupported => {
-            (code_name(warning.code), param("slot"), String::new())
-        }
+        WarningCode::SlotNotInstalled
+        | WarningCode::NginxUnsupported
+        | WarningCode::MysqlInnovation
+        | WarningCode::MysqlEndOfLife => (code_name(warning.code), param("slot"), String::new()),
         WarningCode::DomainForcesHttps
         | WarningCode::DomainMdns
         | WarningCode::DomainMayBePublic => {
@@ -1261,6 +1272,19 @@ pub fn agent_notice(body: &ErrorBody) -> NoticeView {
         }
         ErrorCode::FileNotRecognized => (param("file"), String::new()),
         ErrorCode::ServiceNotInstalled => (titled("slot"), String::new()),
+        ErrorCode::SignatureInvalid | ErrorCode::SignatureUnavailable => {
+            (titled("version"), String::new())
+        }
+        ErrorCode::DownloadRefused => (param("page"), String::new()),
+        ErrorCode::DiskFull => {
+            let mb = |key: &str| {
+                body.params
+                    .get(key)
+                    .and_then(Value::as_u64)
+                    .map_or_else(String::new, |bytes| (bytes / 1_000_000).to_string())
+            };
+            (mb("needed"), mb("free"))
+        }
         ErrorCode::Unknown => {
             code = "agent_unknown".to_owned();
             (String::new(), String::new())
