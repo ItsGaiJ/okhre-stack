@@ -7,7 +7,9 @@ use std::path::Path;
 use anyhow::{Context, anyhow};
 use ochre_core::config::{AppConfig, ConfigError, DEFAULT_APP_TOML, PhpPool};
 use ochre_core::layout::{Layout, forward_slashes};
-use ochre_core::php_ini;
+use ochre_core::service::ServiceSpec;
+use ochre_core::version::Slot;
+use ochre_core::{php_ini, plan};
 
 use crate::error::AgentError;
 
@@ -113,6 +115,34 @@ fn write_ochre_ini(layout: &Layout, pool: &PhpPool) -> anyhow::Result<()> {
     }
     write_atomically(&path, text.as_bytes())?;
     tracing::info!(path = %path.display(), "wrote 00-ochre.ini");
+    Ok(())
+}
+
+/// A MySQL slot's files before its service is made: `my.ini` the first
+/// time, `conf.d/00-ochre.cnf` for its build and port, and the statements
+/// its first start runs.
+pub fn write_mysql_files(layout: &Layout, slot: Slot, spec: &ServiceSpec) -> anyhow::Result<()> {
+    let ini = layout.mysql_ini(slot);
+    if !ini.exists() {
+        write_atomically(&ini, plan::mysql_my_ini(layout, slot).as_bytes())?;
+        tracing::info!(path = %ini.display(), "created my.ini");
+    }
+    let basedir = spec
+        .exe
+        .parent()
+        .and_then(Path::parent)
+        .ok_or_else(|| anyhow!("{} is not in a bin folder", spec.exe.display()))?;
+    let cnf = plan::mysql_ochre_cnf(layout, slot, basedir, spec.port);
+    write_if_changed(&layout.mysql_ochre_cnf(slot), &cnf)?;
+    write_if_changed(&layout.mysql_init_sql(slot), plan::MYSQL_INIT_SQL)
+}
+
+fn write_if_changed(path: &Path, text: &str) -> anyhow::Result<()> {
+    if std::fs::read_to_string(path).is_ok_and(|old| old == text) {
+        return Ok(());
+    }
+    write_atomically(path, text.as_bytes())?;
+    tracing::info!(path = %path.display(), "wrote");
     Ok(())
 }
 

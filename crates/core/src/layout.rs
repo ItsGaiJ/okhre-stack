@@ -87,6 +87,48 @@ impl Layout {
         }
     }
 
+    /// `etc/mysql/8.4/`: the user's `my.ini` and Ochre's `conf.d/`.
+    pub fn mysql_etc_dir(&self, slot: Slot) -> PathBuf {
+        self.root.join("etc").join("mysql").join(slot.to_string())
+    }
+
+    /// The user's, written once; mysqld starts with `--defaults-file` on it.
+    pub fn mysql_ini(&self, slot: Slot) -> PathBuf {
+        self.mysql_etc_dir(slot).join("my.ini")
+    }
+
+    /// Read last by `my.ini`.
+    pub fn mysql_conf_d(&self, slot: Slot) -> PathBuf {
+        self.mysql_etc_dir(slot).join("conf.d")
+    }
+
+    /// Generated: port, address and folders.
+    pub fn mysql_ochre_cnf(&self, slot: Slot) -> PathBuf {
+        self.mysql_conf_d(slot).join("00-ochre.cnf")
+    }
+
+    /// Written by mysqld; the agent follows it into the service's log.
+    pub fn mysql_error_log(&self, slot: Slot) -> PathBuf {
+        self.root
+            .join("logs")
+            .join(format!("mysql-{slot}-error.log"))
+    }
+
+    /// The statements mysqld runs when it initialises the data folder.
+    pub fn mysql_init_sql(&self, slot: Slot) -> PathBuf {
+        self.root.join("run").join(format!("mysql-{slot}-init.sql"))
+    }
+
+    /// A folder next to the slot's data folder: `data/mysql/8.4.<suffix>`, for
+    /// the copy an update makes (`before-8.4.13.1`) or a first
+    /// initialisation (`partial`).
+    pub fn mysql_data_beside(&self, slot: Slot, suffix: &str) -> PathBuf {
+        self.root
+            .join("data")
+            .join("mysql")
+            .join(format!("{slot}.{suffix}"))
+    }
+
     /// The log of a MySQL, Redis, Mailpit or RustFS service: `logs/mysql-8.4.log`.
     pub fn service_log_file(&self, service: &str) -> PathBuf {
         self.root.join("logs").join(format!("{service}.log"))

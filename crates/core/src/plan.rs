@@ -3,15 +3,27 @@
 //! Turns the config into concrete [`ServiceSpec`]s and command lines.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::config::{AppConfig, PhpPool, ServiceSettings};
 use crate::layout::{Layout, forward_slashes};
 use crate::project::Project;
-use crate::service::{Health, ServiceKind, ServiceSpec};
+use crate::service::{Health, Init, ServiceKind, ServiceSpec};
 use crate::slots::{SlotKey, Slots, Tool};
 use crate::version::Slot;
 
 pub const NGINX: &str = "nginx";
+
+/// MySQL upgrades its data at the first start of a new build, which can take
+/// minutes; every start gets that long.
+pub const MYSQL_READY_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+/// What mysqld runs once it has initialised a data folder: `root` from
+/// 127.0.0.1 as well, since `DB_HOST=127.0.0.1` connects over TCP, with no
+/// password like `root@localhost`.
+pub const MYSQL_INIT_SQL: &str = "CREATE USER IF NOT EXISTS 'root'@'127.0.0.1' IDENTIFIED BY '';
+GRANT ALL PRIVILEGES ON *.* TO 'root'@'127.0.0.1' WITH GRANT OPTION;
+";
 
 pub fn php_member_name(slot: Slot, instance: u8) -> String {
     format!("{}-{instance}", slot.php_group())
@@ -71,13 +83,90 @@ pub fn service_spec(
                     path: "/livez".to_owned(),
                 },
                 held_ports: vec![smtp, web],
+                ready_timeout: None,
+                init: None,
                 group: None,
                 kind: ServiceKind::Mailpit,
                 name,
             })
         }
-        Tool::Mysql | Tool::Redis | Tool::Rustfs | Tool::Php | Tool::Nginx => None,
+        Tool::Mysql => {
+            let port = settings.port?;
+            let slot = key.slot;
+            let defaults = format!("--defaults-file={}", layout.mysql_ini(slot).display());
+            let staging = layout.mysql_data_beside(slot, "partial");
+            Some(ServiceSpec {
+                exe: dir.join("bin").join("mysqld.exe"),
+                args: vec![defaults.clone()],
+                env: Vec::new(),
+                cwd: dir.to_path_buf(),
+                port,
+                log_file: layout.service_log_file(&name),
+                followed_logs: vec![layout.mysql_error_log(slot)],
+                health: Health::MysqlHandshake { slot },
+                held_ports: vec![port],
+                ready_timeout: Some(MYSQL_READY_TIMEOUT),
+                init: Some(Init {
+                    args: vec![
+                        defaults,
+                        "--initialize-insecure".to_owned(),
+                        format!("--datadir={}", forward_slashes(&staging)),
+                        format!(
+                            "--init-file={}",
+                            forward_slashes(&layout.mysql_init_sql(slot))
+                        ),
+                    ],
+                    creates: data,
+                    staging,
+                }),
+                group: None,
+                kind: ServiceKind::Mysql,
+                name,
+            })
+        }
+        Tool::Redis | Tool::Rustfs | Tool::Php | Tool::Nginx => None,
     }
+}
+
+/// `etc/mysql/<slot>/my.ini`, written once and the user's from then on. It
+/// reads `conf.d/` last, so Ochre's values win for the keys they set.
+pub fn mysql_my_ini(layout: &Layout, slot: Slot) -> String {
+    format!(
+        "# MySQL {slot}. This file is yours: Ochre wrote it once and never changes it.
+# Ochre's own settings (port, address, folders) are in conf.d/00-ochre.cnf,
+# read last, so they win over the same keys here.
+
+[mysqld]
+# max_connections = 151
+# innodb_buffer_pool_size = 128M
+
+!includedir {}
+",
+        forward_slashes(&layout.mysql_conf_d(slot))
+    )
+}
+
+/// `etc/mysql/<slot>/conf.d/00-ochre.cnf`, written before every start: the
+/// port, 127.0.0.1 only, no X Protocol, the active build and the folders.
+pub fn mysql_ochre_cnf(layout: &Layout, slot: Slot, basedir: &Path, port: u16) -> String {
+    let data = layout.data_dir(SlotKey {
+        tool: Tool::Mysql,
+        slot,
+    });
+    format!(
+        "# Written by Ochre before every start: changes here are lost. Yours go in my.ini.
+[mysqld]
+port = {port}
+bind-address = 127.0.0.1
+mysqlx = OFF
+basedir = \"{}\"
+datadir = \"{}\"
+log-error = \"{}\"
+",
+        forward_slashes(basedir),
+        forward_slashes(&data),
+        forward_slashes(&layout.mysql_error_log(slot)),
+    )
 }
 
 /// A MySQL, Redis, Mailpit or RustFS service the installed slots give, and
@@ -204,6 +293,8 @@ pub fn php_member_spec(layout: &Layout, pool: &PhpPool, instance: u8, port: u16)
         followed_logs: Vec::new(),
         health: Health::Tcp,
         held_ports: Vec::new(),
+        ready_timeout: None,
+        init: None,
     }
 }
 
@@ -274,6 +365,8 @@ pub fn nginx_spec(layout: &Layout, nginx_dir: &Path, port: u16) -> ServiceSpec {
         followed_logs: vec![layout.nginx_error_log(), layout.nginx_access_log()],
         health: Health::Tcp,
         held_ports: Vec::new(),
+        ready_timeout: None,
+        init: None,
     }
 }
 
@@ -527,5 +620,96 @@ web_port = 18025
         let services = tool_services(&layout(), &pinned, &slots);
         assert_eq!(services[0].key.slot.to_string(), "1.28");
         assert!(!services[0].run);
+    }
+
+    #[test]
+    fn mysql_runs_each_slot_from_its_my_ini_and_initialises_its_data_once() {
+        let mut slots = Slots::default();
+        for text in ["8.4.13.1", "9.7.4.1"] {
+            let version = text.parse().unwrap();
+            slots
+                .register(Tool::Mysql, version, Patch::manual(text, version))
+                .unwrap();
+        }
+        let config = AppConfig::parse(
+            "[mysql.\"8.4\"]
+run = true
+port = 15306
+
+[mysql.\"9.7\"]
+port = 15307
+",
+        )
+        .unwrap();
+        let services = tool_services(&layout(), &config, &slots);
+        assert_eq!(services.len(), 2);
+        let ToolService { key, spec, run } = &services[0];
+        assert_eq!(key.slot.to_string(), "8.4");
+        assert!(run);
+        assert!(!services[1].run);
+        assert_eq!(spec.name, "mysql-8.4");
+        assert_eq!(
+            forward_slashes(&spec.exe),
+            "D:/ochre dev/bin/mysql/8.4.13.1/bin/mysqld.exe"
+        );
+        assert_eq!(
+            spec.args,
+            [r"--defaults-file=D:\ochre dev\etc\mysql\8.4\my.ini"]
+        );
+        assert_eq!(spec.port, 15306);
+        assert_eq!(spec.held_ports, [15306]);
+        assert_eq!(
+            spec.health,
+            Health::MysqlHandshake {
+                slot: Slot { major: 8, minor: 4 }
+            }
+        );
+        assert_eq!(spec.ready_timeout, Some(MYSQL_READY_TIMEOUT));
+        assert_eq!(
+            forward_slashes(&spec.followed_logs[0]),
+            "D:/ochre dev/logs/mysql-8.4-error.log"
+        );
+        let init = spec.init.as_ref().unwrap();
+        assert_eq!(
+            init.args[1..],
+            [
+                "--initialize-insecure",
+                "--datadir=D:/ochre dev/data/mysql/8.4.partial",
+                "--init-file=D:/ochre dev/run/mysql-8.4-init.sql"
+            ]
+        );
+        assert_eq!(
+            forward_slashes(&init.creates),
+            "D:/ochre dev/data/mysql/8.4"
+        );
+        assert_eq!(services[1].spec.port, 15307);
+    }
+
+    #[test]
+    fn mysqls_generated_file_holds_the_port_address_and_folders() {
+        let slot = Slot { major: 8, minor: 4 };
+        let cnf = mysql_ochre_cnf(
+            &layout(),
+            slot,
+            Path::new(r"D:\ochre dev\bin\mysql\8.4.13.1"),
+            15306,
+        );
+        for line in [
+            "[mysqld]",
+            "port = 15306",
+            "bind-address = 127.0.0.1",
+            "mysqlx = OFF",
+            "basedir = \"D:/ochre dev/bin/mysql/8.4.13.1\"",
+            "datadir = \"D:/ochre dev/data/mysql/8.4\"",
+            "log-error = \"D:/ochre dev/logs/mysql-8.4-error.log\"",
+        ] {
+            assert!(cnf.lines().any(|l| l == line), "{line} in {cnf}");
+        }
+        let ini = mysql_my_ini(&layout(), slot);
+        assert!(
+            ini.trim_end()
+                .ends_with("!includedir D:/ochre dev/etc/mysql/8.4/conf.d")
+        );
+        assert!(ini.contains("[mysqld]"));
     }
 }

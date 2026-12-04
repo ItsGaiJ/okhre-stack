@@ -2,7 +2,8 @@
 
 //! One task per service: owns the child process and drives its [`Lifecycle`].
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::time::{Duration, SystemTime};
 
 use ochre_core::lifecycle::{
@@ -11,12 +12,14 @@ use ochre_core::lifecycle::{
 };
 use ochre_core::service::ServiceSpec;
 use ochre_core::time::rfc3339;
+use ochre_proto::{ErrorBody, ErrorCode};
 use tokio::process::Child;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use crate::error::AgentError;
 use crate::events::{Event, EventSender, ServiceState, Snapshot, wire_state};
+use crate::extract::remove_if_present;
 use crate::health;
 use crate::logs::Follower;
 use crate::process::{Spawner, start_log_writer};
@@ -25,6 +28,8 @@ use crate::state::{StateSender, StateUpdate};
 const HEALTH_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 const STOP_COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
 const FOLLOW_INTERVAL: Duration = Duration::from_millis(500);
+/// `mysqld --initialize-insecure` takes 10–30 s.
+const INIT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 /// How to ask a service to stop before killing it.
 #[derive(Debug, Clone)]
@@ -432,12 +437,20 @@ impl Actor {
                     });
                     return Some(Input::CannotStart);
                 }
+                if let Err(body) = self.initialize().await {
+                    self.modify(|snapshot| {
+                        snapshot.error = Some(body);
+                        true
+                    });
+                    return Some(Input::CannotStart);
+                }
                 match self.spawner.spawn(&self.spec, &self.log) {
                     Ok(child) => {
                         tracing::info!(service = %self.spec.name, pid = child.id(), port = self.spec.port, "spawned");
                         self.child = Some(child);
                         self.modify(|snapshot| snapshot.error.take().is_some());
-                        self.ready_deadline = Some(Instant::now() + READY_TIMEOUT);
+                        let ready = self.spec.ready_timeout.unwrap_or(READY_TIMEOUT);
+                        self.ready_deadline = Some(Instant::now() + ready);
                         self.publish();
                         self.schedule(Duration::ZERO, Timer::ReadyPoll);
                     }
@@ -479,6 +492,74 @@ impl Actor {
             }
         }
         None
+    }
+
+    /// Runs the spec's init while what it creates is missing or empty:
+    /// MySQL's data folder at the first start of a slot. Its output joins
+    /// the service's log. Commands wait until it is done.
+    async fn initialize(&mut self) -> Result<(), ErrorBody> {
+        let Some(init) = self.spec.init.clone() else {
+            return Ok(());
+        };
+        if !missing_or_empty(&init.creates) {
+            return Ok(());
+        }
+        let name = self.spec.name.clone();
+        let failed = |detail: String| {
+            tracing::error!(service = %name, %detail, "initialisation failed");
+            ErrorBody::new(ErrorCode::InternalError).with("detail", detail)
+        };
+        tracing::info!(service = %name, folder = %init.creates.display(), "initialising");
+        remove_if_present(&init.staging).map_err(|err| failed(err.to_string()))?;
+        let mut command = self
+            .spawner
+            .command(&self.spec.exe, &init.args, &self.spec.cwd);
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let output = match tokio::time::timeout(INIT_TIMEOUT, command.output()).await {
+            Ok(Ok(output)) => output,
+            Ok(Err(err)) => {
+                return Err(failed(format!(
+                    "cannot run {}: {err}",
+                    self.spec.exe.display()
+                )));
+            }
+            Err(_) => return Err(failed("did not finish in 5 minutes".to_owned())),
+        };
+        let printed = [&output.stdout, &output.stderr]
+            .into_iter()
+            .flat_map(|bytes| {
+                String::from_utf8_lossy(bytes)
+                    .lines()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        for line in printed {
+            let _ = self.log.send(line).await;
+        }
+        if let Some(code) = output.status.code()
+            && self.spawner.platform.is_missing_dll_exit(code)
+        {
+            tracing::error!(service = %name, code, "initialisation failed: a DLL is missing");
+            return Err(ErrorBody::new(ErrorCode::VcRuntimeMissing)
+                .with("path", self.spec.exe.display().to_string()));
+        }
+        if !output.status.success() {
+            return Err(failed(format!(
+                "{} exited with {}",
+                self.spec.exe.display(),
+                output.status
+            )));
+        }
+        // Empty, as checked above: remove_dir refuses anything else.
+        if init.creates.exists() {
+            std::fs::remove_dir(&init.creates)
+                .map_err(|err| failed(format!("{}: {err}", init.creates.display())))?;
+        }
+        std::fs::rename(&init.staging, &init.creates)
+            .map_err(|err| failed(format!("{}: {err}", init.creates.display())))?;
+        tracing::info!(service = %name, folder = %init.creates.display(), "initialised");
+        Ok(())
     }
 
     /// Before a spawn: a pending spec replaces the current one.
@@ -591,6 +672,13 @@ impl Actor {
             let _ = self.state.send(StateUpdate::Service(snapshot.clone()));
             let _ = self.events.send(Event::StatusChanged(snapshot));
         }
+    }
+}
+
+fn missing_or_empty(dir: &Path) -> bool {
+    match std::fs::read_dir(dir) {
+        Ok(mut entries) => entries.next().is_none(),
+        Err(err) => err.kind() == std::io::ErrorKind::NotFound,
     }
 }
 

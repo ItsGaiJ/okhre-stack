@@ -178,6 +178,8 @@ mod tests {
             followed_logs: Vec::new(),
             health,
             held_ports: Vec::new(),
+            ready_timeout: None,
+            init: None,
         }
     }
 

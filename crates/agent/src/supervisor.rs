@@ -37,6 +37,9 @@ use crate::{hosts, nginx_config, ports, setup};
 pub const ALL: &str = "all";
 
 const SETTLE_TIMEOUT: Duration = READY_TIMEOUT.saturating_add(Duration::from_secs(1));
+/// A call that starts MySQL waits this long: its first start initialises
+/// the data folder (10–30 s) before mysqld runs.
+const INIT_SETTLE_TIMEOUT: Duration = Duration::from_secs(90);
 const RELOAD_WAIT: Duration = Duration::from_secs(2);
 const RELOAD_POLL: Duration = Duration::from_millis(20);
 const MYSQL_STOP_WAIT: Duration = Duration::from_secs(60);
@@ -263,6 +266,12 @@ impl Supervisor {
                 ServiceState::Stopped | ServiceState::Failed
             )
         })
+    }
+
+    fn tool(&self, key: SlotKey) -> Option<(ServiceHandle, ServiceSpec)> {
+        self.tools()
+            .get(&key)
+            .map(|tool| (tool.handle.clone(), tool.spec.clone()))
     }
 
     fn pool_list(&self) -> Vec<Pool> {
@@ -949,6 +958,9 @@ impl Supervisor {
             let data = self.layout.data_dir(wanted.key);
             std::fs::create_dir_all(&data)
                 .with_context(|| format!("cannot create {}", data.display()))?;
+            if wanted.key.tool == Tool::Mysql {
+                setup::write_mysql_files(&self.layout, wanted.key.slot, &wanted.spec)?;
+            }
             let existing = self
                 .tools()
                 .get(&wanted.key)
@@ -987,13 +999,15 @@ impl Supervisor {
             let handle = self.tools().get(&wanted.key).map(|t| t.handle.clone());
             if start && let Some(handle) = handle {
                 match handle.start().await {
-                    Ok(()) | Err(ServiceError::AlreadyRunning) => settle.push(handle),
+                    Ok(()) | Err(ServiceError::AlreadyRunning) => {
+                        settle.push((handle, settle_timeout(&wanted.spec)));
+                    }
                     Err(err) => return Err(service_error(&handle, err)),
                 }
             }
         }
-        for handle in settle {
-            handle.settle(SETTLE_TIMEOUT).await;
+        for (handle, timeout) in settle {
+            handle.settle(timeout).await;
         }
         Ok(())
     }
@@ -1002,8 +1016,7 @@ impl Supervisor {
     /// version's pool) and returns its status once it settled.
     pub async fn set_running(&self, key: SlotKey, run: bool) -> anyhow::Result<Snapshot> {
         let name = plan::service_name(key);
-        let handle = self.tools().get(&key).map(|tool| tool.handle.clone());
-        let Some(handle) = handle else {
+        let Some((handle, spec)) = self.tool(key) else {
             if key.tool == Tool::Php
                 && let Some(pool) = self.pool_of_group(&name)
             {
@@ -1044,7 +1057,7 @@ impl Supervisor {
                 Ok(()) | Err(ServiceError::AlreadyRunning) => {}
                 Err(err) => return Err(service_error(&handle, err)),
             }
-            handle.settle(SETTLE_TIMEOUT).await;
+            handle.settle(settle_timeout(&spec)).await;
         } else {
             handle.stop().await;
         }
@@ -1063,6 +1076,14 @@ impl Supervisor {
             .ctx
             .state
             .send(StateUpdate::Removed(tool.handle.name.clone()));
+    }
+}
+
+fn settle_timeout(spec: &ServiceSpec) -> Duration {
+    if spec.init.is_some() {
+        INIT_SETTLE_TIMEOUT
+    } else {
+        SETTLE_TIMEOUT
     }
 }
 

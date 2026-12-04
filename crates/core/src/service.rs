@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -52,6 +53,20 @@ pub struct ServiceSpec {
     /// Ports another program must not hold when it starts (MySQL, Redis,
     /// Mailpit, RustFS): their users type them, so they never move.
     pub held_ports: Vec<u16>,
+    /// How long a start may take before it fails; None: the lifecycle's
+    /// default. MySQL upgrades its data at the first start of a new build.
+    pub ready_timeout: Option<Duration>,
+    pub init: Option<Init>,
+}
+
+/// A command run with the service's exe before a start, while `creates` is
+/// missing or empty (MySQL's data folder): it fills `staging`, which then
+/// replaces `creates`, so a failed run leaves nothing half made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Init {
+    pub args: Vec<String>,
+    pub creates: PathBuf,
+    pub staging: PathBuf,
 }
 
 /// The server version in MySQL's initial handshake packet: a 4-byte header,
