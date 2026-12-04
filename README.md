@@ -24,8 +24,8 @@ What works today:
   GitHub releases (`ochre nginx install`), checked against the published SHA-256, updated
   with an automatic rollback when the new build does not start, and builds placed by hand
   under `bin\php\` or `bin\nginx\` picked up as they are.
-- MySQL (`ochre mysql install 8.4`): each line's current build, checked against MySQL's
-  own GPG signature and MD5, its data folder set up at the first start, and a copy of
+- MySQL (`ochre mysql install 8.4`): every release, checked against MySQL's own GPG
+  signature, its data folder set up at the first start, and a copy of
   the data made before every update so a rollback puts it back. `ochre db create shop`
   and `ochre db env shop` give a project its database and its `.env` lines.
 - Projects: `ochre project add <folder>` guesses the preset (Laravel, Symfony, WordPress,
@@ -183,13 +183,15 @@ ochre db env shop          # the DB_* lines for a Laravel .env
 
 Each line (`8.4`, `9.7`, `26.10`) is a slot with its own port (15306 for the first) and
 data folder, `data\mysql\8.4\`. MySQL's web pages refuse programs they do not know, so
-Ochre carries its own list of each line's current build
-(`crates/core/src/provider/mysql.toml`) and downloads it from `cdn.mysql.com`. Every
-build is checked against the GPG signature MySQL publishes for it, with MySQL's key
-built into the agent, and against its MD5; a build that fails either is deleted and
-nothing is installed. A version not in the list installs from its zip:
-`ochre mysql install --file mysql-8.4.11-winx64.zip`, with the `.asc` from its
-*Signature* link saved next to it as `mysql-8.4.11-winx64.zip.asc`.
+Ochre reads the versions from the release tags of MySQL's GitHub repository
+(`mysql/mysql-server`) and downloads each build and its GPG signature from
+`cdn.mysql.com`: from `Downloads/`, or from `archives/` once newer patches are out.
+Every build is checked against that signature with MySQL's key built into the agent; a
+build that fails is deleted and nothing is installed. How long each line gets fixes
+ships with Ochre (`crates/core/src/provider/mysql.toml`): a line newer than the ones it
+lists is an Innovation line. A zip downloaded by hand installs with
+`ochre mysql install --file mysql-8.4.11-winx64.zip`, checked against the `.asc` saved
+next to it, or else the one the CDN serves for that version.
 
 At the first start, Ochre writes `etc\mysql\8.4\my.ini` (once; yours to edit) and
 `conf.d\00-ochre.cnf` (port, `bind-address = 127.0.0.1`, X Protocol off, folders;
@@ -319,9 +321,8 @@ cargo build -p ochre-agent --example fake_mailpit
 cargo test -p ochre-agent --test services -- --ignored
 ```
 
-MySQL's list (`crates/core/src/provider/mysql.toml`) is updated by hand when MySQL
-releases; its header says where each value comes from. A test checks that every
-signature in it was made by MySQL's key.
+MySQL's lines (`crates/core/src/provider/mysql.toml`) are updated by hand when MySQL
+releases a new LTS line or ends one; new patches need no change.
 
 | Crate | Role |
 | --- | --- |
