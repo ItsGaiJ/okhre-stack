@@ -786,5 +786,14 @@ msgstr "Le serveur de MySQL a refusé le téléchargement. Téléchargez le ZIP 
 msgid "Not enough free space to copy the data before the update: {} MB needed, {} MB free. Nothing was changed."
 msgstr "Pas assez d'espace libre pour copier les données avant la mise à jour : {} Mo nécessaires, {} Mo libres. Rien n'a été modifié."
 
+msgid "The database {} already exists."
+msgstr "La base de données {} existe déjà."
+
+msgid "There is no database named {}."
+msgstr "Il n'existe pas de base de données nommée {}."
+
+msgid "{} cannot be a database name: use a-z, 0-9 and _, up to 64 characters, and not one of MySQL's own."
+msgstr "{} ne peut pas être un nom de base de données : utilisez a-z, 0-9 et _, 64 caractères au plus, et pas un nom réservé à MySQL."
+
 msgid "Saving the data of {}…"
 msgstr "Sauvegarde des données de {}…"

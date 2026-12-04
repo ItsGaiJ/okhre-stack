@@ -1312,6 +1312,78 @@ impl Installer {
         Ok(copy)
     }
 
+    pub async fn db_list(&self, params: proto::DbSlot) -> anyhow::Result<proto::Databases> {
+        let (slot, client) = self.db_client(params.slot.as_deref()).await?;
+        let databases = client.databases(self.spawner).await?;
+        Ok(proto::Databases {
+            slot: slot.to_string(),
+            port: client.port,
+            databases,
+        })
+    }
+
+    pub async fn db_create(&self, params: proto::DbName) -> anyhow::Result<proto::DbChanged> {
+        let (slot, client) = self.db_client(params.slot.as_deref()).await?;
+        client.create_db(self.spawner, &params.name).await?;
+        tracing::info!(%slot, name = %params.name, "db_created");
+        Ok(proto::DbChanged {
+            slot: slot.to_string(),
+            port: client.port,
+            name: params.name,
+        })
+    }
+
+    pub async fn db_drop(&self, params: proto::DbName) -> anyhow::Result<proto::DbChanged> {
+        let (slot, client) = self.db_client(params.slot.as_deref()).await?;
+        client.drop_db(self.spawner, &params.name).await?;
+        tracing::info!(%slot, name = %params.name, "db_dropped");
+        Ok(proto::DbChanged {
+            slot: slot.to_string(),
+            port: client.port,
+            name: params.name,
+        })
+    }
+
+    /// The `mysql.exe` of `slot`, or of the only MySQL slot installed, whose
+    /// service must be running.
+    async fn db_client(&self, slot: Option<&str>) -> anyhow::Result<(Slot, mysql::Client)> {
+        let tool = Tool::Mysql;
+        let slots = self.store.snapshot();
+        let slot = match slot {
+            Some(slot) => parse_key(proto::Tool::Mysql, slot)?.slot,
+            None => only_slot(&slots, tool)?,
+        };
+        let key = SlotKey { tool, slot };
+        let folder = slots
+            .active_folder(key)
+            .ok_or(AgentError::ServiceNotInstalled {
+                tool,
+                slot: Some(slot),
+            })?;
+        if !self.supervisor.tool_is_up(key) {
+            return Err(AgentError::InvalidParams {
+                reason: "service_not_running",
+            }
+            .into());
+        }
+        let port = self
+            .supervisor
+            .config()
+            .await
+            .service(tool, slot)
+            .port
+            .ok_or(AgentError::InvalidParams {
+                reason: "service_not_running",
+            })?;
+        let exe = self
+            .layout
+            .bin_dir(tool)
+            .join(folder)
+            .join("bin")
+            .join("mysql.exe");
+        Ok((slot, mysql::Client { exe, port }))
+    }
+
     /// Fetches the provider's indexes at once; an optional one that fails
     /// is left out.
     async fn catalog(&self, provider: &dyn Provider) -> anyhow::Result<Catalog> {

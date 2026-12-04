@@ -4,11 +4,13 @@
 
 use std::time::{Duration, SystemTime};
 
+use ochre_core::database::DbClient;
 use ochre_core::hosts::exit;
 use ochre_proto::{
-    Available, ErrorBody, ErrorCode, HostsStatus, NginxSelected, PoolSettings, ProjectInfo,
-    ProjectState, Rescanned, ServiceState, ServiceStatus, SlotInstalled, SlotList, SlotRemoved,
-    SlotRolledBack, SlotUpdated, TlsImported, TlsStatus, Tool, Warning, WarningCode,
+    Available, Databases, DbChanged, ErrorBody, ErrorCode, HostsStatus, NginxSelected,
+    PoolSettings, ProjectInfo, ProjectState, Rescanned, ServiceState, ServiceStatus, SlotInstalled,
+    SlotList, SlotRemoved, SlotRolledBack, SlotUpdated, TlsImported, TlsStatus, Tool, Warning,
+    WarningCode,
 };
 use serde_json::{Map, Value};
 
@@ -295,6 +297,16 @@ pub fn describe(error: &ErrorBody) -> String {
             megabytes(&error.params, "needed"),
             megabytes(&error.params, "free")
         ),
+        ErrorCode::DbExists => format!("the database {} already exists", param("name")),
+        ErrorCode::DbNotFound => format!("there is no database named {}", param("name")),
+        ErrorCode::DbNameInvalid => match param("reason").as_str() {
+            "system" => format!("{} is one of MySQL's own databases", param("name")),
+            "length" => "a database name has 1 to 64 characters".to_owned(),
+            _ => format!(
+                "'{}' cannot be a database name: use a-z, 0-9 and _",
+                param("name")
+            ),
+        },
         ErrorCode::Unknown => {
             "the agent sent an error this version of ochre does not know; update ochre".to_owned()
         }
@@ -1055,6 +1067,59 @@ pub fn saving_data_line(tool: Tool, slot: &str) -> String {
     format!("Saving the {} {slot} data…", tool_name(tool))
 }
 
+pub fn databases(result: &Databases) -> String {
+    let mut text = format!(
+        "MySQL {} on 127.0.0.1:{}
+",
+        result.slot, result.port
+    );
+    if result.databases.is_empty() {
+        text.push_str(
+            "No databases yet: ochre db create <name>
+",
+        );
+    }
+    for name in &result.databases {
+        text.push_str(&format!(
+            "  {name}
+"
+        ));
+    }
+    text
+}
+
+pub fn db_created(result: &DbChanged) -> String {
+    format!(
+        "Created the database {} on MySQL {} (127.0.0.1:{}). Its .env lines: ochre db env {}
+",
+        result.name, result.slot, result.port, result.name
+    )
+}
+
+pub fn db_dropped(result: &DbChanged) -> String {
+    format!(
+        "Deleted the database {} from MySQL {}.
+",
+        result.name, result.slot
+    )
+}
+
+pub fn db_opened(client: DbClient, name: &str, port: u16) -> String {
+    if client.args(port, name).is_empty() {
+        format!(
+            "Started {}; connect it to 127.0.0.1:{port} as root, no password, database {name}.
+",
+            client.name()
+        )
+    } else {
+        format!(
+            "Opened {name} in {}.
+",
+            client.name()
+        )
+    }
+}
+
 pub fn progress_line(tool: Tool, version: &str, received: u64, total: Option<u64>) -> String {
     let mb = |bytes: u64| bytes as f64 / 1_000_000.0;
     match total.filter(|&total| total > 0) {
@@ -1294,6 +1359,13 @@ mod tests {
         assert_eq!(
             describe(&error),
             "MySQL 8.0.30 cannot be checked: it is signed with a key Ochre does not know; add --unverified to install it anyway"
+        );
+        let error = ErrorBody::new(ErrorCode::DbNameInvalid)
+            .with("name", "Shop")
+            .with("reason", "characters");
+        assert_eq!(
+            describe(&error),
+            "'Shop' cannot be a database name: use a-z, 0-9 and _"
         );
     }
 }

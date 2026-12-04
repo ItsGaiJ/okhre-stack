@@ -98,6 +98,12 @@ pub enum AgentError {
     DownloadRefused { url: String, page: String },
     #[error("disk_full: {needed} bytes needed, {free} free")]
     DiskFull { needed: u64, free: u64 },
+    #[error("db_exists: {name}")]
+    DbExists { name: String },
+    #[error("db_not_found: {name}")]
+    DbNotFound { name: String },
+    #[error("db_name_invalid: {name}: {reason}")]
+    DbNameInvalid { name: String, reason: &'static str },
 }
 
 impl AgentError {
@@ -242,6 +248,15 @@ impl AgentError {
             AgentError::DiskFull { needed, free } => ErrorBody::new(ErrorCode::DiskFull)
                 .with("needed", *needed)
                 .with("free", *free),
+            AgentError::DbExists { name } => {
+                ErrorBody::new(ErrorCode::DbExists).with("name", name.as_str())
+            }
+            AgentError::DbNotFound { name } => {
+                ErrorBody::new(ErrorCode::DbNotFound).with("name", name.as_str())
+            }
+            AgentError::DbNameInvalid { name, reason } => ErrorBody::new(ErrorCode::DbNameInvalid)
+                .with("name", name.as_str())
+                .with("reason", *reason),
         }
     }
 }

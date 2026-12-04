@@ -261,6 +261,9 @@ impl Api {
             Call::NginxUse(params) => {
                 serde_json::to_value(self.installer.use_nginx(&params.slot).await?)
             }
+            Call::DbList(params) => serde_json::to_value(self.installer.db_list(params).await?),
+            Call::DbCreate(params) => serde_json::to_value(self.installer.db_create(params).await?),
+            Call::DbDrop(params) => serde_json::to_value(self.installer.db_drop(params).await?),
             Call::ProjectList => serde_json::to_value(self.projects.list().await),
             Call::ProjectSuggest(params) => {
                 serde_json::to_value(self.projects.suggest(&params.path).await?)

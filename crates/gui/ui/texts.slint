@@ -358,6 +358,15 @@ export global Texts {
         if notice.code == "disk_full" {
             return @tr("Not enough free space to copy the data before the update: {} MB needed, {} MB free. Nothing was changed.", notice.first, notice.second);
         }
+        if notice.code == "db_exists" {
+            return @tr("The database {} already exists.", notice.first);
+        }
+        if notice.code == "db_not_found" {
+            return @tr("There is no database named {}.", notice.first);
+        }
+        if notice.code == "db_name_invalid" {
+            return @tr("{} cannot be a database name: use a-z, 0-9 and _, up to 64 characters, and not one of MySQL's own.", notice.first);
+        }
         if notice.code == "agent_unknown" {
             return @tr("The agent sent a message this version of Ochre does not know. Update Ochre.");
         }

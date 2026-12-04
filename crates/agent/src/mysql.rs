@@ -1,19 +1,96 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The copies of a MySQL slot's data folder an update makes so a rollback
-//! can put the data back.
+//! A MySQL slot beyond running it: its databases, through the slot's own
+//! `mysql.exe` as root, and the copies of its data folder an update makes
+//! so a rollback can put the data back.
 
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::time::Duration;
 
 use anyhow::Context;
+use ochre_core::database;
 use ochre_core::layout::Layout;
 use ochre_core::version::{Slot, Version};
 
+use crate::error::AgentError;
 use crate::extract::remove_if_present;
+use crate::process::Spawner;
 
+const CLIENT_TIMEOUT: Duration = Duration::from_secs(30);
 const RENAME_TRIES: u32 = 20;
 const RENAME_WAIT: Duration = Duration::from_millis(250);
+
+/// The slot's `bin/mysql.exe`, connecting as `root` over TCP like a project.
+pub struct Client {
+    pub exe: PathBuf,
+    pub port: u16,
+}
+
+impl Client {
+    /// Runs `sql` and returns what it printed, one row per line.
+    pub async fn run(&self, spawner: Spawner, sql: &str) -> anyhow::Result<String> {
+        let args = [
+            "--user=root".to_owned(),
+            "--host=127.0.0.1".to_owned(),
+            format!("--port={}", self.port),
+            "--batch".to_owned(),
+            "--skip-column-names".to_owned(),
+            format!("--execute={sql}"),
+        ];
+        let cwd = self.exe.parent().unwrap_or(Path::new("."));
+        let mut command = spawner.command(&self.exe, &args, cwd);
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let output = tokio::time::timeout(CLIENT_TIMEOUT, command.output())
+            .await
+            .map_err(|_| anyhow::anyhow!("{} did not answer", self.exe.display()))?
+            .with_context(|| format!("cannot run {}", self.exe.display()))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            anyhow::bail!("mysql.exe: {}", stderr.trim());
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    pub async fn databases(&self, spawner: Spawner) -> anyhow::Result<Vec<String>> {
+        let output = self.run(spawner, "SHOW DATABASES").await?;
+        Ok(database::user_databases(&output))
+    }
+
+    pub async fn create_db(&self, spawner: Spawner, name: &str) -> anyhow::Result<()> {
+        checked(name)?;
+        if self.databases(spawner).await?.iter().any(|db| db == name) {
+            return Err(AgentError::DbExists {
+                name: name.to_owned(),
+            }
+            .into());
+        }
+        self.run(spawner, &format!("CREATE DATABASE `{name}`"))
+            .await
+            .map(|_| ())
+    }
+
+    pub async fn drop_db(&self, spawner: Spawner, name: &str) -> anyhow::Result<()> {
+        checked(name)?;
+        if !self.databases(spawner).await?.iter().any(|db| db == name) {
+            return Err(AgentError::DbNotFound {
+                name: name.to_owned(),
+            }
+            .into());
+        }
+        self.run(spawner, &format!("DROP DATABASE `{name}`"))
+            .await
+            .map(|_| ())
+    }
+}
+
+/// A name that goes between backticks unchanged.
+fn checked(name: &str) -> Result<(), AgentError> {
+    database::check_name(name).map_err(|problem| AgentError::DbNameInvalid {
+        name: name.to_owned(),
+        reason: problem.code(),
+    })
+}
 
 /// The copy an update to `version` makes: `data/mysql/8.4.before-8.4.13.1`.
 pub fn copy_before(layout: &Layout, slot: Slot, version: Version) -> PathBuf {
@@ -220,5 +297,24 @@ mod tests {
             ]
         );
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn names_are_checked_before_they_reach_sql() {
+        assert!(checked("shop").is_ok());
+        assert!(matches!(
+            checked("shop`; DROP DATABASE mysql; --"),
+            Err(AgentError::DbNameInvalid {
+                reason: "characters",
+                ..
+            })
+        ));
+        assert!(matches!(
+            checked("mysql"),
+            Err(AgentError::DbNameInvalid {
+                reason: "system",
+                ..
+            })
+        ));
     }
 }

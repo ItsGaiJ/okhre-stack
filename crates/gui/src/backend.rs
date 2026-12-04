@@ -1285,6 +1285,9 @@ pub fn agent_notice(body: &ErrorBody) -> NoticeView {
             };
             (mb("needed"), mb("free"))
         }
+        ErrorCode::DbExists | ErrorCode::DbNotFound | ErrorCode::DbNameInvalid => {
+            (param("name"), String::new())
+        }
         ErrorCode::Unknown => {
             code = "agent_unknown".to_owned();
             (String::new(), String::new())

@@ -4,6 +4,7 @@
 //! prints the answer; only `agent run` / `agent start` launch a process.
 
 mod client;
+mod db;
 mod hosts;
 mod output;
 mod projects;
@@ -78,6 +79,9 @@ enum Command {
     /// Install, update and remove MySQL versions
     #[command(subcommand)]
     Mysql(slots::SlotCommand),
+    /// Create, list and drop the databases of a MySQL version
+    #[command(subcommand)]
+    Db(db::DbCommand),
     /// Add, show and change projects
     #[command(subcommand)]
     Project(projects::ProjectCommand),
@@ -247,6 +251,7 @@ async fn run(command: Command) -> Result<ExitCode, Failure> {
         Command::Php(command) => slots::run_php(command).await,
         Command::Nginx(command) => slots::run_nginx(command).await,
         Command::Mysql(command) => slots::run(ochre_proto::Tool::Mysql, command).await,
+        Command::Db(command) => db::run(command).await,
         Command::Project(command) => projects::run(command).await,
         Command::Hosts(command) => hosts::run(command).await,
         Command::Tls(command) => tls::run(command).await,
