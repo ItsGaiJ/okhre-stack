@@ -2,7 +2,6 @@
 
 //! Mailpit from its GitHub releases. Its index comes in Task 5.
 
-use super::version_after;
 use super::{
     Catalog, Fetched, FileName, Identified, Index, Probe, Provider, ProviderError, ZipLayout,
 };
@@ -39,11 +38,14 @@ impl Provider for MailpitProvider {
         }]
     }
 
-    /// `mailpit v1.34.1 compiled with go1.25.5 on windows/amd64`.
+    /// `D:\…\mailpit.exe v1.34.1 compiled with go1.27.4 on windows/amd64`:
+    /// its own path first, which may hold spaces, then `v` and the version.
     fn identify(&self, outputs: &[String]) -> Result<Identified, ProviderError> {
         let output = outputs.first().map(String::as_str).unwrap_or_default();
-        let version =
-            version_after(output, "mailpit ").ok_or_else(|| ProviderError::NotIdentified {
+        let version = output
+            .split_whitespace()
+            .find_map(|word| word.strip_prefix('v')?.parse().ok())
+            .ok_or_else(|| ProviderError::NotIdentified {
                 detail: "mailpit version printed no version".to_owned(),
             })?;
         Ok(Identified {
@@ -67,9 +69,17 @@ mod tests {
             MailpitProvider.file_name("mailpit-linux-amd64.tar.gz"),
             None
         );
-        let found = MailpitProvider
-            .identify(&["mailpit v1.34.1 compiled with go1.25.5 on windows/amd64\n".to_owned()])
-            .unwrap();
-        assert_eq!(found.version, "1.34.1".parse().unwrap());
+        for printed in [
+            "I:\\ochre dev\\bin\\mailpit\\vx\\mailpit.exe v1.34.1 compiled with go1.27.4 on windows/amd64\n",
+            "mailpit v1.34.1 compiled with go1.25.5 on windows/amd64\n",
+        ] {
+            let found = MailpitProvider.identify(&[printed.to_owned()]).unwrap();
+            assert_eq!(found.version, "1.34.1".parse().unwrap());
+        }
+        assert!(
+            MailpitProvider
+                .identify(&["mailpit.exe compiled".to_owned()])
+                .is_err()
+        );
     }
 }
