@@ -7,8 +7,8 @@ use std::process::Stdio;
 use std::time::{Duration, SystemTime};
 
 use ochre_core::lifecycle::{
-    Effect, HEALTH_INTERVAL, Input, Lifecycle, READY_POLL_INTERVAL, READY_TIMEOUT, Rejected,
-    STOP_TIMEOUT, ServiceState as LifeState,
+    Effect, HEALTH_INTERVAL, Input, Lifecycle, READY_POLL_INTERVAL, Rejected, STOP_TIMEOUT,
+    ServiceState as LifeState, ready_timeout,
 };
 use ochre_core::service::ServiceSpec;
 use ochre_core::time::rfc3339;
@@ -205,6 +205,7 @@ pub fn spawn_service(
         child: None,
         timer: None,
         ready_deadline: None,
+        answered: None,
         stop_waiters: Vec::new(),
         spawner: ctx.spawner,
         events: ctx.events.clone(),
@@ -276,6 +277,8 @@ struct Actor {
     child: Option<Child>,
     timer: Option<(Instant, Timer)>,
     ready_deadline: Option<Instant>,
+    /// The executable that has answered since the agent started.
+    answered: Option<PathBuf>,
     stop_waiters: Vec<oneshot::Sender<()>>,
     spawner: Spawner,
     events: EventSender,
@@ -384,6 +387,7 @@ impl Actor {
                     .await
                     .is_ok()
                 {
+                    self.answered = Some(self.spec.exe.clone());
                     self.apply(Input::Ready).await;
                 } else {
                     self.schedule(READY_POLL_INTERVAL, Timer::ReadyPoll);
@@ -464,7 +468,10 @@ impl Actor {
                         tracing::info!(service = %self.spec.name, pid = child.id(), port = self.spec.port, "spawned");
                         self.child = Some(child);
                         self.modify(|snapshot| snapshot.error.take().is_some());
-                        let ready = self.spec.ready_timeout.unwrap_or(READY_TIMEOUT);
+                        let ready = ready_timeout(
+                            self.spec.ready_timeout,
+                            self.answered.as_ref() == Some(&self.spec.exe),
+                        );
                         self.ready_deadline = Some(Instant::now() + ready);
                         self.publish();
                         self.schedule(Duration::ZERO, Timer::ReadyPoll);

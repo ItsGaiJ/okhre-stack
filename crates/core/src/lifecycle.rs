@@ -11,6 +11,9 @@ use serde::{Deserialize, Serialize};
 
 pub const READY_POLL_INTERVAL: Duration = Duration::from_millis(250);
 pub const READY_TIMEOUT: Duration = Duration::from_secs(10);
+/// The first start of an executable since the agent started: after a reboot
+/// or an update, Windows Defender scans it before it runs.
+pub const FIRST_READY_TIMEOUT: Duration = Duration::from_secs(30);
 pub const HEALTH_INTERVAL: Duration = Duration::from_secs(5);
 pub const HEALTH_FAILURES_BEFORE_RESTART: u32 = 3;
 pub const STOP_TIMEOUT: Duration = Duration::from_secs(10);
@@ -224,6 +227,16 @@ impl Lifecycle {
 pub fn backoff_delay(consecutive_crashes: u32) -> Duration {
     let step = (consecutive_crashes.max(1) - 1) as usize;
     Duration::from_secs(BACKOFF_STEPS[step.min(BACKOFF_STEPS.len() - 1)])
+}
+
+/// How long a start may take: the service's own limit, else longer until
+/// its executable has answered once.
+pub fn ready_timeout(own: Option<Duration>, answered_before: bool) -> Duration {
+    own.unwrap_or(if answered_before {
+        READY_TIMEOUT
+    } else {
+        FIRST_READY_TIMEOUT
+    })
 }
 
 #[cfg(test)]
@@ -446,6 +459,15 @@ mod tests {
         assert_eq!(f.send(HealthFailed), Effect::None);
         assert_eq!(f.send(StopRequested), Effect::None);
         assert_eq!(f.life.state(), Stopped);
+    }
+
+    #[test]
+    fn a_first_start_may_take_longer_unless_the_service_sets_its_own_limit() {
+        assert_eq!(ready_timeout(None, false), FIRST_READY_TIMEOUT);
+        assert_eq!(ready_timeout(None, true), READY_TIMEOUT);
+        let own = Duration::from_secs(300);
+        assert_eq!(ready_timeout(Some(own), false), own);
+        assert_eq!(ready_timeout(Some(own), true), own);
     }
 
     #[test]

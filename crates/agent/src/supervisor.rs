@@ -9,7 +9,7 @@ use anyhow::{Context, anyhow};
 use ochre_core::certs;
 use ochre_core::config::{AppConfig, PhpPool};
 use ochre_core::layout::Layout;
-use ochre_core::lifecycle::READY_TIMEOUT;
+use ochre_core::lifecycle::FIRST_READY_TIMEOUT;
 use ochre_core::nginx::{ConfFile, Ports, Renderer, Served, Upstream};
 use ochre_core::plan;
 use ochre_core::ports::{
@@ -36,7 +36,7 @@ use crate::{hosts, nginx_config, ports, setup};
 
 pub const ALL: &str = "all";
 
-const SETTLE_TIMEOUT: Duration = READY_TIMEOUT.saturating_add(Duration::from_secs(1));
+const SETTLE_TIMEOUT: Duration = FIRST_READY_TIMEOUT.saturating_add(Duration::from_secs(1));
 /// A call that starts MySQL waits this long: its first start initialises
 /// the data folder (10–30 s) before mysqld runs.
 const INIT_SETTLE_TIMEOUT: Duration = Duration::from_secs(90);
@@ -1123,7 +1123,7 @@ impl Supervisor {
 
 /// As long as a start may take: minutes for MySQL upgrading its data.
 fn start_wait(spec: &ServiceSpec) -> Duration {
-    spec.ready_timeout.unwrap_or(READY_TIMEOUT) + INIT_SETTLE_TIMEOUT
+    spec.ready_timeout.unwrap_or(FIRST_READY_TIMEOUT) + INIT_SETTLE_TIMEOUT
 }
 
 fn settle_timeout(spec: &ServiceSpec) -> Duration {
