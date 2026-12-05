@@ -174,6 +174,8 @@ component GroupRow inherits VerticalLayout {
     in property <bool> first;
     // Individual processes can be shown (Settings > Advanced).
     in property <bool> advanced;
+    // Too narrow for the ports column: they go on a line of their own.
+    in property <bool> narrow;
     in property <string> log-target;
     in property <string> log-filter;
     callback act(string, string);
@@ -265,13 +267,16 @@ component GroupRow inherits VerticalLayout {
                 }
             }
 
-            Text {
+            if !root.narrow: Text {
                 text: Texts.ports(root.group);
                 color: Theme.muted;
                 font-size: Theme.font-small;
                 horizontal-stretch: 1;
                 overflow: elide;
                 vertical-alignment: center;
+            }
+            if root.narrow: Rectangle {
+                horizontal-stretch: 1;
             }
 
             Actions {
@@ -297,6 +302,18 @@ component GroupRow inherits VerticalLayout {
     }
 
     // In line with the title.
+    if root.narrow && root.group.port-low > 0: HorizontalLayout {
+        padding-left: root.advanced ? 46px : 22px;
+        padding-right: 6px;
+        padding-bottom: 4px;
+        Text {
+            text: Texts.ports(root.group);
+            color: Theme.muted;
+            font-size: Theme.font-small;
+            overflow: elide;
+        }
+    }
+
     if root.group.error.code != "" || root.group.warnings.length > 0: VerticalLayout {
         padding-left: root.advanced ? 46px : 22px;
         padding-right: 6px;
@@ -597,6 +614,8 @@ export component Services inherits VerticalLayout {
     // Whether any group is on; decides between Stop all / Restart all and Start all.
     in property <bool> any-on;
     property <length> card-min: 190px;
+    // Below this page width the list's ports column would be cut off.
+    property <length> list-wide: 600px;
     property <length> card-height: 112px;
     property <length> gap: 8px;
 
@@ -693,6 +712,7 @@ export component Services inherits VerticalLayout {
                     group: group;
                     first: index == 0;
                     advanced: root.advanced;
+                    narrow: root.width < root.list-wide;
                     log-target: root.log-target;
                     log-filter: root.log-filter;
                     act(action, target) => {
