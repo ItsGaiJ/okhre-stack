@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 pub const READY_POLL_INTERVAL: Duration = Duration::from_millis(250);
+/// Mailpit and RustFS log every refused probe while they start.
+pub const HTTP_READY_POLL_INTERVAL: Duration = Duration::from_secs(1);
 pub const READY_TIMEOUT: Duration = Duration::from_secs(10);
 /// The first start of an executable since the agent started: after a reboot
 /// or an update, Windows Defender scans it before it runs.

@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::lifecycle::{HTTP_READY_POLL_INTERVAL, READY_POLL_INTERVAL};
 use crate::version::Slot;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,6 +31,16 @@ pub enum Health {
     RedisPing,
     /// `GET path` on `port` answers 2xx.
     Http { port: u16, path: String },
+}
+
+impl Health {
+    /// How often a starting service is probed.
+    pub fn ready_poll(&self) -> Duration {
+        match self {
+            Health::Http { .. } => HTTP_READY_POLL_INTERVAL,
+            _ => READY_POLL_INTERVAL,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,6 +112,17 @@ pub fn http_status(head: &str) -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn http_services_are_probed_less_often_while_they_start() {
+        let http = Health::Http {
+            port: 15090,
+            path: "/health/ready".to_owned(),
+        };
+        assert_eq!(http.ready_poll(), HTTP_READY_POLL_INTERVAL);
+        assert_eq!(Health::Tcp.ready_poll(), READY_POLL_INTERVAL);
+        assert_eq!(Health::RedisPing.ready_poll(), READY_POLL_INTERVAL);
+    }
 
     #[test]
     fn handshakes_and_status_lines_are_read() {

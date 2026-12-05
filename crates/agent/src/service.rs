@@ -390,7 +390,7 @@ impl Actor {
                     self.answered = Some(self.spec.exe.clone());
                     self.apply(Input::Ready).await;
                 } else {
-                    self.schedule(READY_POLL_INTERVAL, Timer::ReadyPoll);
+                    self.schedule(self.spec.health.ready_poll(), Timer::ReadyPoll);
                 }
             }
             Timer::HealthCheck => {
