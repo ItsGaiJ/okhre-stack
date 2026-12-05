@@ -62,4 +62,25 @@ pub trait Platform: Send + Sync + 'static {
     /// The ids of the processes in the container, the agent included; empty
     /// when they cannot be read.
     fn contained_processes(&self) -> Vec<u32>;
+
+    /// The command interpreter project processes run in: `cmd.exe`.
+    fn shell(&self) -> std::path::PathBuf;
+
+    /// Configures `cmd`, made for [`Platform::shell`], to run `line` as
+    /// typed, with no window, created suspended for [`Platform::own_job`].
+    fn prepare_shell(&self, cmd: &mut std::process::Command, line: &str);
+
+    /// Puts a child that [`Platform::prepare_shell`] created suspended in the
+    /// container and in a job of its own nested in it, then lets it run. On
+    /// an error the child is still suspended: the caller kills it.
+    fn own_job(&self, pid: u32) -> Result<Box<dyn ChildJob>, PlatformError>;
+}
+
+/// A child's own job: everything it started, and their children, are in it.
+/// Dropping it ends them all.
+pub trait ChildJob: Send + Sync {
+    fn terminate(&self);
+
+    /// Empty when they cannot be read.
+    fn process_ids(&self) -> Vec<u32>;
 }

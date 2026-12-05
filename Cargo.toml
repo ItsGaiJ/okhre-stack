@@ -44,6 +44,8 @@ windows = { version = "0.62", features = [
     "Win32_Networking_WinSock",
     # GetDiskFreeSpaceExW: room for MySQL's data copy before an update.
     "Win32_Storage_FileSystem",
+    # CreateToolhelp32Snapshot: the main thread of a process created suspended.
+    "Win32_System_Diagnostics_ToolHelp",
 ] }
 # Software renderer only: it needs no GPU driver, so it runs on any machine,
 # including VMs and Remote Desktop.
