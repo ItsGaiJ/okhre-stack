@@ -117,6 +117,8 @@ struct Seat<M> {
     stale: bool,
     /// Connections it served since it last started, for `max_requests`.
     served: u32,
+    /// Being stopped for good: no longer counted against `min` and `max`.
+    leaving: bool,
     watcher: AbortHandle,
 }
 
@@ -230,6 +232,7 @@ impl<F: Factory> Dispatcher<F> {
                 suspect: false,
                 stale: false,
                 served: 0,
+                leaving: false,
                 watcher,
             });
         }
@@ -368,6 +371,7 @@ impl<F: Factory> Dispatcher<F> {
                 seat.retire = Some(retire);
             } else {
                 seat.busy = true;
+                seat.leaving = retire == Retire::Stop;
                 let member = seat.member.clone();
                 self.shared.retire(instance, member, retire);
             }
@@ -498,7 +502,9 @@ impl<M: Member> Inner<M> {
     fn live(&self) -> usize {
         self.seats[..self.active()]
             .iter()
-            .filter(|seat| seat.starting || seat.busy || !is_down(seat.member.state()))
+            .filter(|seat| {
+                !seat.leaving && (seat.starting || seat.busy || !is_down(seat.member.state()))
+            })
             .count()
     }
 
@@ -592,6 +598,7 @@ impl<F: Factory> Shared<F> {
                 return;
             }
             seat.busy = true;
+            seat.leaving = retire == Retire::Stop;
             let member = seat.member.clone();
             self.retire(instance, member, retire);
             return;
@@ -621,6 +628,7 @@ impl<F: Factory> Shared<F> {
                     && inner.accepting.is_some();
                 if let Some(index) = inner.index(instance) {
                     inner.seats[index].busy = false;
+                    inner.seats[index].leaving = false;
                     inner.seats[index].starting = respawn;
                 }
                 if !respawn {
@@ -730,9 +738,18 @@ impl<F: Factory> Shared<F> {
         match state {
             ServiceState::Running => {
                 let seat = &mut inner.seats[index];
+                // A change since: its own notice follows.
+                if seat.member.state() != ServiceState::Running {
+                    return;
+                }
                 seat.starting = false;
                 seat.suspect = false;
-                seat.stale = false;
+                // A member being retired, or due to be, runs the old settings:
+                // this is a late notice of its last start. Its stop clears
+                // the mark.
+                if !seat.busy && seat.retire.is_none() {
+                    seat.stale = false;
+                }
                 seat.served = 0;
                 seat.idle_since = Instant::now();
                 self.offer(&mut inner, instance);
@@ -747,14 +764,14 @@ impl<F: Factory> Shared<F> {
         }
     }
 
-    /// Stops the members idle for longer than `idle` while more than `min`
-    /// run, highest first, and starts members to keep `min`.
+    /// Stops the members above `min` idle for longer than `idle` while more
+    /// than `min` run, highest first, and starts members to keep `min`.
     fn reap(self: &Arc<Self>, inner: &mut Inner<F::Member>) {
         let min = usize::from(inner.pool.min);
         let idle = Duration::from_secs(u64::from(inner.pool.idle));
         let mut live = inner.live();
         let active = inner.active();
-        for index in (0..active).rev() {
+        for index in (min..active).rev() {
             if live <= min {
                 break;
             }
@@ -768,6 +785,7 @@ impl<F: Factory> Shared<F> {
                 continue;
             }
             seat.busy = true;
+            seat.leaving = true;
             live -= 1;
             tracing::info!(service = %seat.member.name(), "idle; stopping");
             let (instance, member) = (seat.instance, seat.member.clone());

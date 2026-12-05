@@ -16,6 +16,8 @@ struct Behaviour {
     delay_ms: AtomicU32,
     /// Where a `self` request calls back.
     dispatcher_port: AtomicU16,
+    /// How long a stop takes.
+    stop_delay_ms: AtomicU32,
 }
 
 #[derive(Clone)]
@@ -27,7 +29,11 @@ struct FakeInner {
     behaviour: Arc<Behaviour>,
     status: watch::Sender<Snapshot>,
     server: Mutex<Option<AbortHandle>>,
+    /// The port picked at creation, held until the first start so that no
+    /// other test takes it meanwhile.
+    reserved: Mutex<Option<std::net::TcpListener>>,
     starts: AtomicU32,
+    stops: AtomicU32,
 }
 
 fn snapshot(name: &str, port: u16, state: ServiceState) -> Snapshot {
@@ -64,6 +70,22 @@ impl Fake {
     fn break_listener(&self) {
         self.halt_server();
     }
+
+    /// Its port after a stop: the listener of an aborted server is dropped
+    /// a moment later.
+    async fn bind_again(&self) -> std::net::TcpListener {
+        let mut tries = 0;
+        loop {
+            match std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, self.0.port)) {
+                Ok(listener) => return listener,
+                Err(err) if tries == 50 => panic!("cannot bind {}: {err}", self.0.port),
+                Err(_) => {
+                    tries += 1;
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }
+        }
+    }
 }
 
 impl Member for Fake {
@@ -92,17 +114,10 @@ impl Member for Fake {
             return true;
         }
         self.set_state(ServiceState::Starting);
-        // The listener of an aborted server is dropped a moment later.
-        let mut tries = 0;
-        let listener = loop {
-            match std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, self.0.port)) {
-                Ok(listener) => break listener,
-                Err(err) if tries == 50 => panic!("cannot bind {}: {err}", self.0.port),
-                Err(_) => {
-                    tries += 1;
-                    tokio::time::sleep(Duration::from_millis(20)).await;
-                }
-            }
+        let reserved = self.0.reserved.lock().unwrap().take();
+        let listener = match reserved {
+            Some(listener) => listener,
+            None => self.bind_again().await,
         };
         listener.set_nonblocking(true).unwrap();
         let listener = TcpListener::from_std(listener).unwrap();
@@ -115,6 +130,9 @@ impl Member for Fake {
     }
 
     async fn stop(&self) {
+        self.0.stops.fetch_add(1, Ordering::SeqCst);
+        let delay = self.0.behaviour.stop_delay_ms.load(Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(u64::from(delay))).await;
         self.halt_server();
         self.set_state(ServiceState::Stopped);
     }
@@ -163,9 +181,8 @@ impl Factory for Arc<Fakes> {
         instance: u8,
         _taken: HashSet<u16>,
     ) -> anyhow::Result<Fake> {
-        let port = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?
-            .local_addr()?
-            .port();
+        let reserved = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let port = reserved.local_addr()?.port();
         let name = format!("{}-{instance}", pool.slot.php_group());
         let (status, _) = watch::channel(snapshot(&name, port, ServiceState::Stopped));
         let fake = Fake(Arc::new(FakeInner {
@@ -174,7 +191,9 @@ impl Factory for Arc<Fakes> {
             behaviour: Arc::clone(&self.behaviour),
             status,
             server: Mutex::new(None),
+            reserved: Mutex::new(Some(reserved)),
             starts: AtomicU32::new(0),
+            stops: AtomicU32::new(0),
         }));
         self.created.lock().unwrap().push(fake.clone());
         Ok(fake)
@@ -248,7 +267,7 @@ async fn started(
         .behaviour
         .dispatcher_port
         .store(dispatcher.port(), Ordering::SeqCst);
-    dispatcher.settle(Duration::from_secs(2)).await;
+    dispatcher.settle(Duration::from_secs(5)).await;
     (fakes, dispatcher)
 }
 
@@ -260,6 +279,39 @@ async fn burst(port: u16, kind: &'static str, n: usize) -> Vec<String> {
         answers.push(task.await.unwrap());
     }
     answers
+}
+
+/// Polls `done` until it holds; fails after five seconds.
+async fn eventually(what: &str, done: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !done() {
+        assert!(Instant::now() < deadline, "never happened: {what}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Three requests, each sent once the one before has its member, so that
+/// all three members run.
+async fn serve_on_three(fakes: &Fakes, dispatcher: &Dispatcher<Arc<Fakes>>) {
+    let port = dispatcher.port();
+    let mut requests = Vec::new();
+    for count in 1..=3 {
+        requests.push(tokio::spawn(request(port, "hello")));
+        eventually("each busy member brings one more", || {
+            dispatcher
+                .status()
+                .iter()
+                .filter(|status| status.busy)
+                .count()
+                == count
+        })
+        .await;
+    }
+    for request in requests {
+        request.await.unwrap();
+    }
+    assert_eq!(fakes.starts(), [1, 1, 1]);
+    assert_eq!(running(dispatcher), 3);
 }
 
 fn running(dispatcher: &Dispatcher<Arc<Fakes>>) -> usize {
@@ -315,17 +367,30 @@ async fn self_calls_succeed_up_to_max_minus_one() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn extra_members_stop_after_the_idle_timeout() {
-    let (fakes, dispatcher) = started(1, 3, 1, 200).await;
-    burst(dispatcher.port(), "hello", 3).await;
-    assert_eq!(fakes.starts(), [1, 1, 1]);
-    assert_eq!(running(&dispatcher), 3);
-    tokio::time::sleep(Duration::from_millis(3000)).await;
-    assert_eq!(running(&dispatcher), 1, "{:?}", dispatcher.status());
+    let (fakes, dispatcher) = started(1, 3, 1, 1000).await;
+    serve_on_three(&fakes, &dispatcher).await;
+    eventually("the idle extra members stopped", || {
+        running(&dispatcher) == 1
+    })
+    .await;
     assert_eq!(
         fakes.fake(1).state(),
         ServiceState::Running,
         "the lowest is kept"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn members_still_stopping_do_not_count_against_min() {
+    let (fakes, dispatcher) = started(1, 3, 1, 1000).await;
+    serve_on_three(&fakes, &dispatcher).await;
+    // Longer than the reaper's interval: its next round finds them stopping.
+    fakes.behaviour.stop_delay_ms.store(1500, Ordering::SeqCst);
+    eventually("the idle extra members stopped", || {
+        running(&dispatcher) == 1
+    })
+    .await;
+    assert_eq!(fakes.fake(1).0.stops.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -342,7 +407,7 @@ async fn new_settings_retire_a_member_after_its_connection() {
         "php84-1",
         "the request in flight completes"
     );
-    dispatcher.settle(Duration::from_secs(2)).await;
+    dispatcher.settle(Duration::from_secs(5)).await;
     assert_eq!(fakes.starts(), [2], "started again after the request");
     assert_eq!(request(port, "hello").await, "php84-1");
 }
@@ -355,15 +420,45 @@ async fn turning_xdebug_on_or_off_restarts_the_members() {
         "bin/pecl/xdebug/3.5.3-8.4-vs17/php_xdebug.dll",
     ));
     dispatcher.configure(on.clone()).await.unwrap();
-    dispatcher.settle(Duration::from_secs(2)).await;
+    dispatcher.settle(Duration::from_secs(5)).await;
     assert_eq!(fakes.starts(), [2], "restarted to load Xdebug");
     dispatcher.configure(on).await.unwrap();
-    dispatcher.settle(Duration::from_secs(2)).await;
+    dispatcher.settle(Duration::from_secs(5)).await;
     assert_eq!(fakes.starts(), [2], "the same settings restart nothing");
     dispatcher.configure(pool(1, 1, 300)).await.unwrap();
-    dispatcher.settle(Duration::from_secs(2)).await;
+    dispatcher.settle(Duration::from_secs(5)).await;
     assert_eq!(fakes.starts(), [3], "restarted without it");
     assert_eq!(request(dispatcher.port(), "hello").await, "php84-1");
+}
+
+// One thread, so the member's restart waits until the test awaits.
+#[tokio::test]
+async fn a_late_running_notice_does_not_end_a_restart_early() {
+    let (fakes, dispatcher) = started(1, 1, 300, 0).await;
+    let mut on = pool(1, 1, 300);
+    on.xdebug = Some(PathBuf::from(
+        "bin/pecl/xdebug/3.5.3-8.4-vs17/php_xdebug.dll",
+    ));
+    dispatcher.configure(on).await.unwrap();
+    // The notice of its first start, handled only now.
+    dispatcher.shared.on_state(1, ServiceState::Running);
+    dispatcher.settle(Duration::from_secs(5)).await;
+    assert_eq!(fakes.starts(), [2], "settled only once restarted");
+}
+
+#[tokio::test]
+async fn a_restart_due_after_a_start_is_waited_for() {
+    let (fakes, dispatcher) = started(1, 1, 300, 0).await;
+    // As if its Running notice had not been handled yet.
+    dispatcher.shared.lock().seats[0].starting = true;
+    let mut on = pool(1, 1, 300);
+    on.xdebug = Some(PathBuf::from(
+        "bin/pecl/xdebug/3.5.3-8.4-vs17/php_xdebug.dll",
+    ));
+    dispatcher.configure(on).await.unwrap();
+    dispatcher.shared.on_state(1, ServiceState::Running);
+    dispatcher.settle(Duration::from_secs(5)).await;
+    assert_eq!(fakes.starts(), [2], "settled only once restarted");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -376,7 +471,7 @@ async fn a_member_is_replaced_after_max_requests() {
     for _ in 0..7 {
         assert_eq!(request(dispatcher.port(), "hello").await, "php84-1");
     }
-    dispatcher.settle(Duration::from_secs(2)).await;
+    dispatcher.settle(Duration::from_secs(5)).await;
     assert_eq!(fakes.starts(), [3], "replaced after the 3rd and 6th");
 }
 
@@ -392,7 +487,10 @@ async fn lowering_max_retires_the_members_above_it() {
         answers.iter().all(|answer| answer.starts_with("php84-")),
         "{answers:?}"
     );
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    eventually("both members above max removed", || {
+        fakes.removed.lock().unwrap().len() == 2
+    })
+    .await;
     let mut removed = fakes.removed.lock().unwrap().clone();
     removed.sort();
     assert_eq!(removed, ["php84-2", "php84-3"]);
