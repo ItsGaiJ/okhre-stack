@@ -1130,7 +1130,8 @@ fn settle_timeout(spec: &ServiceSpec) -> Duration {
     if spec.init.is_some() {
         INIT_SETTLE_TIMEOUT
     } else {
-        SETTLE_TIMEOUT
+        spec.ready_timeout
+            .map_or(SETTLE_TIMEOUT, |ready| ready + Duration::from_secs(1))
     }
 }
 

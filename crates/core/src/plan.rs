@@ -32,6 +32,9 @@ pub const RUSTFS_ACCESS_KEY: &str = "rustfsadmin";
 pub const RUSTFS_SECRET_KEY: &str = "rustfsadmin";
 /// RustFS's readiness check: storage, IAM and locks are up.
 pub const RUSTFS_HEALTH: &str = "/health/ready";
+/// On a cold disk, with MySQL starting at the same time, RustFS was seen
+/// opening its port after 23 s and still not ready at 30 s.
+pub const RUSTFS_READY_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub fn php_member_name(slot: Slot, instance: u8) -> String {
     format!("{}-{instance}", slot.php_group())
@@ -190,7 +193,7 @@ pub fn service_spec(
                     path: RUSTFS_HEALTH.to_owned(),
                 },
                 held_ports: vec![s3, console],
-                ready_timeout: None,
+                ready_timeout: Some(RUSTFS_READY_TIMEOUT),
                 init: None,
                 group: None,
                 kind: ServiceKind::Rustfs,
@@ -782,6 +785,7 @@ console_port = 15091
         let ToolService { spec, .. } = &services[0];
         assert_eq!(spec.name, "rustfs");
         assert_eq!(spec.kind, ServiceKind::Rustfs);
+        assert_eq!(spec.ready_timeout, Some(RUSTFS_READY_TIMEOUT));
         assert_eq!(spec.args[0], "server");
         assert_eq!(
             forward_slashes(Path::new(&spec.args[1])),
