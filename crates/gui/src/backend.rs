@@ -24,7 +24,7 @@ use tokio::sync::mpsc;
 
 use crate::form::{self, FormData};
 use crate::notices::{self, Facts, RolledBack};
-use crate::state::{GroupView, State, without_stamp};
+use crate::state::{GroupView, State};
 use crate::view::{Connection, NoticeView, TaskView, Ui, tool_title};
 use crate::{databases, sites, versions};
 
@@ -381,7 +381,7 @@ impl Backend {
                 self.push_agent_view();
             }
             Event::LogLine { service, line } => {
-                self.state.push_line(&service, line);
+                self.state.push_line(&service, &line);
                 self.push_log();
             }
             Event::EventsDropped { .. } => {
@@ -1620,8 +1620,7 @@ impl Backend {
             match caller.call(call).await.and_then(parse::<LogLines>) {
                 Ok(tail) => {
                     for line in tail.lines {
-                        self.state
-                            .push_line(&service, without_stamp(&line).to_owned());
+                        self.state.push_line(&service, &line);
                     }
                 }
                 Err(err) => {

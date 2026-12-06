@@ -576,6 +576,19 @@ fn clock_text(rfc3339: &str) -> String {
     }
 }
 
+/// A log line's time on this computer's clock, `2026-12-05 14:03:05`; empty
+/// for a line without one.
+fn log_time(rfc3339: &str) -> String {
+    use ochre_platform::system::local_time;
+    match ochre_core::time::parse_rfc3339(rfc3339).and_then(local_time) {
+        Some(at) => format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+            at.year, at.month, at.day, at.hour, at.minute, at.second
+        ),
+        None => String::new(),
+    }
+}
+
 fn proc(view: &ProcView) -> ui::Proc {
     ui::Proc {
         name: view.name.as_str().into(),
@@ -670,6 +683,7 @@ fn log_row(row: &LogRow) -> ui::LogRow {
         LogKind::Status(state) => (true, *state, ""),
     };
     ui::LogRow {
+        time: log_time(&row.at).into(),
         tag: row.tag.as_str().into(),
         status,
         state: self::state(state),

@@ -97,6 +97,9 @@ pub struct LogRow {
     /// The pool member (`2` for `php84-2`) or process (`worker`) that wrote
     /// it, padded so the tags line up; empty for a single service.
     pub tag: String,
+    /// When the agent wrote the line or saw the state, RFC 3339 UTC; empty
+    /// for a line without one.
+    pub at: String,
     pub kind: LogKind,
 }
 
@@ -109,6 +112,7 @@ pub enum LogChange {
 #[derive(Debug, Clone)]
 struct LogEntry {
     service: String,
+    at: String,
     kind: LogKind,
 }
 
@@ -137,17 +141,17 @@ impl State {
     /// Takes a fresh `status.list` answer; members of the followed log that
     /// changed state meanwhile get a status line.
     pub fn replace_all(&mut self, services: Vec<ServiceStatus>) {
-        let changed: Vec<(String, ServiceState)> = services
+        let changed: Vec<ServiceStatus> = services
             .iter()
             .filter(|status| {
                 self.status_of(&status.service)
                     .is_some_and(|known| known.state != status.state)
             })
-            .map(|status| (status.service.clone(), status.state))
+            .cloned()
             .collect();
         self.services = services;
-        for (service, state) in changed {
-            self.log_status(&service, state);
+        for status in &changed {
+            self.log_status(status);
         }
     }
 
@@ -187,7 +191,7 @@ impl State {
             }
         };
         if changed {
-            self.log_status(&status.service, status.state);
+            self.log_status(&status);
         }
     }
 
@@ -276,15 +280,21 @@ impl State {
         u32::try_from(per_member.min(LOG_LINES)).unwrap_or(u32::MAX)
     }
 
-    pub fn push_line(&mut self, service: &str, line: String) {
+    /// Takes a line as the agent writes it, its time first.
+    pub fn push_line(&mut self, service: &str, line: &str) {
         if self.follows(service) {
-            self.push_entry(service, LogKind::Line(line));
+            let (at, text) = split_stamp(line);
+            self.push_entry(service, at.to_owned(), LogKind::Line(text.to_owned()));
         }
     }
 
-    fn log_status(&mut self, service: &str, state: ServiceState) {
-        if self.follows(service) {
-            self.push_entry(service, LogKind::Status(state));
+    fn log_status(&mut self, status: &ServiceStatus) {
+        if self.follows(&status.service) {
+            self.push_entry(
+                &status.service,
+                status.since.clone(),
+                LogKind::Status(status.state),
+            );
         }
     }
 
@@ -295,12 +305,13 @@ impl State {
             .is_some_and(|target| self.group_of(service) == target)
     }
 
-    fn push_entry(&mut self, service: &str, kind: LogKind) {
+    fn push_entry(&mut self, service: &str, at: String, kind: LogKind) {
         if self.log.entries.len() == LOG_ENTRIES {
             self.log.entries.pop_front();
         }
         let entry = LogEntry {
             service: service.to_owned(),
+            at,
             kind,
         };
         if !self.log.reset
@@ -329,6 +340,7 @@ impl State {
         };
         Some(LogRow {
             tag,
+            at: entry.at.clone(),
             kind: entry.kind.clone(),
         })
     }
@@ -521,12 +533,12 @@ fn group_key(status: &ServiceStatus) -> String {
     }
 }
 
-/// A log file line without the timestamp the agent writes before it, so
-/// history looks like the live lines, which carry none.
-pub fn without_stamp(line: &str) -> &str {
+/// A log line split into the time the agent writes before it and the rest;
+/// the time is empty when the line has none.
+fn split_stamp(line: &str) -> (&str, &str) {
     match line.split_once(' ') {
-        Some((stamp, rest)) if parse_rfc3339(stamp).is_some() => rest,
-        _ => line,
+        Some((stamp, rest)) if parse_rfc3339(stamp).is_some() => (stamp, rest),
+        _ => ("", line),
     }
 }
 
@@ -663,6 +675,7 @@ mod tests {
     fn line(tag: &str, text: &str) -> LogRow {
         LogRow {
             tag: tag.to_owned(),
+            at: String::new(),
             kind: LogKind::Line(text.to_owned()),
         }
     }
@@ -762,13 +775,26 @@ mod tests {
     }
 
     #[test]
-    fn history_lines_lose_the_agent_timestamp() {
+    fn lines_keep_the_agent_time_apart() {
         assert_eq!(
-            without_stamp("2026-12-01T14:00:42.216Z 2026/12/01 17:00:41 [error] x"),
-            "2026/12/01 17:00:41 [error] x"
+            split_stamp("2026-12-01T14:00:42.216Z 2026/12/01 17:00:41 [error] x"),
+            ("2026-12-01T14:00:42.216Z", "2026/12/01 17:00:41 [error] x")
         );
-        assert_eq!(without_stamp("no stamp here"), "no stamp here");
-        assert_eq!(without_stamp(""), "");
+        assert_eq!(split_stamp("no stamp here"), ("", "no stamp here"));
+        assert_eq!(split_stamp(""), ("", ""));
+
+        let mut state = sample();
+        state.select_log("nginx");
+        state.take_log_change();
+        state.push_line("nginx", "2026-12-01T14:00:42.216Z GET /");
+        let at = "2026-12-01T14:00:42.216Z".to_owned();
+        assert_eq!(
+            state.take_log_change(),
+            Some(LogChange::Append(vec![LogRow {
+                at,
+                ..line("", "GET /")
+            }]))
+        );
     }
 
     #[test]
@@ -789,12 +815,12 @@ mod tests {
         let mut state = sample();
         assert!(state.select_log("php84"));
         assert_eq!(state.log_members(), ["php84-1", "php84-2", "php84-3"]);
-        state.push_line("php84-1", "a".to_owned());
-        state.push_line("nginx", "not this one".to_owned());
-        state.push_line("php84-3", "b".to_owned());
+        state.push_line("php84-1", "a");
+        state.push_line("nginx", "not this one");
+        state.push_line("php84-3", "b");
         assert_eq!(reset_rows(&mut state), [line("1", "a"), line("3", "b")]);
 
-        state.push_line("php84-2", "c".to_owned());
+        state.push_line("php84-2", "c");
         assert_eq!(
             state.take_log_change(),
             Some(LogChange::Append(vec![line("2", "c")]))
@@ -830,8 +856,8 @@ mod tests {
         assert!(state.select_log("mysql-app/vite"));
         assert_eq!(state.log_filter(), Some("mysql-app/vite"));
         state.select_log("mysql-app/");
-        state.push_line("mysql-app/worker", "a".to_owned());
-        state.push_line("mysql-app/vite", "b".to_owned());
+        state.push_line("mysql-app/worker", "a");
+        state.push_line("mysql-app/vite", "b");
         assert_eq!(
             reset_rows(&mut state),
             [line("worker", "a"), line("  vite", "b")]
@@ -843,7 +869,7 @@ mod tests {
         let mut state = sample();
         state.select_log("nginx");
         assert_eq!(state.log_members(), ["nginx"]);
-        state.push_line("nginx", "GET /".to_owned());
+        state.push_line("nginx", "GET /");
         assert_eq!(reset_rows(&mut state), [line("", "GET /")]);
     }
 
@@ -851,15 +877,15 @@ mod tests {
     fn selecting_a_member_filters_the_pool_without_reloading() {
         let mut state = sample();
         state.select_log("php84");
-        state.push_line("php84-1", "a".to_owned());
-        state.push_line("php84-2", "b".to_owned());
+        state.push_line("php84-1", "a");
+        state.push_line("php84-2", "b");
 
         assert!(!state.select_log("php84-2"));
         assert_eq!(state.log_target(), Some("php84"));
         assert_eq!(state.log_filter(), Some("php84-2"));
         assert_eq!(reset_rows(&mut state), [line("2", "b")]);
 
-        state.push_line("php84-1", "hidden".to_owned());
+        state.push_line("php84-1", "hidden");
         assert_eq!(state.take_log_change(), None);
 
         assert!(!state.select_log("php84"));
@@ -886,6 +912,7 @@ mod tests {
         ]);
         let status_row = |tag: &str, state| LogRow {
             tag: tag.to_owned(),
+            at: "2026-12-01T10:00:00Z".to_owned(),
             kind: LogKind::Status(state),
         };
         assert_eq!(
@@ -903,7 +930,7 @@ mod tests {
         state.select_log("php84");
         assert_eq!(state.history_lines(), 166);
         for i in 0..LOG_ENTRIES + 5 {
-            state.push_line("php84-1", format!("line {i}"));
+            state.push_line("php84-1", &format!("line {i}"));
         }
         let rows = reset_rows(&mut state);
         assert_eq!(rows.len(), LOG_ENTRIES);
@@ -950,8 +977,8 @@ mod tests {
         assert_eq!(state.log_target(), Some("shop/"));
         assert_eq!(state.log_filter(), Some("shop/schedule"));
         assert_eq!(state.log_members(), ["shop/queue", "shop/schedule"]);
-        state.push_line("shop/schedule", "ran".into());
-        state.push_line("shop/queue", "hidden by the filter".into());
+        state.push_line("shop/schedule", "ran");
+        state.push_line("shop/queue", "hidden by the filter");
         let Some(LogChange::Reset(rows)) = state.take_log_change() else {
             panic!("no reset");
         };

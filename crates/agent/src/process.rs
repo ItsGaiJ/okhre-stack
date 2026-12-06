@@ -128,7 +128,8 @@ async fn pump_lines(stream: impl AsyncRead + Unpin, log: mpsc::Sender<String>) {
 }
 
 /// Starts the task that appends a service's output lines to its log file,
-/// each prefixed with an RFC 3339 timestamp, and broadcasts them as events.
+/// each prefixed with an RFC 3339 timestamp, and broadcasts them as events
+/// as written, so live lines carry their time like the history does.
 pub fn start_log_writer(
     service: String,
     path: PathBuf,
@@ -148,15 +149,16 @@ pub fn start_log_writer(
             }
         };
         while let Some(line) = rx.recv().await {
-            if let Some(file) = file.as_mut() {
-                let stamped = format!("{} {line}\n", rfc3339(SystemTime::now()));
-                if let Err(err) = file.write_all(stamped.as_bytes()) {
-                    tracing::warn!(%service, %err, "cannot write service log");
-                }
+            let mut stamped = format!("{} {line}\n", rfc3339(SystemTime::now()));
+            if let Some(file) = file.as_mut()
+                && let Err(err) = file.write_all(stamped.as_bytes())
+            {
+                tracing::warn!(%service, %err, "cannot write service log");
             }
+            stamped.pop();
             let _ = events.send(Event::LogLine {
                 service: service.clone(),
-                line,
+                line: stamped,
             });
         }
     });

@@ -50,6 +50,13 @@ export component LogView inherits Rectangle {
             alignment: start;
             for row in root.rows: HorizontalLayout {
                 spacing: 8px;
+                if row.time != "": Text {
+                    text: row.time;
+                    horizontal-stretch: 0;
+                    color: Theme.muted;
+                    font-family: Theme.font-mono;
+                    font-size: Theme.font-log;
+                }
                 if row.tag != "": Text {
                     text: row.tag;
                     min-width: 14px;

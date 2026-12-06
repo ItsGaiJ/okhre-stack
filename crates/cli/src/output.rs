@@ -970,6 +970,22 @@ fn local_stamp(rfc3339: &str) -> String {
         )
 }
 
+/// A log line with the agent's UTC time first, shown on the local clock:
+/// `2026-12-06 14:03:05 GET /`. A line without that time is left as it is.
+pub fn log_line(line: &str) -> String {
+    match line.split_once(' ') {
+        Some((stamp, rest)) if ochre_core::time::parse_rfc3339(stamp).is_some() => {
+            format!("{} {rest}", local_stamp(stamp))
+        }
+        _ => line.to_owned(),
+    }
+}
+
+/// Now on the local clock, for the lines the CLI adds to a followed log.
+pub fn now_stamp() -> String {
+    local_stamp(&ochre_core::time::rfc3339(std::time::SystemTime::now()))
+}
+
 /// The agent counts schedules from 0; people, from 1.
 fn schedule_number(index: &str) -> String {
     index
@@ -1617,6 +1633,18 @@ mod tests {
             describe(&error),
             "'Shop' cannot be a database name: use a-z, 0-9 and _"
         );
+    }
+
+    #[test]
+    fn log_lines_show_their_time_on_the_local_clock() {
+        let shown = log_line("2026-12-06T12:09:00.684Z tick 12:09:00");
+        let (date, rest) = shown.split_once(' ').expect("a date");
+        let (time, text) = rest.split_once(' ').expect("a time");
+        assert_eq!((date.len(), time.len()), (10, 8));
+        assert!(date.starts_with("2026-12-0"));
+        assert_eq!(text, "tick 12:09:00");
+        assert_eq!(log_line("no time here"), "no time here");
+        assert_eq!(now_stamp().len(), 19);
     }
 
     #[test]

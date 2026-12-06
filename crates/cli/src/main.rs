@@ -340,7 +340,7 @@ async fn logs(service: String, lines: u32, follow: bool, json: bool) -> Result<E
     } else {
         let tail: LogLines = parse(value)?;
         for line in tail.lines {
-            println!("{line}");
+            println!("{}", output::log_line(&line));
         }
     }
     if !follow {
@@ -367,7 +367,7 @@ async fn logs(service: String, lines: u32, follow: bool, json: bool) -> Result<E
                         .to_line()
                     );
                 } else {
-                    println!("{line}");
+                    println!("{}", output::log_line(&line));
                 }
             }
             Some(Event::LogWarning {
@@ -384,11 +384,18 @@ async fn logs(service: String, lines: u32, follow: bool, json: bool) -> Result<E
                         .to_line()
                     );
                 } else {
-                    println!("[ochre] {}", output::describe_warning(&warning));
+                    println!(
+                        "{} [ochre] {}",
+                        output::now_stamp(),
+                        output::describe_warning(&warning)
+                    );
                 }
             }
             Some(Event::EventsDropped { count }) => {
-                eprintln!("[ochre] {count} log events were skipped: this console reads too slowly");
+                eprintln!(
+                    "{} [ochre] {count} log events were skipped: this console reads too slowly",
+                    output::now_stamp()
+                );
             }
             Some(_) => {}
         }

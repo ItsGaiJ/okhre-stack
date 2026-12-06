@@ -1052,6 +1052,8 @@ pub struct Rescanned {
 #[serde(tag = "event", content = "params", rename_all = "snake_case")]
 pub enum Event {
     StatusChanged(ServiceStatus),
+    /// `line` as in the log file: the agent's RFC 3339 UTC time, a space,
+    /// then the output line. `logs.tail` lines have the same shape.
     LogLine {
         service: String,
         line: String,

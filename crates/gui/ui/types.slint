@@ -86,6 +86,8 @@ export struct Summary {
 
 // One line of the followed log, or a state the service entered meanwhile.
 export struct LogRow {
+    // When it was written, on this computer's clock; empty if the line has no time.
+    time: string,
     // The pool member or process that wrote it; empty for a single service.
     tag: string,
     status: bool,
