@@ -3,8 +3,8 @@
 A native, open-source local development environment for Windows (PHP, Composer, nginx,
 MySQL, Redis, Mailpit, RustFS), written in Rust with a Slint GUI.
 
-Status: **Phase 3** in progress (a site's processes and schedules, and Composer, are
-done; the PATH shim, `.ochre.toml`, `ochre doctor`, the tray and autostart are next).
+Status: **Phase 3** in progress (a site's processes and schedules, Composer and the
+PATH shim are done; `.ochre.toml`, `ochre doctor`, the tray and autostart are next).
 Phases 0 (technical spikes), 1 (downloads, projects, local domains with HTTPS) and 2
 (the PHP dispatcher, MySQL, Redis, Mailpit, RustFS, Xdebug) are done. Not ready for
 others to use yet.
@@ -31,6 +31,8 @@ What works today:
 - Composer (`ochre composer install`): slot `2` follows the current 2.x and `2.2` the
   LTS, side by side. Each phar is checked against its SHA-256 and its signature by
   Composer's release key, through Windows' own cryptography.
+- `php` and `composer` in terminals that follow each project's PHP version (`ochre shim
+  on`): one entry first in your own Path, which `ochre shim off` takes out again.
 - MySQL (`ochre mysql install 8.4`): every release, checked against MySQL's own GPG
   signature, its data folder set up at the first start, and a copy of
   the data made before every update so a rollback puts it back. `ochre db create shop`
@@ -90,6 +92,7 @@ ochre project add D:\work\shop
 D:\ochre-dev\
   bin\nginx\1.30.8\        installed by `ochre nginx install` (or an nginx.org zip unpacked by hand)
   bin\php\8.4.29\          installed by `ochre php install` (or a php.net zip, x64 NTS, unpacked by hand)
+  bin\shim\               php.exe and composer.exe, copied there by the agent at each start
   etc\app.toml
   etc\projects\shop.toml  written by `ochre project add`
   certs\ca\               Ochre's local CA, made for the first project with tls = true
@@ -111,6 +114,12 @@ idle = 300                # seconds before an extra process stops
 max_requests = 0          # requests before a process is replaced; 0: never
 hold = false              # true: `ochre php update` leaves 8.4 alone
 run = false               # true: runs even when no enabled project uses it
+
+[php]
+default = "8.4"           # optional; PHP for `php` outside projects. Default: the newest installed
+
+[composer]
+default = "2"             # optional; the Composer slot `composer` runs. Default: 2, else 2.2
 ```
 
 With an enabled project and no nginx installed, `ochre status`
@@ -261,6 +270,40 @@ version with the newest installed PHP, so a PHP version must be installed first.
 (2.11 to 2.12). `2.2` gets only critical security fixes, until 2026-12-31, and says so.
 Composer is not a service: it only runs when you call it.
 
+## Terminals
+
+```powershell
+ochre shim on          # then open a new terminal
+php -v                 # in a project's folder: that project's PHP
+ochre which php        # which PHP, and why
+ochre shim off
+```
+
+`ochre shim on` puts `<root>\bin\shim` first in your own Path (`HKCU\Environment`,
+no administrator needed) and tells Windows the environment changed. Terminals opened
+after that find Ochre's `php.exe` and `composer.exe` there; terminals already open keep
+their old Path. `ochre shim off` takes out that one entry and leaves the rest of the
+value, and its type, as it was; when the entry was all there was, the value goes too.
+Nothing else in the environment changes.
+
+`php` looks for its version from the current folder up, nearest folder first: a
+project at that folder (its `php`), then `.ochre.toml`'s `[project] php`, then
+`.php-version` (its first line: `8.4`, or `8.4.28` for 8.4). Outside them it takes
+`[php] default` in `etc\app.toml` (`ochre php default 8.4`), else the newest installed
+version. It runs with the version's `php.ini` and `conf.d`, as the sites do. `composer`
+runs the same way on that PHP, with `[composer] default` (slot `2` when not set), or
+the other installed slot when that one needs a newer PHP. Arguments, input, output,
+Ctrl+C and the exit code pass through.
+
+Windows reads the machine's Path before yours, so a `php` or `composer` there (from
+another stack, or a Composer setup) is found first. `ochre shim status` and Settings
+name it; taking that folder out of the machine's Path needs an administrator (Windows:
+*Edit the system environment variables*). The shim adds about 15 ms to `php -v` and 40
+ms to `composer --version`.
+
+A project's processes and schedules find the shim first in their Path too, whether or
+not it is on.
+
 ## MySQL
 
 ```powershell
@@ -380,6 +423,9 @@ cargo build --workspace
 | `ochre db env <name> [--mysql 8.4]` | Prints how to connect to that database: host, port, database, user, password and URL. |
 | `ochre db open <name> [--with heidisql\|dbeaver\|tableplus]` | Opens the database in HeidiSQL or DBeaver, connected; TablePlus has no way to be told, so it only starts. |
 | `ochre composer list \| available \| install [2\|2.2] [--file <phar>] \| update \| rollback \| remove` | The same for Composer; see [Composer](#composer). `--file` takes a `composer.phar` from getcomposer.org and the `.sig` next to it, else the one published for that version. |
+| `ochre shim on \| off \| status [--json]` | Puts `<root>\bin\shim` first in your Path, takes it out, or says whether it is there and first; see [Terminals](#terminals). |
+| `ochre php default [<8.4> \| --clear] [--json]` | The PHP version `php` runs outside projects (`[php] default` in `etc\app.toml`); without either, shows it. Removing that version clears it. |
+| `ochre which php \| composer [--json]` | What `php` or `composer` runs in the current folder, and why. Works without the agent. |
 | `ochre redis \| mailpit \| rustfs list \| available \| install [--file <zip>] \| update \| rollback \| remove` | The same for Redis (slots `8.12`), Mailpit and RustFS, from their GitHub releases; see [Redis, Mailpit and RustFS](#redis-mailpit-and-rustfs). |
 | `ochre redis \| mailpit \| rustfs env [<slot>]` | Prints how to connect to it (host, port and URL; RustFS's endpoint, keys and region); Redis takes a slot when more than one is installed. |
 | `ochre service on \| off <name>` | `mysql-8.4`, `redis-8.12`, `mailpit`, `rustfs` or `php84` (`mysql` or `redis` alone when one version is installed): starts it now and with the agent, or stops it and keeps it stopped. Sets `run` in `etc\app.toml`. |
@@ -458,6 +504,10 @@ service on | off`), their ports, and a … menu:
 A PHP pool shows how many processes are busy and how many requests wait. A service that
 cannot start because another program holds its port names that program.
 
+Settings › *Use Ochre's PHP in terminals* does what `ochre shim on` and `off` do, and
+says when a `php` or `composer` in the machine's Path comes first. *PHP outside sites*
+is `ochre php default`.
+
 Settings › Advanced › *Install from a file* adds *Install from a file* next to *Back* in
 the list of versions on offer (`--file`): a Windows file dialog opening in Downloads. When MySQL's servers
 refuse the download, the notice offers it with *Open the download page*, whatever the
@@ -471,7 +521,8 @@ The window's own settings
 (language, appearance, navigation, list or cards, advanced options) are kept per Windows user in
 `%APPDATA%\Ochre Stack\gui.toml`; Settings › *Reset window settings* or `ochre gui reset`
 puts them back to the defaults and deletes the file. Outside the root folder, Ochre writes only that file,
-the hosts file's block and its CA in the current user's certificate store.
+the hosts file's block, its CA in the current user's certificate store, and its one entry
+in your Path while the shim is on.
 
 ## Development
 
@@ -516,6 +567,7 @@ releases a new LTS line or ends one; new patches need no change.
 | `core` | Config, ports, templates, state machine; no OS code. |
 | `platform` | All Win32 code: job object, pipe security, process launch. |
 | `helper` | Reserved for elevated one-off tasks. |
+| `shim` | `ochre-shim.exe`, copied as `php.exe` and `composer.exe` into `bin\shim`. |
 
 ## Licence
 
