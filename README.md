@@ -1,12 +1,13 @@
 # Ochre Stack
 
-A native, open-source local development environment for Windows (PHP, nginx, MySQL,
-Redis, Mailpit, RustFS), written in Rust with a Slint GUI.
+A native, open-source local development environment for Windows (PHP, Composer, nginx,
+MySQL, Redis, Mailpit, RustFS), written in Rust with a Slint GUI.
 
-Status: **Phase 2** in progress (the FastCGI dispatcher for PHP, the framework the
-other services run in, MySQL, Redis, Mailpit, RustFS, Xdebug and their pages in the
-window are done). Phases 0 (technical spikes) and 1 (downloads, projects, local domains
-with HTTPS) are done. Not ready for others to use yet.
+Status: **Phase 3** in progress (a site's processes and schedules, and Composer, are
+done; the PATH shim, `.ochre.toml`, `ochre doctor`, the tray and autostart are next).
+Phases 0 (technical spikes), 1 (downloads, projects, local domains with HTTPS) and 2
+(the PHP dispatcher, MySQL, Redis, Mailpit, RustFS, Xdebug) are done. Not ready for
+others to use yet.
 
 What works today:
 
@@ -27,6 +28,9 @@ What works today:
 - Xdebug per PHP version (`ochre php xdebug 8.4 on`): php.net's build for that version is
   downloaded once, and the version's `php-cgi` processes restart with it once their
   current request ends. Off by default; off unloads it and keeps the download for next time.
+- Composer (`ochre composer install`): slot `2` follows the current 2.x and `2.2` the
+  LTS, side by side. Each phar is checked against its SHA-256 and its signature by
+  Composer's release key, through Windows' own cryptography.
 - MySQL (`ochre mysql install 8.4`): every release, checked against MySQL's own GPG
   signature, its data folder set up at the first start, and a copy of
   the data made before every update so a rollback puts it back. `ochre db create shop`
@@ -56,8 +60,8 @@ What works today:
     pages;
   - a Logs page that follows nginx, a whole PHP pool or a project's processes and
     schedules, with each line's date and time and the process that wrote it;
-  - a Versions page to install, update, roll back and remove PHP, nginx, MySQL, Redis,
-    Mailpit and RustFS. It also sets a PHP version's processes, *Allow without a site*
+  - a Versions page to install, update, roll back and remove PHP, Composer, nginx, MySQL,
+    Redis, Mailpit and RustFS. It also sets a PHP version's processes, *Allow without a site*
     and Xdebug, and chooses the nginx that serves every site;
   - a button to start the agent.
 
@@ -242,6 +246,21 @@ To remove every trace: `ochre hosts clear` (removes the block), `ochre tls untru
 (removes every CA Ochre made from the store, and works without the agent), `ochre gui
 reset` (removes the window's settings), then delete the root folder.
 
+## Composer
+
+```powershell
+ochre composer install       # slot 2: the newest 2.x
+ochre composer install 2.2   # the LTS, for PHP older than 7.2.5
+```
+
+Composer comes from `getcomposer.org`: each `composer.phar` is checked against the
+SHA-256 published beside it and its `.sig`, signed by Composer's *Tags* key, which is
+built into Ochre. It goes to `bin\composer\<version>\composer.phar`. Ochre reads its
+version with the newest installed PHP, so a PHP version must be installed first. Slot
+`2` is the only slot written as a major alone: its update can move to a new minor
+(2.11 to 2.12). `2.2` gets only critical security fixes, until 2026-12-31, and says so.
+Composer is not a service: it only runs when you call it.
+
 ## MySQL
 
 ```powershell
@@ -360,10 +379,11 @@ cargo build --workspace
 | `ochre db list \| create \| drop [--mysql 8.4] <name>` | A MySQL version's databases (the only installed one when `--mysql` is left out). Names are `a-z`, `0-9` and `_`. `drop` asks for the name to be typed. MySQL must be running. |
 | `ochre db env <name> [--mysql 8.4]` | Prints how to connect to that database: host, port, database, user, password and URL. |
 | `ochre db open <name> [--with heidisql\|dbeaver\|tableplus]` | Opens the database in HeidiSQL or DBeaver, connected; TablePlus has no way to be told, so it only starts. |
+| `ochre composer list \| available \| install [2\|2.2] [--file <phar>] \| update \| rollback \| remove` | The same for Composer; see [Composer](#composer). `--file` takes a `composer.phar` from getcomposer.org and the `.sig` next to it, else the one published for that version. |
 | `ochre redis \| mailpit \| rustfs list \| available \| install [--file <zip>] \| update \| rollback \| remove` | The same for Redis (slots `8.12`), Mailpit and RustFS, from their GitHub releases; see [Redis, Mailpit and RustFS](#redis-mailpit-and-rustfs). |
 | `ochre redis \| mailpit \| rustfs env [<slot>]` | Prints how to connect to it (host, port and URL; RustFS's endpoint, keys and region); Redis takes a slot when more than one is installed. |
 | `ochre service on \| off <name>` | `mysql-8.4`, `redis-8.12`, `mailpit`, `rustfs` or `php84` (`mysql` or `redis` alone when one version is installed): starts it now and with the agent, or stops it and keeps it stopped. Sets `run` in `etc\app.toml`. |
-| `ochre rescan [--json]` | Registers builds copied into `bin\php\` or `bin\nginx\` by hand. |
+| `ochre rescan [--json]` | Registers builds copied into `bin\php\`, `bin\nginx\` or another tool's `bin` folder by hand. |
 | `ochre gui` | Opens the window, or brings the open one to the front. |
 | `ochre gui reset` | Deletes the window's settings (`%APPDATA%\Ochre Stack\gui.toml`); the window opens with the defaults. Works without the agent. |
 
