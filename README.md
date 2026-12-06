@@ -49,13 +49,13 @@ What works today:
   - an overview of what runs and which sites answer;
   - a Sites page to add, edit, switch on and off, open and remove projects;
   - a Commands page to add, edit, start, stop and remove each site's processes (a queue
-    worker, `npm run dev`);
+    worker, `npm run dev`) and its schedules (`php artisan schedule:run` every minute);
   - a Services page to switch services on and off and restart them, as a list or as
     cards, split into *Running* and *Off*, with a log panel under the list. It also holds
     how to connect to each service, MySQL's databases, and Mailpit's and RustFS's web
     pages;
-  - a Logs page that follows nginx, a whole PHP pool or a project's processes, with each
-    line tagged by its process;
+  - a Logs page that follows nginx, a whole PHP pool or a project's processes and
+    schedules, with each line's date and time and the process that wrote it;
   - a Versions page to install, update, roll back and remove PHP, nginx, MySQL, Redis,
     Mailpit and RustFS. It also sets a PHP version's processes, *Allow without a site*
     and Xdebug, and chooses the nginx that serves every site;
@@ -184,6 +184,35 @@ Windows has no gentle stop, so a queue worker stopped in the middle of a job los
 attempt. Disabling or removing the project stops its processes, and enabling it starts
 those with `autostart`.
 
+### Schedules
+
+A project can also run commands at set times, like cron. For Laravel, one line runs its
+scheduler every minute:
+
+```toml
+[[schedule]]
+cron = "* * * * *"
+cmd  = "php artisan schedule:run"
+```
+
+`cron` has five fields in this computer's local time: minute, hour, day of month, month
+and day of week (0 or 7 is Sunday). Each is a number, a range (`1-5`), a step (`*/10`,
+`0-30/5`), a list (`1,15`) or `*`; names (`mon`) and `@daily` are not read. When both
+day fields are set, either one matching is enough, as in cron. The agent checks the
+lines of every enabled project at the start of each minute and runs the due ones like a
+process that is not restarted: through `cmd.exe` in the project folder, with the
+project's PHP version first on the Path. A run still going when its line is due again is
+skipped, with a `schedule_skipped` line in the log. Runs missed while the agent was off
+or the computer slept are not caught up. When the clocks go back an hour, a line due in
+the repeated hour runs once; when they go forward, a line due in the skipped hour does
+not run that day.
+
+Each run writes a start line, its output and its exit code with how long it took to
+`logs\projects\<id>\schedule.log`, the log `ochre logs <id>/schedule` follows; a process
+cannot be named `schedule`. Commands a run leaves running in the background keep running
+until they end. The last run of each line shows in `ochre project schedule list` and the
+window until the agent restarts.
+
 ## Domains and HTTPS
 
 A project's domains reach it once they are in the hosts file. The agent never touches
@@ -306,12 +335,16 @@ cargo build --workspace
 | `ochre project process add <id> <name> --cmd "…" [--autostart] [--restart on-failure\|always\|never] [--cwd DIR] [--env NAME=VALUE]...` | Adds a process to a project; see [Processes](#processes). |
 | `ochre project process remove <id> <name>` | Stops a process and removes it from the project. |
 | `ochre project process list <id> [--json]` | A project's processes with their state, autostart, restart and command. |
+| `ochre project schedule add <id> "<cron>" --cmd "…"` | Adds a schedule to a project; see [Schedules](#schedules). |
+| `ochre project schedule remove <id> <n>` | Removes the schedule numbered `n` in `schedule list`. |
+| `ochre project schedule list <id> [--json]` | A project's schedules with their number, line, last run (local time), exit code (`running` during a run) and command. |
+| `ochre project schedule run <id> <n>` | Runs a schedule now, due or not; its output goes to `<id>/schedule`. |
 | `ochre hosts status [--json]` | Which projects' domains are missing from the hosts file, and which entries are left over. |
 | `ochre hosts sync \| clear` | Writes the domains into the hosts file, or removes Ochre's block; asks for admin rights. |
 | `ochre tls status [--json]` | Where the CA is and whether Windows trusts it. |
 | `ochre tls trust \| untrust` | Trusts Ochre's CA for the current Windows user, or removes it; Windows asks to confirm. |
 | `ochre tls import-mkcert [--replace]` | Uses mkcert's CA instead of Ochre's own. |
-| `ochre logs <service> [-n 100] [-f] [--json]` | Last lines of a service's log; `-f` keeps following. nginx's log includes its `error.log` and `access.log` lines. |
+| `ochre logs <service> [-n 100] [-f] [--json]` | Last lines of a service's log, each with its date and time on this computer's clock; `-f` keeps following. nginx's log includes its `error.log` and `access.log` lines. |
 | `ochre php list [--json]` | Installed PHP versions: active patch, other patches, previous, used by, processes (`1-8`), Xdebug (its version, or `off`); `(always on)` when `run` is set. |
 | `ochre php set <8.4> [--min N] [--max N] [--idle SECONDS] [--run \| --no-run] [--json]` | Changes a version's `php-cgi` processes in `etc\app.toml` (comments kept) and applies them at once, without a restart. `--run` keeps the version running with no project. |
 | `ochre php xdebug <8.4> on \| off [--unverified] [--json]` | Loads Xdebug into a PHP version or removes it; the version's processes restart once their current request ends. The first `on` downloads the newest Xdebug php.net built for that version into `bin\pecl\xdebug\`, which needs `--unverified`: php.net publishes no checksum for it. A request starts debugging with the `XDEBUG_TRIGGER` cookie, GET or POST value, while your editor listens on 127.0.0.1:9003. |
@@ -366,6 +399,14 @@ page shows how many of a site's processes run and opens the Commands page; the o
 counts them, and a failing one shows under *Need attention*. Processes are not services:
 the Services page does not list them. The Logs page follows them together or one at a
 time.
+
+A site's schedules are listed under its processes: what the line means (*Every minute*,
+*Every day at 02:30*, *Custom*), the last run with its exit code, the line and the
+command, *Run now*, the log and a … menu with *Edit* and *Remove*. *Add a schedule* (at
+the top, or in the + menu by a site) asks for the site, when (every minute, every hour
+at a minute, every day at a time, every week on a day at a time, or a custom cron line)
+and the command. The schedule log shows on the Logs page under *Schedules*, beside the
+site's processes.
 
 The Versions page has a section per tool:
 
