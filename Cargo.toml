@@ -48,6 +48,8 @@ windows = { version = "0.62", features = [
     "Win32_System_Diagnostics_ToolHelp",
     # SystemTimeToTzSpecificLocalTime: schedules run on the local clock.
     "Win32_System_Time",
+    # SendMessageTimeoutW: terminals opened after `ochre shim on` get the new Path.
+    "Win32_UI_WindowsAndMessaging",
 ] }
 # Software renderer only: it needs no GPU driver, so it runs on any machine,
 # including VMs and Remote Desktop.

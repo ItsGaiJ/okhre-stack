@@ -20,6 +20,7 @@ pub mod process;
 pub mod project;
 pub mod provider;
 pub mod service;
+pub mod shim;
 pub mod slots;
 pub mod time;
 pub mod version;

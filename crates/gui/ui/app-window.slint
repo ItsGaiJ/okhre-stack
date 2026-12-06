@@ -2,7 +2,7 @@
 
 import { Theme, Appearance } from "theme.slint";
 import { Texts } from "texts.slint";
-import { Group, Conn, Notice, Tone, SvcState, Member, Summary, LogRow, Site, SiteState, SiteForm, DomainRow, FormErrors, SlotRow, SlotSection, Offer, Task, Ask, Panel, Idle } from "types.slint";
+import { Group, Conn, Notice, Tone, SvcState, Member, Summary, LogRow, Site, SiteState, SiteForm, DomainRow, FormErrors, SlotRow, SlotSection, Offer, Task, Ask, Panel, Idle, Terminals } from "types.slint";
 import { Button, Dot, Icons, IconButton, NavItem, TopTab, WindowButtons } from "controls.slint";
 import { Overview } from "overview.slint";
 import { Sites } from "sites.slint";
@@ -110,6 +110,9 @@ export component AppWindow inherits Window {
     callback install-file(string, string);
     // Versions › Allow without a site.
     callback allow-php(string, bool);
+    // Settings › Terminals.
+    callback set-shim(bool);
+    callback set-php-default(string);
     callback xdebug(string, bool, bool);
     callback save-pool(string, string, string, string);
     callback set-run(string, string, bool);
@@ -133,6 +136,7 @@ export component AppWindow inherits Window {
     in-out property <bool> advanced;
     in-out property <bool> maintenance;
     in-out property <bool> install-from-file;
+    in property <Terminals> terminals;
     in-out property <bool> rail-wanted;
     property <Appearance> appearance: Theme.appearance;
     property <Notice> shown-notice: root.notice.code != "" ? root.notice : root.connection == Conn.connected ? root.status-notice : { code: "", first: "", second: "", action: "", target: "" };
@@ -815,8 +819,15 @@ export component AppWindow inherits Window {
                 build: root.build;
                 agent-version: root.agent-version;
                 connection: root.connection;
+                terminals: root.terminals;
                 language-selected(index) => {
                     root.language-selected(index);
+                }
+                set-shim(on) => {
+                    root.set-shim(on);
+                }
+                set-php-default(slot) => {
+                    root.set-php-default(slot);
                 }
                 ask(question) => {
                     root.ask = question;

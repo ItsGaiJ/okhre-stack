@@ -19,6 +19,7 @@ mod schedules;
 mod server;
 mod service;
 mod setup;
+mod shim;
 mod signature;
 mod state;
 mod supervisor;
@@ -125,6 +126,9 @@ async fn run(layout: Layout) -> anyhow::Result<()> {
     // A Phase 0 state file has no slots: the rescan rebuilds them from bin/.
     let store = SlotStore::new(loaded.slots.unwrap_or_default(), state.clone());
     installer::clean_up(&layout, &store);
+    if let Err(err) = shim::install(&layout) {
+        tracing::warn!("{err:#}");
+    }
     let rescanned = installer::rescan(&layout, spawner, &store).await;
 
     let entries = projects::load(&layout).await?;

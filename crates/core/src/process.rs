@@ -103,8 +103,10 @@ pub fn exit_input(restart: Restart, code: Option<i32>) -> Input {
     }
 }
 
-/// The service that runs `def` in `shell`. The project's PHP version goes
-/// first on `PATH` (the agent's own `path`), with Ochre's php.ini.
+/// The service that runs `def` in `shell`. `bin/shim` goes first on `PATH`
+/// (the agent's own `path`), so `php` and `composer` follow the project,
+/// then the project's PHP version folder (`php-cgi`, `phpize`), with
+/// Ochre's php.ini.
 pub fn process_spec(
     layout: &Layout,
     slots: &Slots,
@@ -113,6 +115,7 @@ pub fn process_spec(
     shell: &Path,
     path: Option<&str>,
 ) -> ServiceSpec {
+    let mut first = vec![layout.shim_dir().to_string_lossy().into_owned()];
     let mut env = Vec::new();
     if let Some(slot) = project.php
         && let Some(folder) = slots.active_folder(SlotKey {
@@ -121,12 +124,7 @@ pub fn process_spec(
         })
     {
         let php_dir = layout.bin_dir(Tool::Php).join(folder);
-        let php_dir = php_dir.to_string_lossy();
-        let path = match path {
-            Some(path) if !path.is_empty() => format!("{php_dir};{path}"),
-            _ => php_dir.into_owned(),
-        };
-        env.push(("PATH".to_owned(), path));
+        first.push(php_dir.to_string_lossy().into_owned());
         env.push((
             "PHPRC".to_owned(),
             layout.php_etc_dir(slot).to_string_lossy().into_owned(),
@@ -136,6 +134,11 @@ pub fn process_spec(
             layout.php_conf_d(slot).to_string_lossy().into_owned(),
         ));
     }
+    let mut entries = first.join(";");
+    if let Some(path) = path.filter(|path| !path.is_empty()) {
+        entries = format!("{entries};{path}");
+    }
+    env.insert(0, ("PATH".to_owned(), entries));
     env.extend(def.env.iter().cloned());
     let folder = if def.cwd.is_empty() {
         project.path.clone()
@@ -243,11 +246,18 @@ mod tests {
         assert_eq!(spec.restart, Some(Restart::Always));
         let env: Vec<&str> = spec.env.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(env, ["PATH", "PHPRC", "PHP_INI_SCAN_DIR", "NODE_ENV"]);
-        assert_eq!(spec.env[0].1, r"D:\ochre\bin\php\8.4.14;C:\bin");
+        assert_eq!(
+            spec.env[0].1,
+            r"D:\ochre\bin\shim;D:\ochre\bin\php\8.4.14;C:\bin"
+        );
 
         let mut static_site = project.clone();
         static_site.php = None;
         let spec = process_spec(&layout, &slots, &static_site, &def, shell, None);
-        assert_eq!(spec.env, def.env);
+        assert_eq!(
+            spec.env[0],
+            ("PATH".to_owned(), r"D:\ochre\bin\shim".to_owned())
+        );
+        assert_eq!(spec.env[1..], def.env);
     }
 }

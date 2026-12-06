@@ -41,7 +41,7 @@ use crate::process::Spawner;
 use crate::signature::{FileCheck, Signature, SignatureError, Signed, StreamCheck, TrustedKey};
 use crate::state::{StateSender, StateUpdate};
 use crate::supervisor::Supervisor;
-use crate::{composer, mysql, ports, setup};
+use crate::{composer, mysql, ports, setup, shim};
 
 /// A fresh build's first run can wait while Windows scans it.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -1008,14 +1008,24 @@ impl Installer {
             .into());
         }
         let running = self.used(key).await;
-        let pinned =
-            key.tool == Tool::Nginx && self.supervisor.config().await.nginx.slot == Some(key.slot);
+        let config = self.supervisor.config().await;
+        let pinned = key.tool == Tool::Nginx && config.nginx.slot == Some(key.slot);
+        let php_default = key.tool == Tool::Php && config.php_default == Some(key.slot);
         let removed = self.store.change(|slots| slots.remove(key))?;
         // Left in app.toml, the key would name a slot that no longer exists.
         if pinned {
             match self.write_nginx_slot(None).await {
                 Ok(()) => tracing::info!(slot = %key.slot, "cleared [nginx] slot"),
                 Err(err) => tracing::warn!(slot = %key, "cannot clear [nginx] slot: {err:#}"),
+            }
+        }
+        if php_default {
+            match self
+                .edit_config(|text| config::with_php_default(text, None))
+                .await
+            {
+                Ok(()) => tracing::info!(slot = %key.slot, "cleared [php] default"),
+                Err(err) => tracing::warn!(slot = %key, "cannot clear [php] default: {err:#}"),
             }
         }
         // An nginx that runs without projects is stopped first: its folder
@@ -1109,6 +1119,43 @@ impl Installer {
     async fn write_nginx_slot(&self, slot: Option<Slot>) -> anyhow::Result<()> {
         self.edit_config(|text| config::with_nginx_slot(text, slot))
             .await
+    }
+
+    /// `shim.status`.
+    pub async fn shim_status(&self) -> anyhow::Result<proto::ShimInfo> {
+        let layout = self.layout.clone();
+        let php_default = self.supervisor.config().await.php_default;
+        blocking(move || shim::status(&layout, php_default)).await
+    }
+
+    /// `shim.set`: the shim in the user's `Path`, or out of it.
+    pub async fn shim_set(&self, on: bool) -> anyhow::Result<proto::ShimInfo> {
+        let layout = self.layout.clone();
+        blocking(move || shim::set(&layout, on)).await?;
+        self.shim_status().await
+    }
+
+    /// `php.set_default`: `[php] default`, an installed version, or None.
+    pub async fn set_php_default(
+        &self,
+        params: proto::PhpSetDefault,
+    ) -> anyhow::Result<proto::PhpDefault> {
+        let _busy = self.busy.lock().await;
+        let slot = match params.slot.as_deref() {
+            Some(text) => {
+                let key = parse_key(proto::Tool::Php, text)?;
+                if self.store.snapshot().active_folder(key).is_none() {
+                    return Err(SlotError::SlotNotFound { key }.into());
+                }
+                Some(key.slot)
+            }
+            None => None,
+        };
+        self.edit_config(|text| config::with_php_default(text, slot))
+            .await?;
+        let slot = slot.map(|slot| slot.to_string());
+        tracing::info!(slot = slot.as_deref().unwrap_or("-"), "php_default_set");
+        Ok(proto::PhpDefault { slot })
     }
 
     /// `php.set_pool`: writes the settings into `[php."X.Y"]` and applies

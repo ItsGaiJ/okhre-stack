@@ -12,10 +12,12 @@ pub mod console;
 pub mod crypto;
 #[cfg(windows)]
 pub mod dialog;
+#[cfg(windows)]
+pub mod env;
 pub mod gui_settings;
 #[cfg(windows)]
 pub mod launch;
-#[cfg(windows)]
+#[cfg(all(windows, feature = "pipe"))]
 pub mod pipe;
 #[cfg(windows)]
 pub mod ports;

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { Theme, Appearance } from "theme.slint";
-import { Button, Segmented, Switch } from "controls.slint";
-import { Ask, Conn } from "types.slint";
+import { Button, Segmented, SegmentBar, SegmentItem, Switch } from "controls.slint";
+import { Ask, Conn, Terminals } from "types.slint";
+import { Texts } from "texts.slint";
 
 component SettingRow inherits HorizontalLayout {
     in property <string> label;
@@ -57,8 +58,11 @@ export component Settings inherits VerticalLayout {
     in property <string> build;
     in property <string> agent-version;
     in property <Conn> connection;
+    in property <Terminals> terminals;
     callback language-selected(int);
     callback ask(Ask);
+    callback set-shim(bool);
+    callback set-php-default(string);
 
     padding: 12px;
     spacing: 10px;
@@ -108,6 +112,78 @@ export component Settings inherits VerticalLayout {
             text: @tr("Reset window settings");
             clicked => {
                 root.ask({ code: "reset_settings", first: "", tool: "", target: "" });
+            }
+        }
+    }
+
+    if root.connection == Conn.connected && root.terminals.known: VerticalLayout {
+        spacing: 10px;
+        Divider { }
+
+        Text {
+            text: @tr("Terminals");
+            color: Theme.text;
+            font-weight: 600;
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            VerticalLayout {
+                alignment: center;
+                Switch {
+                    checked: root.terminals.on;
+                    label: @tr("Use Ochre's PHP in terminals");
+                    toggled => {
+                        if !root.terminals.busy && (root.terminals.on || root.terminals.ready) {
+                            root.set-shim(!root.terminals.on);
+                        }
+                    }
+                }
+            }
+
+            Text {
+                text: @tr("Use Ochre's PHP in terminals");
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+        }
+
+        Text {
+            text: Texts.shim-note(root.terminals);
+            color: root.terminals.shadowed != "" || !root.terminals.ready ? Theme.warn : Theme.muted;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+
+        SettingRow {
+            label: @tr("PHP outside sites");
+            label-width: 140px;
+            if root.terminals.php-slots.length > 0: SegmentBar {
+                SegmentItem {
+                    text: @tr("Newest");
+                    active: root.terminals.php-default == "";
+                    clicked => {
+                        if !root.terminals.busy && root.terminals.php-default != "" {
+                            root.set-php-default("");
+                        }
+                    }
+                }
+
+                for slot in root.terminals.php-slots: SegmentItem {
+                    text: slot;
+                    active: root.terminals.php-default == slot;
+                    clicked => {
+                        if !root.terminals.busy && root.terminals.php-default != slot {
+                            root.set-php-default(slot);
+                        }
+                    }
+                }
+            }
+            if root.terminals.php-slots.length == 0: Text {
+                text: @tr("No PHP version is installed.");
+                color: Theme.muted;
+                vertical-alignment: center;
             }
         }
     }

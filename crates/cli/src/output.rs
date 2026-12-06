@@ -8,9 +8,9 @@ use ochre_core::connection::Detail;
 use ochre_core::database::DbClient;
 use ochre_core::hosts::exit;
 use ochre_proto::{
-    Available, Databases, DbChanged, ErrorBody, ErrorCode, HostsStatus, NginxSelected,
+    Available, Databases, DbChanged, ErrorBody, ErrorCode, HostsStatus, NginxSelected, PhpDefault,
     PoolSettings, ProcessRecord, ProjectInfo, ProjectState, Rescanned, RestartPolicy,
-    ScheduleRecord, ScheduleStatus, ServiceState, ServiceStatus, SlotInstalled, SlotList,
+    ScheduleRecord, ScheduleStatus, ServiceState, ServiceStatus, ShimInfo, SlotInstalled, SlotList,
     SlotRemoved, SlotRolledBack, SlotUpdated, TlsImported, TlsStatus, Tool, Warning, WarningCode,
     XdebugSet,
 };
@@ -1232,6 +1232,51 @@ pub fn nginx_selected(result: &NginxSelected) -> String {
             result.slot
         ),
         None => format!("nginx {} now serves every project.\n", result.slot),
+    }
+}
+
+/// `ochre shim on | off | status`.
+pub fn shim_info(info: &ShimInfo) -> String {
+    let mut text = if info.first {
+        format!(
+            "On: {} is first in your Path. Terminals opened from now on run Ochre's php and composer; those already open keep their old Path.\n",
+            info.folder
+        )
+    } else if info.on {
+        format!(
+            "On, but not first: {} is in your Path after other folders. `ochre shim on` puts it first.\n",
+            info.folder
+        )
+    } else {
+        format!(
+            "Off: {} is not in your Path. `ochre shim on` puts it there.\n",
+            info.folder
+        )
+    };
+    for shadow in &info.shadowed {
+        text.push_str(&format!(
+            "warning: terminals find {} before Ochre's {}: the machine's Path comes before yours. To use Ochre's, take that folder out of the machine's Path (Windows: \"Edit the system environment variables\", needs an administrator).\n",
+            shadow.path, shadow.name
+        ));
+    }
+    if !info.ready {
+        text.push_str(&format!(
+            "warning: php.exe and composer.exe are missing from {}: restart the agent to copy them there.\n",
+            info.folder
+        ));
+    }
+    text
+}
+
+/// `ochre php default`.
+pub fn php_default(answer: &PhpDefault, changed: bool) -> String {
+    match (&answer.slot, changed) {
+        (Some(slot), true) => format!("PHP {slot} now runs outside projects.\n"),
+        (Some(slot), false) => format!("PHP {slot} runs outside projects.\n"),
+        (None, true) => {
+            "No default any more: the newest installed PHP runs outside projects.\n".to_owned()
+        }
+        (None, false) => "No default: the newest installed PHP runs outside projects.\n".to_owned(),
     }
 }
 

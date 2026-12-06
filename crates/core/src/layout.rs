@@ -86,6 +86,11 @@ impl Layout {
         self.root.join("bin").join(tool.name())
     }
 
+    /// `bin/shim`: `php.exe` and `composer.exe`, copies of `ochre-shim.exe`.
+    pub fn shim_dir(&self) -> PathBuf {
+        self.root.join("bin").join("shim")
+    }
+
     /// A service's data: `data/mysql/8.4/`, or `data/mailpit/` for a tool
     /// that runs one slot at a time. Never touched by an install or update.
     pub fn data_dir(&self, key: SlotKey) -> PathBuf {

@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use ochre_core::connection::Detail;
-use ochre_proto::{ProjectState, ServiceState, Tool};
+use ochre_proto::{ProjectState, ServiceState, ShimInfo, Tool};
 use slint::{Model, ModelRc, SharedString, VecModel};
 
 use crate::backend::{agent_notice, warning_notice};
@@ -101,6 +101,15 @@ pub fn tool_name(tool: Tool) -> &'static str {
     }
 }
 
+/// Settings › Terminals.
+pub struct TerminalsView {
+    /// None until the agent answered.
+    pub info: Option<ShimInfo>,
+    pub busy: bool,
+    /// Installed PHP versions, newest first.
+    pub php_slots: Vec<String>,
+}
+
 #[derive(Clone)]
 pub struct Ui(slint::Weak<ui::AppWindow>);
 
@@ -191,6 +200,28 @@ impl Ui {
             if !same {
                 window.set_idle_services(ModelRc::from(Rc::new(VecModel::from(rows))));
             }
+        });
+    }
+
+    pub fn terminals(&self, view: TerminalsView) {
+        self.apply(move |window| {
+            let info = view.info.unwrap_or_default();
+            window.set_terminals(ui::Terminals {
+                known: !info.folder.is_empty(),
+                on: info.on,
+                first: info.first,
+                busy: view.busy,
+                ready: info.ready,
+                folder: info.folder.as_str().into(),
+                shadowed: info
+                    .shadowed
+                    .first()
+                    .map(|shadow| shadow.path.as_str())
+                    .unwrap_or_default()
+                    .into(),
+                php_default: info.php_default.unwrap_or_default().into(),
+                php_slots: strings(view.php_slots),
+            });
         });
     }
 

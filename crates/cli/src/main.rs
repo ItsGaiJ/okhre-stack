@@ -9,6 +9,7 @@ mod hosts;
 mod output;
 mod projects;
 mod services;
+mod shim;
 mod slots;
 mod tls;
 
@@ -108,6 +109,17 @@ enum Command {
     /// Trust or untrust Ochre's local CA for HTTPS
     #[command(subcommand)]
     Tls(tls::TlsCommand),
+    /// Put Ochre's `php` and `composer` in your Path, so terminals follow each project
+    #[command(subcommand)]
+    Shim(shim::ShimCommand),
+    /// Show which PHP or Composer `php` or `composer` runs in this folder, and why
+    Which {
+        #[arg(value_enum)]
+        program: shim::Program,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Register the builds placed under bin/ by hand
     Rescan {
         /// Print the agent's raw result as JSON
@@ -275,6 +287,8 @@ async fn run(command: Command) -> Result<ExitCode, Failure> {
         Command::Mailpit(command) => services::run(ochre_proto::Tool::Mailpit, command).await,
         Command::Rustfs(command) => services::run(ochre_proto::Tool::Rustfs, command).await,
         Command::Composer(command) => slots::run(ochre_proto::Tool::Composer, command).await,
+        Command::Shim(command) => shim::run(command).await,
+        Command::Which { program, json } => shim::which(program, json).await,
         Command::Service(command) => services::switch(command).await,
         Command::Project(command) => projects::run(command).await,
         Command::Hosts(command) => hosts::run(command).await,

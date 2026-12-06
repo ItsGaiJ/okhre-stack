@@ -265,6 +265,25 @@ export struct Detail {
 // A small window over the page, by kind: connection (how to reach a service
 // or a database), databases (a MySQL version's), pool (a PHP version's
 // processes), remove_data (removing a version that keeps data).
+// Settings › Terminals: the PATH shim and the default PHP version.
+export struct Terminals {
+    // False until the agent answered `shim.status`.
+    known: bool,
+    on: bool,
+    first: bool,
+    // A change is on its way to the agent.
+    busy: bool,
+    // php.exe and composer.exe are in bin\shim.
+    ready: bool,
+    folder: string,
+    // A php or composer that terminals find first, from the machine's Path.
+    shadowed: string,
+    // "" when unset: the newest installed version is used.
+    php-default: string,
+    // Installed, newest first.
+    php-slots: [string],
+}
+
 export struct Panel {
     kind: string,
     title: string,

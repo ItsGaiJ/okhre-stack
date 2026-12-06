@@ -236,6 +236,14 @@ pub const DEFAULT_APP_TOML: &str = r#"# Ochre Stack settings. Every key is optio
 # http_port = 80          # falls back to 15080 when 80 is taken
 # https_port = 443        # falls back to 15443 when 443 is taken; used by projects with tls
 
+# [php]
+# default = "8.4"         # the version `php` runs in a terminal outside any project
+#                         # (`ochre shim on`); default: the highest installed
+
+# [composer]
+# default = "2"           # the slot `composer` uses, or 2.2 when the project's PHP
+#                         # is older than this slot needs
+
 # A section per PHP version, only to change its defaults:
 # [php."8.4"]
 # min = 1                 # php-cgi processes always running while the version runs
@@ -267,6 +275,10 @@ pub struct AppConfig {
     pub nginx: NginxConfig,
     /// Only the slots with a `[php."X.Y"]` section; see [`AppConfig::php_settings`].
     pub php: BTreeMap<Slot, PhpSettings>,
+    /// `[php] default`: the shim's version outside any project.
+    pub php_default: Option<Slot>,
+    /// `[composer] default`: the shim's Composer slot.
+    pub composer_default: Option<Slot>,
     pub mysql: BTreeMap<Slot, ServiceSettings>,
     pub redis: BTreeMap<Slot, ServiceSettings>,
     pub mailpit: ServiceSettings,
@@ -388,7 +400,9 @@ struct RawConfig {
     #[serde(default)]
     nginx: NginxConfig,
     #[serde(default)]
-    php: BTreeMap<String, RawPhpSettings>,
+    php: RawPhp,
+    #[serde(default)]
+    composer: Option<RawComposer>,
     #[serde(default)]
     mysql: BTreeMap<String, RawService>,
     #[serde(default)]
@@ -438,6 +452,52 @@ struct RawRustfs {
     console_port: Option<u16>,
     #[serde(default)]
     hold: bool,
+}
+
+/// `[php]`: `default`, and a table per version.
+#[derive(Default)]
+struct RawPhp {
+    default: Option<String>,
+    versions: BTreeMap<String, RawPhpSettings>,
+}
+
+impl<'de> Deserialize<'de> for RawPhp {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = RawPhp;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("`default` and a table per PHP version")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<RawPhp, A::Error> {
+                let mut php = RawPhp::default();
+                while let Some(name) = map.next_key::<String>()? {
+                    if name == "default" {
+                        php.default = Some(map.next_value()?);
+                    } else {
+                        let settings = map.next_value()?;
+                        php.versions.insert(name, settings);
+                    }
+                }
+                Ok(php)
+            }
+        }
+
+        deserializer.deserialize_map(Visitor)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawComposer {
+    #[serde(default)]
+    default: Option<String>,
 }
 
 /// `instances` is Phase 1's fixed pool size: it still reads as `min = max`.
@@ -552,6 +612,34 @@ pub fn with_nginx_slot(text: &str, slot: Option<Slot>) -> Result<String, ConfigE
         .as_table_like_mut()
         .ok_or_else(|| ConfigError::invalid_at(&[key("nginx")], "nginx is not a table"))?;
     set_value(nginx, "slot", slot.to_string());
+    Ok(doc.to_string())
+}
+
+/// The text of `app.toml` with `[php] default` set, or removed for None.
+pub fn with_php_default(text: &str, slot: Option<Slot>) -> Result<String, ConfigError> {
+    parse_document(text)?;
+    let mut doc: DocumentMut = text.parse().map_err(|err: toml_edit::TomlError| {
+        ConfigError::new(ConfigReason::Syntax, err.to_string())
+    })?;
+    let Some(slot) = slot else {
+        if let Some(php) = doc.get_mut("php").and_then(Item::as_table_like_mut) {
+            php.remove("default");
+        }
+        // Setting the default may have made `[php]` explicit; without it,
+        // only the `[php."X.Y"]` headers should remain.
+        if let Some(php) = doc.get_mut("php").and_then(Item::as_table_mut)
+            && php.iter().all(|(_, item)| item.is_table())
+        {
+            php.set_implicit(true);
+        }
+        return Ok(doc.to_string());
+    };
+    let php = doc
+        .entry("php")
+        .or_insert_with(toml_edit::table)
+        .as_table_like_mut()
+        .ok_or_else(|| ConfigError::invalid_at(&[key("php")], "php is not a table"))?;
+    set_value(php, "default", slot.to_string());
     Ok(doc.to_string())
 }
 
@@ -777,8 +865,27 @@ impl AppConfig {
             ));
         }
 
+        let php_default = raw
+            .php
+            .default
+            .map(|text| {
+                Tool::Php
+                    .parse_slot(&text)
+                    .map_err(|err| at.invalid(&[key("php"), key("default")], format!("{err}")))
+            })
+            .transpose()?;
+        let composer_default = raw
+            .composer
+            .and_then(|composer| composer.default)
+            .map(|text| {
+                Tool::Composer
+                    .parse_slot(&text)
+                    .map_err(|err| at.invalid(&[key("composer"), key("default")], format!("{err}")))
+            })
+            .transpose()?;
+
         let mut php = BTreeMap::new();
-        for (name, raw) in raw.php {
+        for (name, raw) in raw.php.versions {
             let slot: Slot = name
                 .parse()
                 .map_err(|err| at.invalid(&[key("php"), key(&name)], format!("{err}")))?;
@@ -854,6 +961,8 @@ impl AppConfig {
         Ok(AppConfig {
             nginx: raw.nginx,
             php,
+            php_default,
+            composer_default,
             mysql,
             redis,
             mailpit,
@@ -1021,6 +1130,97 @@ mod tests {
         let err = with_php_pool(&text, slot("8.4"), too_many).unwrap_err();
         assert_eq!(err.reason, ConfigReason::InvalidValue);
         assert_eq!(err.key.as_deref(), Some("php.\"8.4\".min"));
+    }
+
+    #[test]
+    fn the_shim_defaults_sit_beside_the_version_sections() {
+        let text = "[php]
+default = \"8.4\"
+
+[php.\"8.4\"]
+max = 4
+
+[composer]
+default = \"2.2\"
+";
+        let config = AppConfig::parse(text).unwrap();
+        assert_eq!(config.php_default, Some(slot("8.4")));
+        assert_eq!(config.php_settings(slot("8.4")).max, 4);
+        assert_eq!(config.composer_default, Some(slot("2.2")));
+        let config = AppConfig::parse(
+            "[composer]
+default = \"2\"
+",
+        )
+        .unwrap();
+        assert_eq!(config.composer_default, Some(Slot::line(2)));
+        assert_eq!(AppConfig::parse("").unwrap().php_default, None);
+
+        for (bad, at) in [
+            (
+                "[php]
+default = \"8\"
+",
+                "php.default",
+            ),
+            (
+                "[php]
+default = 8.4
+",
+                "php.default",
+            ),
+            (
+                "[composer]
+default = \"two\"
+",
+                "composer.default",
+            ),
+        ] {
+            let err = AppConfig::parse(bad).unwrap_err();
+            assert_eq!(err.reason, ConfigReason::InvalidValue, "{bad}");
+            assert_eq!(err.key.as_deref(), Some(at), "{bad}");
+        }
+        let err = AppConfig::parse(
+            "[composer]
+slot = \"2\"
+",
+        )
+        .unwrap_err();
+        assert_eq!(err.reason, ConfigReason::UnknownKey);
+        let err = AppConfig::parse(
+            "[php]
+default = \"8.4\"
+[php.\"8.4\"]
+maxx = 4
+",
+        )
+        .unwrap_err();
+        assert_eq!(err.reason, ConfigReason::UnknownKey);
+        assert_eq!(err.key.as_deref(), Some("php.\"8.4\".maxx"));
+        assert_eq!(err.line, Some(4));
+    }
+
+    #[test]
+    fn the_php_default_is_written_and_removed() {
+        let text = with_php_default(DEFAULT_APP_TOML, Some(slot("8.5"))).unwrap();
+        assert!(text.contains("# default = \"8.4\""), "{text}");
+        assert_eq!(
+            AppConfig::parse(&text).unwrap().php_default,
+            Some(slot("8.5"))
+        );
+        let text = with_php_default(
+            "[php.\"8.4\"]
+max = 4
+",
+            Some(slot("8.4")),
+        )
+        .unwrap();
+        let config = AppConfig::parse(&text).unwrap();
+        assert_eq!(config.php_default, Some(slot("8.4")), "{text}");
+        assert_eq!(config.php_settings(slot("8.4")).max, 4);
+        let text = with_php_default(&text, None).unwrap();
+        assert_eq!(AppConfig::parse(&text).unwrap().php_default, None, "{text}");
+        assert_eq!(text, "[php.\"8.4\"]\nmax = 4\n");
     }
 
     #[test]

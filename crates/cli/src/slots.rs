@@ -104,6 +104,18 @@ pub enum PhpCommand {
         #[arg(long)]
         json: bool,
     },
+    /// The version `php` runs in a terminal outside any project (`ochre shim
+    /// on`): ochre php default 8.4; without a version, shows it
+    Default {
+        #[arg(conflicts_with = "clear")]
+        slot: Option<String>,
+        /// Remove the default: the newest installed version is used
+        #[arg(long)]
+        clear: bool,
+        /// Print the agent's raw result as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Turn Xdebug on or off for a version: ochre php xdebug 8.4 on
     Xdebug {
         slot: String,
@@ -148,6 +160,9 @@ pub async fn run_php(command: PhpCommand) -> Result<ExitCode, Failure> {
                 Ok(output::pool_set(&slot, &parse(value)?))
             })?;
             Ok(ExitCode::SUCCESS)
+        }
+        PhpCommand::Default { slot, clear, json } => {
+            crate::shim::php_default(slot, clear, json).await
         }
         PhpCommand::Xdebug {
             slot,
@@ -306,7 +321,7 @@ pub async fn rescan(json: bool) -> Result<ExitCode, Failure> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn show(
+pub fn show(
     json: bool,
     value: Value,
     text: impl FnOnce(Value) -> Result<String, Failure>,

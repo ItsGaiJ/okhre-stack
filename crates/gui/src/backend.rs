@@ -13,11 +13,12 @@ use ochre_core::layout::{Layout, agent_root};
 use ochre_proto::client::{Caller, Client, ClientError};
 use ochre_proto::{
     Available, Call, Databases, DbName, DbSlot, ErrorBody, ErrorCode, Event, Hello, HostsStatus,
-    LogLines, LogsTail, NginxSelected, NginxUse, PROTOCOL_VERSION, PhpSetPool, PhpXdebug,
-    PoolSettings, ProcessRecord, ProjectId, ProjectInfo, ProjectRecord, ProjectUpdate, Rescanned,
-    RestartPolicy, ScheduleRecord, ScheduleRun, ServiceSetRun, ServiceStatus, SlotInstall,
-    SlotInstalled, SlotList, SlotParams, SlotRemoved, SlotRolledBack, SlotUpdated, Subscribe,
-    Target, TlsStatus, Tool, ToolParams, Topic, Warning, WarningCode, XdebugSet,
+    LogLines, LogsTail, NginxSelected, NginxUse, PROTOCOL_VERSION, PhpSetDefault, PhpSetPool,
+    PhpXdebug, PoolSettings, ProcessRecord, ProjectId, ProjectInfo, ProjectRecord, ProjectUpdate,
+    Rescanned, RestartPolicy, ScheduleRecord, ScheduleRun, ServiceSetRun, ServiceStatus, ShimInfo,
+    ShimSet, SlotInstall, SlotInstalled, SlotList, SlotParams, SlotRemoved, SlotRolledBack,
+    SlotUpdated, Subscribe, Target, TlsStatus, Tool, ToolParams, Topic, Warning, WarningCode,
+    XdebugSet,
 };
 use serde_json::{Map, Value};
 use tokio::sync::mpsc;
@@ -25,7 +26,7 @@ use tokio::sync::mpsc;
 use crate::form::{self, FormData};
 use crate::notices::{self, Facts, RolledBack};
 use crate::state::{GroupView, State};
-use crate::view::{Connection, NoticeView, TaskView, Ui, tool_title};
+use crate::view::{Connection, NoticeView, TaskView, TerminalsView, Ui, tool_title};
 use crate::{databases, sites, versions};
 
 const AGENT_EXE: &str = "ochre-agent.exe";
@@ -190,6 +191,10 @@ pub enum UiCommand {
         slot: String,
         name: String,
     },
+    /// Settings › *Use Ochre's PHP in terminals*.
+    SetShim(bool),
+    /// Settings › PHP outside sites; "" for the newest.
+    SetPhpDefault(String),
     /// Work that ran off the loop and came back.
     Done(Done),
 }
@@ -219,6 +224,8 @@ pub enum Done {
     DatabasesChanged(String),
     /// The agent answered a run switch.
     RunSet(Tool, String),
+    /// The shim's state after a change; None when it could not be read.
+    Shim(Option<Box<ShimInfo>>),
 }
 
 pub fn spawn(ui: Ui) -> anyhow::Result<mpsc::UnboundedSender<UiCommand>> {
@@ -264,6 +271,9 @@ struct AgentView {
     /// Run switches the agent has not answered yet: they show as flipped,
     /// as the agent may first finish other work.
     switching: BTreeMap<(Tool, String), bool>,
+    shim: Option<ShimInfo>,
+    /// A shim or default PHP change the agent has not answered yet.
+    shim_busy: bool,
 }
 
 struct Backend {
@@ -754,6 +764,11 @@ impl Backend {
                 slot,
                 database,
             } => self.show_connection(tool, slot, &database),
+            UiCommand::SetShim(on) => self.change_shim(caller, Call::ShimSet(ShimSet { on })),
+            UiCommand::SetPhpDefault(slot) => {
+                let slot = (!slot.is_empty()).then_some(slot);
+                self.change_shim(caller, Call::PhpSetDefault(PhpSetDefault { slot }));
+            }
             UiCommand::OpenDatabases(slot) => {
                 self.ui
                     .open_databases(tool_title(Tool::Mysql, &slot), slot.clone());
@@ -891,7 +906,44 @@ impl Backend {
                 self.agent.switching.remove(&(tool, slot));
                 self.push_services();
             }
+            Done::Shim(info) => {
+                if let Some(info) = info {
+                    self.agent.shim = Some(*info);
+                }
+                self.agent.shim_busy = false;
+                self.push_terminals();
+            }
         }
+    }
+
+    /// Sends a change to the shim or the default PHP, then reads the shim's
+    /// state again; an error becomes a notice.
+    fn change_shim(&mut self, caller: &Caller, call: Call) {
+        self.agent.shim_busy = true;
+        self.push_terminals();
+        let caller = caller.clone();
+        let ui = self.ui.clone();
+        let back = self.back.clone();
+        tokio::spawn(async move {
+            if let Err(err) = caller.call(call).await {
+                ui.notice(notice(&err));
+            }
+            let info = caller
+                .call(Call::ShimStatus)
+                .await
+                .and_then(parse::<ShimInfo>)
+                .ok()
+                .map(Box::new);
+            let _ = back.send(UiCommand::Done(Done::Shim(info)));
+        });
+    }
+
+    fn push_terminals(&self) {
+        self.ui.terminals(TerminalsView {
+            info: self.agent.shim.clone(),
+            busy: self.agent.shim_busy,
+            php_slots: self.php_slots(),
+        });
     }
 
     /// Runs `call` without blocking events; an error becomes a notice, and
@@ -1492,7 +1544,17 @@ impl Backend {
                 Err(err) => self.ui.notice(notice(&err)),
             }
         }
+        // Removing the default PHP version clears it.
+        match caller
+            .call(Call::ShimStatus)
+            .await
+            .and_then(parse::<ShimInfo>)
+        {
+            Ok(info) => self.agent.shim = Some(info),
+            Err(err) => tracing::warn!("cannot read the shim's state: {err}"),
+        }
         self.push_slots();
+        self.push_terminals();
     }
 
     /// Installed PHP slots, newest first.

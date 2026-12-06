@@ -13,7 +13,12 @@ thiserror.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, optional = true }
+
+[features]
+default = ["pipe"]
+# The agent's named pipe; the PATH shim leaves it out, and tokio with it.
+pipe = ["dep:tokio"]
 
 # Only crate allowed to use unsafe. A crate [lints] table replaces the workspace one,
 # so the workspace lints are repeated here.

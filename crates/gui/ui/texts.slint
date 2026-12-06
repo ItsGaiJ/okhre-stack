@@ -2,7 +2,7 @@
 
 // The one place where agent codes become translated sentences.
 
-import { SvcState, Notice, Group, Member, Ask, Task, Panel, Proc, Sched } from "types.slint";
+import { SvcState, Notice, Group, Member, Ask, Task, Panel, Proc, Sched, Terminals } from "types.slint";
 
 export global Texts {
     public pure function ports(group: Group) -> string {
@@ -45,6 +45,23 @@ export global Texts {
             return @tr("No PHP version is installed.");
         }
         return @tr("{} is not installed.", title);
+    }
+
+    // Under Settings › Use Ochre's PHP in terminals.
+    public pure function shim-note(terminals: Terminals) -> string {
+        if !terminals.ready {
+            return @tr("php.exe and composer.exe are missing from {}: restart the agent to copy them.", terminals.folder);
+        }
+        if terminals.shadowed != "" {
+            return @tr("Terminals find {} first: the machine's Path comes before yours. Take that folder out of it to use Ochre's.", terminals.shadowed);
+        }
+        if terminals.on && !terminals.first {
+            return @tr("{} is in your Path, but after other folders. Turn this off and on to put it first.", terminals.folder);
+        }
+        if terminals.on {
+            return @tr("In terminals opened from now on, php and composer follow each site's PHP version. Terminals already open keep their Path.");
+        }
+        return @tr("Puts {} first in your Windows Path, so php and composer follow each site's PHP version. Off takes out only that entry.", terminals.folder);
     }
 
     public pure function install-title(tool: string) -> string {

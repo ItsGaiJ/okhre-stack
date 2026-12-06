@@ -4240,6 +4240,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ochre-shim"
+version = "0.0.1"
+dependencies = [
+ "ochre-core",
+ "ochre-platform",
+]
+
+[[package]]
 name = "oid-registry"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

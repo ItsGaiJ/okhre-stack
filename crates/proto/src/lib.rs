@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 /// Bumped by any breaking change to a message.
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 
 /// `\\.\pipe\ochre-agent-<SID>`: one agent per Windows user, so two users on
 /// one PC neither clash nor see each other's pipe.
@@ -63,6 +63,9 @@ pub enum Call {
     DbCreate(DbName),
     DbDrop(DbName),
     ScheduleRun(ScheduleRun),
+    ShimStatus,
+    ShimSet(ShimSet),
+    PhpSetDefault(PhpSetDefault),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -266,6 +269,21 @@ pub struct PathParams {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectId {
     pub id: String,
+}
+
+/// `shim.set`: puts `<root>\bin\shim` first in the user's `Path`, or
+/// takes it out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShimSet {
+    pub on: bool,
+}
+
+/// `php.set_default`: `[php] default` in app.toml, the shim's version
+/// outside any project; None removes it (the newest installed is used).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhpSetDefault {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<String>,
 }
 
 /// `schedule.run`: runs a project's schedule now, due or not.
@@ -559,6 +577,9 @@ impl Call {
             Call::DbCreate(_) => "db.create",
             Call::DbDrop(_) => "db.drop",
             Call::ScheduleRun(_) => "schedule.run",
+            Call::ShimStatus => "shim.status",
+            Call::ShimSet(_) => "shim.set",
+            Call::PhpSetDefault(_) => "php.set_default",
         }
     }
 
@@ -591,13 +612,16 @@ impl Call {
             Call::DbList(p) => serde_json::to_value(p),
             Call::DbCreate(p) | Call::DbDrop(p) => serde_json::to_value(p),
             Call::ScheduleRun(p) => serde_json::to_value(p),
+            Call::ShimSet(p) => serde_json::to_value(p),
+            Call::PhpSetDefault(p) => serde_json::to_value(p),
             Call::StatusList
             | Call::ConfigReload
             | Call::AgentShutdown
             | Call::SlotRescan
             | Call::ProjectList
             | Call::HostsStatus
-            | Call::TlsStatus => {
+            | Call::TlsStatus
+            | Call::ShimStatus => {
                 return json!({});
             }
         };
@@ -649,6 +673,9 @@ impl Call {
             "db.create" => Call::DbCreate(typed(params)?),
             "db.drop" => Call::DbDrop(typed(params)?),
             "schedule.run" => Call::ScheduleRun(typed(params)?),
+            "shim.status" => Call::ShimStatus,
+            "shim.set" => Call::ShimSet(typed(params)?),
+            "php.set_default" => Call::PhpSetDefault(typed(params)?),
             other => {
                 return Err(ErrorBody::new(ErrorCode::UnknownMethod).with("method", other));
             }
@@ -1027,6 +1054,42 @@ pub struct SlotRemoved {
     /// Downloaded folders that were deleted.
     pub deleted: Vec<String>,
     pub warnings: Vec<Warning>,
+}
+
+/// `shim.status` and `shim.set`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShimInfo {
+    /// `<root>\bin\shim` is in the user's `Path`.
+    pub on: bool,
+    /// It is the user's `Path`'s first entry.
+    pub first: bool,
+    /// `<root>\bin\shim`.
+    pub folder: String,
+    /// The agent's root, for `ochre which`.
+    pub root: String,
+    /// `php.exe` and `composer.exe` are in the folder.
+    pub ready: bool,
+    /// Programs a terminal finds before the shim's: the machine's `Path`
+    /// comes before the user's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shadowed: Vec<Shadow>,
+    /// `[php] default`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub php_default: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shadow {
+    /// `php` or `composer`.
+    pub name: String,
+    pub path: String,
+}
+
+/// `php.set_default`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhpDefault {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<String>,
 }
 
 /// `nginx.use`.
@@ -1957,6 +2020,40 @@ mod tests {
                 index: 1,
             }),
             r#"{"id":7,"method":"schedule.run","params":{"project":"shop","index":1}}"#,
+        );
+        round_trip(
+            Call::ShimStatus,
+            r#"{"id":7,"method":"shim.status","params":{}}"#,
+        );
+        round_trip(
+            Call::ShimSet(ShimSet { on: true }),
+            r#"{"id":7,"method":"shim.set","params":{"on":true}}"#,
+        );
+        round_trip(
+            Call::PhpSetDefault(PhpSetDefault {
+                slot: Some("8.4".into()),
+            }),
+            r#"{"id":7,"method":"php.set_default","params":{"slot":"8.4"}}"#,
+        );
+        round_trip(
+            Call::PhpSetDefault(PhpSetDefault { slot: None }),
+            r#"{"id":7,"method":"php.set_default","params":{}}"#,
+        );
+        assert_eq!(
+            serde_json::to_value(ShimInfo {
+                on: true,
+                first: false,
+                folder: "D:\\ochre-dev\\bin\\shim".into(),
+                root: "D:/ochre-dev".into(),
+                ready: true,
+                shadowed: vec![Shadow {
+                    name: "php".into(),
+                    path: "C:\\xampp\\php\\php.exe".into(),
+                }],
+                php_default: None,
+            })
+            .unwrap(),
+            json!({"on": true, "first": false, "folder": "D:\\ochre-dev\\bin\\shim", "root": "D:/ochre-dev", "ready": true, "shadowed": [{"name": "php", "path": "C:\\xampp\\php\\php.exe"}]})
         );
         let statuses = vec![
             ScheduleStatus::default(),

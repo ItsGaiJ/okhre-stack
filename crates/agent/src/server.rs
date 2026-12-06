@@ -267,6 +267,13 @@ impl Api {
             Call::NginxUse(params) => {
                 serde_json::to_value(self.installer.use_nginx(&params.slot).await?)
             }
+            Call::ShimStatus => serde_json::to_value(self.installer.shim_status().await?),
+            Call::ShimSet(params) => {
+                serde_json::to_value(self.installer.shim_set(params.on).await?)
+            }
+            Call::PhpSetDefault(params) => {
+                serde_json::to_value(self.installer.set_php_default(params).await?)
+            }
             Call::DbList(params) => serde_json::to_value(self.installer.db_list(params).await?),
             Call::DbCreate(params) => serde_json::to_value(self.installer.db_create(params).await?),
             Call::DbDrop(params) => serde_json::to_value(self.installer.db_drop(params).await?),
