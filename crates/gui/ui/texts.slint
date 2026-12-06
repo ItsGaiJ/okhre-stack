@@ -112,6 +112,9 @@ export global Texts {
         if tool == "rustfs" {
             return "RustFS (S3)";
         }
+        if tool == "composer" {
+            return "Composer";
+        }
         return tool;
     }
 
@@ -374,6 +377,9 @@ export global Texts {
         }
         if notice.code == "php_security_only" {
             return @tr("PHP {} only gets security fixes, until {}.", notice.first, notice.second);
+        }
+        if notice.code == "composer_security_only" {
+            return @tr("Composer {} only gets critical security fixes, until {}.", notice.first, notice.second);
         }
         if notice.code == "php_end_of_life" {
             return @tr("PHP {} gets no fixes any more (end of life since {}).", notice.first, notice.second);

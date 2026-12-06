@@ -72,6 +72,7 @@ pub fn tool_title(tool: Tool, version: &str) -> String {
         Tool::Redis => format!("Redis {version}"),
         Tool::Mailpit => format!("Mailpit {version}"),
         Tool::Rustfs => format!("RustFS {version}"),
+        Tool::Composer => format!("Composer {version}"),
     }
 }
 
@@ -84,6 +85,7 @@ pub fn tool_label(tool: Tool) -> &'static str {
         Tool::Redis => "Redis",
         Tool::Mailpit => "Mailpit",
         Tool::Rustfs => "RustFS (S3)",
+        Tool::Composer => "Composer",
     }
 }
 
@@ -95,6 +97,7 @@ pub fn tool_name(tool: Tool) -> &'static str {
         Tool::Redis => "redis",
         Tool::Mailpit => "mailpit",
         Tool::Rustfs => "rustfs",
+        Tool::Composer => "composer",
     }
 }
 

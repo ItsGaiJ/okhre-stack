@@ -126,6 +126,7 @@ fn parse_tags(body: &str, known: BTreeMap<Slot, Support>) -> Result<Catalog, Pro
             sha256: None,
             size: None,
             signed: true,
+            min_php: None,
         });
     }
     if artifacts.is_empty() {

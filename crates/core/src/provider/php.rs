@@ -80,6 +80,7 @@ fn parse_releases(text: &str) -> Result<Vec<Artifact>, ProviderError> {
                 size: None,
                 moved_to: None,
                 signed: false,
+                min_php: None,
             });
         }
     }
@@ -129,6 +130,7 @@ fn parse_archives(text: &str) -> Vec<Artifact> {
                 size: None,
                 moved_to: None,
                 signed: false,
+                min_php: None,
             })
         })
         .collect()

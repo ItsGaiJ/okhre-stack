@@ -310,6 +310,7 @@ fn tool(name: &str) -> Tool {
         "redis" => Tool::Redis,
         "mailpit" => Tool::Mailpit,
         "rustfs" => Tool::Rustfs,
+        "composer" => Tool::Composer,
         _ => Tool::Php,
     }
 }

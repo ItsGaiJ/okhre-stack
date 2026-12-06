@@ -401,6 +401,9 @@ msgstr "Redémarrez pour appliquer le nouveau réglage {}."
 msgid "PHP {} only gets security fixes, until {}."
 msgstr "PHP {} ne reçoit plus que des correctifs de sécurité, jusqu'au {}."
 
+msgid "Composer {} only gets critical security fixes, until {}."
+msgstr "Composer {} ne reçoit plus que des correctifs de sécurité critiques, jusqu'au {}."
+
 msgid "PHP {} gets no fixes any more (end of life since {})."
 msgstr "PHP {} ne reçoit plus aucun correctif (fin de vie depuis le {})."
 

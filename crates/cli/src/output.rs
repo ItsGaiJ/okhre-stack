@@ -40,6 +40,7 @@ fn tool_label(name: &str) -> &str {
         "redis" => "Redis",
         "mailpit" => "Mailpit",
         "rustfs" => "RustFS",
+        "composer" => "Composer",
         other => other,
     }
 }
@@ -52,6 +53,7 @@ pub fn tool_name(tool: Tool) -> &'static str {
         Tool::Redis => "Redis",
         Tool::Mailpit => "Mailpit",
         Tool::Rustfs => "RustFS",
+        Tool::Composer => "Composer",
     }
 }
 
@@ -64,16 +66,17 @@ pub fn tool_command(tool: Tool) -> &'static str {
         Tool::Redis => "redis",
         Tool::Mailpit => "mailpit",
         Tool::Rustfs => "rustfs",
+        Tool::Composer => "composer",
     }
 }
 
 /// A service's data folder under the root, and the name the user types to
 /// delete it: `data\mysql\8.4` and `8.4`, or `data\mailpit` and `mailpit`.
-/// None for PHP and nginx, which keep no data.
+/// None for PHP, nginx and Composer, which keep no data.
 pub fn data_folder(tool: Tool, slot: &str) -> Option<(String, String)> {
     let name = tool_command(tool);
     match tool {
-        Tool::Php | Tool::Nginx => None,
+        Tool::Php | Tool::Nginx | Tool::Composer => None,
         Tool::Mailpit | Tool::Rustfs => Some((format!("data\\{name}"), name.to_owned())),
         Tool::Mysql | Tool::Redis => Some((format!("data\\{name}\\{slot}"), slot.to_owned())),
     }
@@ -620,6 +623,11 @@ pub fn describe_warning(warning: &Warning) -> String {
     match warning.code {
         WarningCode::PhpSecurityOnly => format!(
             "PHP {} only gets security fixes, until {}",
+            param("slot"),
+            param("until")
+        ),
+        WarningCode::ComposerSecurityOnly => format!(
+            "Composer {} only gets critical security fixes, until {}",
             param("slot"),
             param("until")
         ),

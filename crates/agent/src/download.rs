@@ -17,6 +17,7 @@ pub const ALLOWED_HOSTS: &[&str] = &[
     "github.com",
     "release-assets.githubusercontent.com",
     "cdn.mysql.com",
+    "getcomposer.org",
 ];
 
 /// A download that stops sending data for this long fails.
@@ -439,6 +440,10 @@ mod tests {
             "https://cdn.mysql.com//Downloads/MySQL-8.4/mysql-8.4.13.1-winx64.zip"
         ));
         assert!(!allowed("https://www.mysql.com/"));
+        assert!(allowed(
+            "https://getcomposer.org/download/2.11.3/composer.phar"
+        ));
+        assert!(!allowed("https://composer.github.io/releases.pub"));
         assert!(!allowed(
             "https://dev.mysql.com/get/Downloads/MySQL-8.4/x.zip"
         ));

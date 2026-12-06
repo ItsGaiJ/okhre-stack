@@ -33,8 +33,9 @@ const HELPER_EXE: &str = "ochre-helper.exe";
 const RETRY: Duration = Duration::from_secs(2);
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 /// The Versions page's order.
-const TOOLS: [Tool; 6] = [
+const TOOLS: [Tool; 7] = [
     Tool::Php,
+    Tool::Composer,
     Tool::Nginx,
     Tool::Mysql,
     Tool::Redis,
@@ -1190,7 +1191,7 @@ impl Backend {
             Tool::Redis => connection::redis(port),
             Tool::Mailpit => connection::mailpit(port),
             Tool::Rustfs => connection::rustfs(port),
-            Tool::Php | Tool::Nginx => return,
+            Tool::Php | Tool::Nginx | Tool::Composer => return,
         };
         self.ui.show_connection(
             group.title.clone(),
@@ -1963,7 +1964,9 @@ pub fn warning_notice(warning: &Warning) -> NoticeView {
             param("port"),
             param("process"),
         ),
-        WarningCode::PhpSecurityOnly => (code_name(warning.code), param("slot"), param("until")),
+        WarningCode::PhpSecurityOnly | WarningCode::ComposerSecurityOnly => {
+            (code_name(warning.code), param("slot"), param("until"))
+        }
         WarningCode::PhpEndOfLife => (code_name(warning.code), param("slot"), param("since")),
         WarningCode::ManualFoldersKept => (code_name(warning.code), param("paths"), String::new()),
         WarningCode::SlotNotInstalled

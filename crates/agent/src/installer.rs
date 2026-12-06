@@ -15,6 +15,7 @@ use ochre_core::layout::Layout;
 use ochre_core::plan;
 use ochre_core::ports::{first_free, service_range, service_second_port};
 use ochre_core::project::Project;
+use ochre_core::provider::composer::{self as composer_pages, ComposerProvider};
 use ochre_core::provider::mailpit::MailpitProvider;
 use ochre_core::provider::mysql::{self as mysql_pages, MysqlProvider};
 use ochre_core::provider::nginx::NginxProvider;
@@ -40,7 +41,7 @@ use crate::process::Spawner;
 use crate::signature::{FileCheck, Signature, SignatureError, Signed, StreamCheck, TrustedKey};
 use crate::state::{StateSender, StateUpdate};
 use crate::supervisor::Supervisor;
-use crate::{mysql, ports, setup};
+use crate::{composer, mysql, ports, setup};
 
 /// A fresh build's first run can wait while Windows scans it.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -88,6 +89,7 @@ fn core_tool(tool: proto::Tool) -> Tool {
         proto::Tool::Redis => Tool::Redis,
         proto::Tool::Mailpit => Tool::Mailpit,
         proto::Tool::Rustfs => Tool::Rustfs,
+        proto::Tool::Composer => Tool::Composer,
     }
 }
 
@@ -99,6 +101,7 @@ fn wire_tool(tool: Tool) -> proto::Tool {
         Tool::Redis => proto::Tool::Redis,
         Tool::Mailpit => proto::Tool::Mailpit,
         Tool::Rustfs => proto::Tool::Rustfs,
+        Tool::Composer => proto::Tool::Composer,
     }
 }
 
@@ -110,28 +113,33 @@ fn provider(tool: Tool) -> &'static dyn Provider {
         Tool::Redis => &RedisProvider,
         Tool::Mailpit => &MailpitProvider,
         Tool::Rustfs => &RustfsProvider,
+        Tool::Composer => &ComposerProvider,
     }
 }
 
-/// `8.4` (the newest patch of the slot) or an exact `8.4.29`.
-fn parse_target(input: &str) -> Result<(Slot, Option<Version>), AgentError> {
+/// `8.4` (the newest patch of the slot) or an exact `8.4.29`; Composer's
+/// current line is `2`.
+fn parse_target(tool: Tool, input: &str) -> Result<(Slot, Option<Version>), AgentError> {
     let invalid = || AgentError::InvalidVersion {
         input: input.to_owned(),
     };
     if input.matches('.').count() >= 2 {
         let version: Version = input.parse().map_err(|_| invalid())?;
-        Ok((version.slot(), Some(version)))
+        Ok((tool.slot_of(version), Some(version)))
     } else {
-        Ok((input.parse().map_err(|_| invalid())?, None))
+        Ok((tool.parse_slot(input).map_err(|_| invalid())?, None))
     }
 }
 
 fn parse_key(tool: proto::Tool, slot: &str) -> Result<SlotKey, AgentError> {
+    let tool = core_tool(tool);
     Ok(SlotKey {
-        tool: core_tool(tool),
-        slot: slot.parse().map_err(|_| AgentError::InvalidVersion {
-            input: slot.to_owned(),
-        })?,
+        tool,
+        slot: tool
+            .parse_slot(slot)
+            .map_err(|_| AgentError::InvalidVersion {
+                input: slot.to_owned(),
+            })?,
     })
 }
 
@@ -149,7 +157,7 @@ fn projects_using(
         .filter(|project| match key.tool {
             Tool::Php => project.php == Some(key.slot),
             Tool::Nginx => plan::nginx_slot(config, slots) == Some(key.slot),
-            Tool::Mysql | Tool::Redis | Tool::Mailpit | Tool::Rustfs => false,
+            Tool::Mysql | Tool::Redis | Tool::Mailpit | Tool::Rustfs | Tool::Composer => false,
         })
         .map(|project| project.id.clone())
         .collect()
@@ -169,6 +177,7 @@ fn runs(config: &AppConfig, projects: &[Project], slots: &Slots, key: SlotKey) -
                 && plan::single_slot(config, slots, key.tool) == Some(key.slot)
         }
         Tool::Mysql | Tool::Redis => config.service(key.tool, key.slot).run,
+        Tool::Composer => false,
     }
 }
 
@@ -176,7 +185,7 @@ fn runs(config: &AppConfig, projects: &[Project], slots: &Slots, key: SlotKey) -
 fn held(config: &AppConfig, key: SlotKey) -> bool {
     match key.tool {
         Tool::Php => config.php_settings(key.slot).hold,
-        Tool::Nginx => false,
+        Tool::Nginx | Tool::Composer => false,
         _ => config.service(key.tool, key.slot).hold,
     }
 }
@@ -206,6 +215,16 @@ fn service_ports(config: &AppConfig) -> HashSet<u16> {
 
 fn support_warning(tool: Tool, slot: Slot, support: Option<&Support>) -> Option<Warning> {
     let support = support?;
+    if tool == Tool::Composer {
+        return match support {
+            Support::SecurityOnly { until } => Some(
+                Warning::new(WarningCode::ComposerSecurityOnly)
+                    .with("slot", slot.to_string())
+                    .with("until", until.as_str()),
+            ),
+            _ => None,
+        };
+    }
     if tool == Tool::Mysql {
         let code = match support {
             Support::Innovation => WarningCode::MysqlInnovation,
@@ -307,23 +326,47 @@ pub fn clean_up(layout: &Layout, store: &SlotStore) {
     }
 }
 
-/// Runs the provider's probes in `folder` and reads what build it holds.
+/// Runs the provider's probes in `folder` and reads what build it holds. A
+/// Composer folder's phar runs with `php`, an installed PHP.
 async fn identify(
     provider: &dyn Provider,
     folder: &Path,
     spawner: Spawner,
+    php: Option<&Path>,
 ) -> anyhow::Result<Identified> {
+    let probes: Vec<(std::path::PathBuf, Vec<String>, &Path)> = if provider.tool() == Tool::Composer
+    {
+        let phar = folder.join(composer_pages::PHAR);
+        if !phar.is_file() {
+            return Err(AgentError::BinaryNotFound {
+                path: phar.display().to_string(),
+            }
+            .into());
+        }
+        let php = php.ok_or(AgentError::ToolNotInstalled { tool: Tool::Php })?;
+        vec![(php.to_path_buf(), composer::probe_args(&phar), folder)]
+    } else {
+        provider
+            .probes()
+            .into_iter()
+            .map(|probe| {
+                let args = probe.args.iter().map(|arg| (*arg).to_owned()).collect();
+                (folder.join(probe.exe), args, folder)
+            })
+            .collect()
+    };
     let mut outputs = Vec::new();
-    for probe in provider.probes() {
-        let exe = folder.join(probe.exe);
+    for (exe, args, cwd) in probes {
         if !exe.is_file() {
             return Err(AgentError::BinaryNotFound {
                 path: exe.display().to_string(),
             }
             .into());
         }
-        let args: Vec<String> = probe.args.iter().map(|arg| (*arg).to_owned()).collect();
-        let mut command = spawner.command(&exe, &args, folder);
+        let mut command = spawner.command(&exe, &args, cwd);
+        if provider.tool() == Tool::Composer {
+            command.envs(composer::probe_env());
+        }
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
         let child = command
             .spawn()
@@ -413,7 +456,9 @@ async fn rescan_tool(
         if store.snapshot().knows_folder(tool, &folder) {
             continue;
         }
-        let registered = match identify(provider(tool), &bin.join(&folder), spawner).await {
+        let php = composer::probe_php(layout, &store.snapshot());
+        let found = identify(provider(tool), &bin.join(&folder), spawner, php.as_deref()).await;
+        let registered = match found {
             Ok(found) => {
                 let mut patch = Patch::manual(&folder, found.version);
                 patch.compiler = found.compiler;
@@ -572,7 +617,7 @@ impl Installer {
             .map(|artifact| {
                 let key = SlotKey {
                     tool: provider.tool(),
-                    slot: artifact.version.slot(),
+                    slot: provider.tool().slot_of(artifact.version),
                 };
                 proto::AvailableVersion {
                     version: artifact.version.to_string(),
@@ -624,7 +669,11 @@ impl Installer {
         }
         let tool = core_tool(params.tool);
         let provider = provider(tool);
-        let target = params.version.as_deref().map(parse_target).transpose()?;
+        let target = params
+            .version
+            .as_deref()
+            .map(|input| parse_target(tool, input))
+            .transpose()?;
         let _busy = self.busy.lock().await;
         let catalog = self.catalog(provider).await?;
         let not_found = || AgentError::VersionNotFound {
@@ -635,11 +684,14 @@ impl Installer {
             Some(target) => target,
             None => (provider.default_slot(&catalog).ok_or_else(not_found)?, None),
         };
-        let artifact = catalog.pick(slot, exact).ok_or_else(not_found)?.clone();
+        let artifact = catalog
+            .pick_in(tool, slot, exact)
+            .ok_or_else(not_found)?
+            .clone();
         let version = artifact.version;
         let key = SlotKey {
             tool,
-            slot: version.slot(),
+            slot: tool.slot_of(version),
         };
         if self
             .store
@@ -711,6 +763,9 @@ impl Installer {
         if !file.is_file() {
             return Err(anyhow::anyhow!("{} is not a file", file.display()));
         }
+        if tool == Tool::Composer {
+            return self.install_phar_file(file, unverified).await;
+        }
         let _busy = self.busy.lock().await;
         let downloads = self.layout.downloads_dir();
         std::fs::create_dir_all(&downloads)
@@ -748,7 +803,7 @@ impl Installer {
         patch.verified = verified;
         let key = SlotKey {
             tool,
-            slot: version.slot(),
+            slot: tool.slot_of(version),
         };
         let warnings = support_warning(key.tool, key.slot, catalog.support.get(&key.slot))
             .into_iter()
@@ -784,7 +839,7 @@ impl Installer {
                 .into_iter()
                 .collect();
         let artifact = catalog
-            .pick(key.slot, None)
+            .pick_in(key.tool, key.slot, None)
             .ok_or_else(|| AgentError::VersionNotFound {
                 tool: key.tool,
                 version: key.slot.to_string(),
@@ -1144,7 +1199,7 @@ impl Installer {
             .layout
             .bin_dir(Tool::Php)
             .join(patch.folder_name(active));
-        Ok(identify(&PhpProvider, &folder, self.spawner)
+        Ok(identify(&PhpProvider, &folder, self.spawner, None)
             .await?
             .compiler)
     }
@@ -1617,7 +1672,10 @@ impl Installer {
                 Err(err) => return Err(refused(provider.tool(), None, err)),
             }
         }
-        let catalog = provider.list_versions(&fetched)?;
+        let mut catalog = provider.list_versions(&fetched)?;
+        if provider.tool() == Tool::Composer {
+            self.composer_checksums(&http, &mut catalog).await;
+        }
         if !catalog.support.is_empty() {
             self.support()
                 .insert(provider.tool(), catalog.support.clone());
@@ -1645,6 +1703,9 @@ impl Installer {
         }
         if self.layout.bin_dir(tool).join(version.to_string()).exists() {
             return Err(already_installed(tool, version).into());
+        }
+        if tool == Tool::Composer {
+            return self.fetch_phar(artifact, unverified).await;
         }
         let (url, signed) = if artifact.signed {
             let (url, text) = self.signature(tool, artifact).await?;
@@ -1699,6 +1760,21 @@ impl Installer {
         let started = Instant::now();
         tokio::task::spawn_blocking(move || extract(&from, &into, layout)).await??;
         tracing::info!(zip = %zip.display(), ms = started.elapsed().as_millis(), "extracted");
+        self.settle(provider, zip, target, expected).await
+    }
+
+    /// Identifies the build placed in `target` and renames the folder to its
+    /// version; the folder is deleted when that fails. The file it came from
+    /// is deleted once the build is in place.
+    async fn settle(
+        &self,
+        provider: &dyn Provider,
+        file: &Path,
+        target: std::path::PathBuf,
+        expected: Option<Version>,
+    ) -> anyhow::Result<(Version, Patch)> {
+        let tool = provider.tool();
+        let bin = self.layout.bin_dir(tool);
         let started = Instant::now();
         if let Some(version) = expected {
             self.emit(Event::BuildCheck {
@@ -1731,7 +1807,7 @@ impl Installer {
             }
         };
         tracing::info!(%version, ms = started.elapsed().as_millis(), "build checked");
-        let _ = std::fs::remove_file(zip);
+        let _ = std::fs::remove_file(file);
         Ok((
             version,
             Patch {
@@ -1741,8 +1817,253 @@ impl Installer {
                 verified: false,
                 installed: Some(rfc3339(SystemTime::now())),
                 compiler: identified.compiler,
+                min_php: None,
             },
         ))
+    }
+
+    /// Composer's checksums are not in its versions list: each version has
+    /// a `.sha256sum`. One that cannot be read leaves the version unchecked.
+    async fn composer_checksums(&self, http: &Http, catalog: &mut Catalog) {
+        for artifact in &mut catalog.artifacts {
+            let url = composer_pages::checksum_url(artifact.version);
+            match http.text(&url).await {
+                Ok(text) => {
+                    artifact.sha256 = composer_pages::parse_checksum(&text);
+                    if artifact.sha256.is_none() {
+                        tracing::warn!(%url, "unreadable checksum");
+                    }
+                }
+                Err(err) => tracing::warn!(%url, %err, "checksum unavailable"),
+            }
+        }
+    }
+
+    /// Reading a phar's version needs an installed PHP.
+    fn probe_php(&self) -> Result<std::path::PathBuf, AgentError> {
+        composer::probe_php(&self.layout, &self.store.snapshot())
+            .ok_or(AgentError::ToolNotInstalled { tool: Tool::Php })
+    }
+
+    /// The `.sig` getcomposer.org publishes for a version; None when it has
+    /// none (404).
+    async fn phar_signature(&self, version: Version) -> anyhow::Result<Option<String>> {
+        match Http::new()?
+            .text(&composer_pages::signature_url(version))
+            .await
+        {
+            Ok(text) => Ok(Some(text)),
+            Err(DownloadError::Status { status: 404, .. }) => Ok(None),
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    /// Checks a phar against a `.sig`'s text. False when there is nothing
+    /// to check and the user accepted that; a phar the signature does not
+    /// match is deleted.
+    async fn check_phar_signature(
+        &self,
+        phar: &Path,
+        version: String,
+        text: Option<String>,
+        unverified: bool,
+    ) -> anyhow::Result<bool> {
+        let tool = Tool::Composer;
+        let signature = match text.as_deref().map(composer_pages::parse_signature) {
+            Some(Some(signature)) => signature,
+            other if unverified => {
+                tracing::warn!(%version, readable = other.is_some(), "no signature to check; installing unverified");
+                return Ok(false);
+            }
+            other => {
+                return Err(AgentError::SignatureUnavailable {
+                    tool,
+                    version,
+                    reason: if other.is_none() {
+                        "no_signature"
+                    } else {
+                        "unreadable"
+                    },
+                }
+                .into());
+            }
+        };
+        let path = phar.to_path_buf();
+        if blocking(move || composer::signed_by_composer(&path, &signature)).await? {
+            return Ok(true);
+        }
+        let _ = std::fs::remove_file(phar);
+        tracing::error!(%version, "signature check failed");
+        Err(AgentError::SignatureInvalid {
+            tool,
+            version,
+            detail: "the .sig does not match Composer's Tags key".to_owned(),
+        }
+        .into())
+    }
+
+    /// Downloads a Composer version, checks its SHA-256 and its `.sig`, and
+    /// places it in `bin/composer/<version>/composer.phar`.
+    async fn fetch_phar(&self, artifact: &Artifact, unverified: bool) -> anyhow::Result<Patch> {
+        let tool = Tool::Composer;
+        let version = artifact.version;
+        self.probe_php()?;
+        let text = self.phar_signature(version).await?;
+        if text.is_none() && !unverified {
+            return Err(AgentError::SignatureUnavailable {
+                tool,
+                version: version.to_string(),
+                reason: "no_signature",
+            }
+            .into());
+        }
+        let downloads = self.layout.downloads_dir();
+        std::fs::create_dir_all(&downloads)
+            .with_context(|| format!("cannot create {}", downloads.display()))?;
+        let phar = downloads.join(safe_file_name(&artifact.file_name)?);
+        let started = Instant::now();
+        let sha256 = self
+            .download(tool, artifact, &artifact.url, &phar, None)
+            .await?;
+        tracing::info!(%version, ms = started.elapsed().as_millis(), "downloaded");
+        let signed = self
+            .check_phar_signature(&phar, version.to_string(), text, unverified)
+            .await?;
+        let (_, mut patch) = self.place_phar(&phar, Some(version)).await?;
+        patch.sha256 = Some(sha256_hex(&sha256));
+        patch.verified = artifact.sha256.is_some() && signed;
+        patch.min_php = artifact.min_php;
+        Ok(patch)
+    }
+
+    /// A `composer.phar` the user downloaded: its hash says which listed
+    /// version it is, and the `.sig` next to it, else the one published for
+    /// that version, must sign it.
+    async fn install_phar_file(
+        &self,
+        file: &Path,
+        unverified: bool,
+    ) -> anyhow::Result<proto::SlotInstalled> {
+        let tool = Tool::Composer;
+        let _busy = self.busy.lock().await;
+        self.probe_php()?;
+        let downloads = self.layout.downloads_dir();
+        std::fs::create_dir_all(&downloads)
+            .with_context(|| format!("cannot create {}", downloads.display()))?;
+        let copy = downloads.join("composer-file.phar");
+        let partial = partial_path(&copy);
+        tokio::fs::copy(file, &partial)
+            .await
+            .with_context(|| format!("cannot copy {} to {}", file.display(), partial.display()))?;
+        std::fs::rename(&partial, &copy)
+            .with_context(|| format!("cannot write {}", copy.display()))?;
+        let catalog = match self.catalog(&ComposerProvider).await {
+            Ok(catalog) => catalog,
+            Err(err) => {
+                tracing::warn!("{err:#}; the file is checked against nothing");
+                Catalog::default()
+            }
+        };
+        let checked = check_hashed_file(
+            tool,
+            &catalog,
+            composer_pages::PHAR,
+            &copy,
+            FileName::Unversioned,
+            unverified,
+        )
+        .await;
+        let (expected, listed, sha256) = match checked {
+            Ok(checked) => checked,
+            Err(err) => {
+                let _ = std::fs::remove_file(&copy);
+                return Err(err);
+            }
+        };
+        let mut next_to = file.as_os_str().to_owned();
+        next_to.push(".sig");
+        let text = match std::fs::read_to_string(std::path::PathBuf::from(next_to)) {
+            Ok(text) => {
+                tracing::info!("using the signature next to the phar");
+                Some(text)
+            }
+            Err(_) => match expected {
+                Some(version) if listed => match self.phar_signature(version).await {
+                    Ok(text) => text,
+                    Err(err) if unverified => {
+                        tracing::warn!("{err:#}; installing unverified");
+                        None
+                    }
+                    Err(err) => {
+                        let _ = std::fs::remove_file(&copy);
+                        return Err(err);
+                    }
+                },
+                _ => None,
+            },
+        };
+        let label = expected.map_or_else(|| composer_pages::PHAR.to_owned(), |v| v.to_string());
+        let signed = match self
+            .check_phar_signature(&copy, label, text, unverified)
+            .await
+        {
+            Ok(signed) => signed,
+            Err(err) => {
+                let _ = std::fs::remove_file(&copy);
+                return Err(err);
+            }
+        };
+        let (version, mut patch) = self.place_phar(&copy, expected).await?;
+        patch.sha256 = Some(sha256_hex(&sha256));
+        patch.verified = listed && signed;
+        patch.min_php = catalog
+            .artifacts
+            .iter()
+            .find(|artifact| artifact.version == version)
+            .and_then(|artifact| artifact.min_php);
+        let key = SlotKey {
+            tool,
+            slot: tool.slot_of(version),
+        };
+        let warnings = support_warning(key.tool, key.slot, catalog.support.get(&key.slot))
+            .into_iter()
+            .collect();
+        self.register(key, version, patch, warnings).await
+    }
+
+    /// Copies a checked phar into `bin/composer/<version>/` and reads its
+    /// version with PHP.
+    async fn place_phar(
+        &self,
+        phar: &Path,
+        expected: Option<Version>,
+    ) -> anyhow::Result<(Version, Patch)> {
+        let tool = Tool::Composer;
+        let bin = self.layout.bin_dir(tool);
+        let target = match expected {
+            Some(version) => {
+                let target = bin.join(version.to_string());
+                if target.exists() {
+                    return Err(already_installed(tool, version).into());
+                }
+                target
+            }
+            None => {
+                let target = bin.join("unidentified.partial");
+                remove_if_present(&target)?;
+                target
+            }
+        };
+        std::fs::create_dir_all(&target)
+            .with_context(|| format!("cannot create {}", target.display()))?;
+        let placed = target.join(composer_pages::PHAR);
+        if let Err(err) = std::fs::copy(phar, &placed) {
+            let _ = remove_if_present(&target);
+            return Err(
+                anyhow::Error::from(err).context(format!("cannot write {}", placed.display()))
+            );
+        }
+        self.settle(&ComposerProvider, phar, target, expected).await
     }
 
     /// The signature MySQL's CDN serves next to a build, and the URL of the
@@ -1822,6 +2143,7 @@ impl Installer {
             size: None,
             moved_to: None,
             signed: false,
+            min_php: None,
         });
         judge(tool, &artifact, zip, checked)?;
         Ok((Some(version), signed.is_some(), sha256))
@@ -1875,7 +2197,7 @@ impl Installer {
                 }
             })
             .await
-            .map_err(|err| refused(tool, Some(artifact.version.slot()), err))?;
+            .map_err(|err| refused(tool, Some(tool.slot_of(artifact.version)), err))?;
         let signature = match stream {
             Some(stream) => Some(stream.finish().await),
             None => None,
@@ -1892,7 +2214,8 @@ impl Installer {
         folder: &Path,
         expected: Option<Version>,
     ) -> anyhow::Result<Identified> {
-        let identified = identify(provider, folder, self.spawner).await?;
+        let php = composer::probe_php(&self.layout, &self.store.snapshot());
+        let identified = identify(provider, folder, self.spawner, php.as_deref()).await?;
         if let Some(expected) = expected
             && !expected.reports_as(identified.version)
         {
@@ -2114,7 +2437,7 @@ fn already_installed(tool: Tool, version: Version) -> SlotError {
     SlotError::VersionAlreadyInstalled {
         key: SlotKey {
             tool,
-            slot: version.slot(),
+            slot: tool.slot_of(version),
         },
         version,
     }
@@ -2208,16 +2531,31 @@ mod tests {
 
     #[test]
     fn targets_are_a_slot_or_an_exact_version() {
-        let (slot, exact) = parse_target("8.4").unwrap();
+        let (slot, exact) = parse_target(Tool::Php, "8.4").unwrap();
         assert_eq!((slot.to_string(), exact), ("8.4".to_owned(), None));
-        let (slot, exact) = parse_target("8.4.27-1").unwrap();
+        let (slot, exact) = parse_target(Tool::Php, "8.4.27-1").unwrap();
         assert_eq!(slot.to_string(), "8.4");
         assert_eq!(exact.unwrap().to_string(), "8.4.27-1");
         assert!(matches!(
-            parse_target("latest"),
+            parse_target(Tool::Php, "latest"),
             Err(AgentError::InvalidVersion { .. })
         ));
-        assert!(parse_target("8.4.x").is_err());
+        assert!(parse_target(Tool::Php, "8.4.x").is_err());
+        assert!(parse_target(Tool::Php, "8").is_err());
+        let composer = |input| {
+            let (slot, exact) = parse_target(Tool::Composer, input).unwrap();
+            (slot.to_string(), exact.map(|v| v.to_string()))
+        };
+        assert_eq!(composer("2"), ("2".to_owned(), None));
+        assert_eq!(composer("2.2"), ("2.2".to_owned(), None));
+        assert_eq!(
+            composer("2.11.3"),
+            ("2".to_owned(), Some("2.11.3".to_owned()))
+        );
+        assert_eq!(
+            composer("2.2.33"),
+            ("2.2".to_owned(), Some("2.2.33".to_owned()))
+        );
     }
 
     #[test]

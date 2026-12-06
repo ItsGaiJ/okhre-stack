@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod composer;
 mod dispatcher;
 mod download;
 mod error;

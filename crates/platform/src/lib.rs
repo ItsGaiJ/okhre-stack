@@ -9,6 +9,8 @@
 pub mod certstore;
 pub mod console;
 #[cfg(windows)]
+pub mod crypto;
+#[cfg(windows)]
 pub mod dialog;
 pub mod gui_settings;
 #[cfg(windows)]

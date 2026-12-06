@@ -14,6 +14,9 @@ use serde::{Deserialize, Serialize};
 use crate::time::{parse_rfc3339, rfc3339};
 use crate::version::{Slot, Version, VersionError};
 
+/// Composer's long-term support line, the one for PHP older than 7.2.5.
+pub const COMPOSER_LTS: Slot = Slot { major: 2, minor: 2 };
+
 /// How long the patch an update replaced stays installed for a rollback.
 pub const KEEP_PREVIOUS: Duration = Duration::from_secs(7 * 24 * 3600);
 
@@ -26,16 +29,18 @@ pub enum Tool {
     Redis,
     Mailpit,
     Rustfs,
+    Composer,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 6] = [
+    pub const ALL: [Tool; 7] = [
         Tool::Php,
         Tool::Nginx,
         Tool::Mysql,
         Tool::Redis,
         Tool::Mailpit,
         Tool::Rustfs,
+        Tool::Composer,
     ];
 
     /// Also the folder under `bin/`, `etc/` and `data/`.
@@ -47,12 +52,29 @@ impl Tool {
             Tool::Redis => "redis",
             Tool::Mailpit => "mailpit",
             Tool::Rustfs => "rustfs",
+            Tool::Composer => "composer",
         }
     }
 
     /// Runs on its own switch (`run` in `app.toml`) rather than for projects.
+    /// Composer never runs on its own.
     pub fn is_service(self) -> bool {
-        !matches!(self, Tool::Php | Tool::Nginx)
+        !matches!(self, Tool::Php | Tool::Nginx | Tool::Composer)
+    }
+
+    /// The slot a version belongs to: its `major.minor`, except Composer's,
+    /// whose current line is major-only (`2`) beside the LTS `2.2`.
+    pub fn slot_of(self, version: Version) -> Slot {
+        let slot = version.slot();
+        match self {
+            Tool::Composer if slot != COMPOSER_LTS => Slot::line(version.major),
+            _ => slot,
+        }
+    }
+
+    /// A slot as the user or a file writes it: `8.4`, or `2` for Composer.
+    pub fn parse_slot(self, text: &str) -> Result<Slot, VersionError> {
+        Slot::parse_with_lines(text, self == Tool::Composer)
     }
 
     /// One slot runs at a time, like nginx; every MySQL and Redis slot can run.
@@ -74,7 +96,9 @@ impl FromStr for Tool {
         Tool::ALL
             .into_iter()
             .find(|tool| tool.name() == s)
-            .ok_or_else(|| VersionError::new(s, "php, nginx, mysql, redis, mailpit or rustfs"))
+            .ok_or_else(|| {
+                VersionError::new(s, "php, nginx, mysql, redis, mailpit, rustfs or composer")
+            })
     }
 }
 
@@ -98,9 +122,10 @@ impl FromStr for SlotKey {
         let (tool, slot) = s
             .split_once(' ')
             .ok_or_else(|| VersionError::new(s, "<tool> <major.minor>, e.g. php 8.4"))?;
+        let tool: Tool = tool.parse()?;
         Ok(SlotKey {
-            tool: tool.parse()?,
-            slot: slot.parse()?,
+            tool,
+            slot: tool.parse_slot(slot)?,
         })
     }
 }
@@ -144,6 +169,10 @@ pub struct Patch {
     /// The PHP build's compiler (`vs17`); PECL DLLs must match it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compiler: Option<String>,
+    /// Composer: the oldest PHP it runs on, as PHP's version id (70205 for
+    /// 7.2.5), from the publisher's versions list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_php: Option<u32>,
 }
 
 fn yes() -> bool {
@@ -163,6 +192,7 @@ impl Patch {
             verified: true,
             installed: None,
             compiler: None,
+            min_php: None,
         }
     }
 
@@ -274,7 +304,7 @@ impl Slots {
     ) -> Result<SlotKey, SlotError> {
         let key = SlotKey {
             tool,
-            slot: version.slot(),
+            slot: tool.slot_of(version),
         };
         let record = self.0.entry(key).or_default();
         if record.patches.contains_key(&version) {
@@ -461,6 +491,7 @@ mod tests {
             verified: true,
             installed: Some("2026-12-01T10:00:00.000Z".to_owned()),
             compiler: Some("vs17".to_owned()),
+            min_php: None,
         }
     }
 

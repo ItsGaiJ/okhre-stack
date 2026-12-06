@@ -29,7 +29,7 @@ pub fn service_range(tool: Tool) -> Option<RangeInclusive<u16>> {
         Tool::Redis => Some(15379..=15389),
         Tool::Mailpit => Some(11025..=11025),
         Tool::Rustfs => Some(15090..=15090),
-        Tool::Php | Tool::Nginx => None,
+        Tool::Php | Tool::Nginx | Tool::Composer => None,
     }
 }
 

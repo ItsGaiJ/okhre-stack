@@ -93,6 +93,9 @@ enum Command {
     /// Install, update and remove RustFS; show how to connect
     #[command(subcommand)]
     Rustfs(services::ToolCommand),
+    /// Install, update and remove Composer: 2 (every 2.x release) or 2.2 (LTS)
+    #[command(subcommand)]
+    Composer(slots::SlotCommand),
     /// Turn a service on or off: MySQL, Redis, Mailpit, RustFS or a PHP version
     #[command(subcommand)]
     Service(services::ServiceCommand),
@@ -271,6 +274,7 @@ async fn run(command: Command) -> Result<ExitCode, Failure> {
         Command::Redis(command) => services::run(ochre_proto::Tool::Redis, command).await,
         Command::Mailpit(command) => services::run(ochre_proto::Tool::Mailpit, command).await,
         Command::Rustfs(command) => services::run(ochre_proto::Tool::Rustfs, command).await,
+        Command::Composer(command) => slots::run(ochre_proto::Tool::Composer, command).await,
         Command::Service(command) => services::switch(command).await,
         Command::Project(command) => projects::run(command).await,
         Command::Hosts(command) => hosts::run(command).await,

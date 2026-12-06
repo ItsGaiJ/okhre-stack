@@ -4,6 +4,7 @@
 //! No network or process code: the agent fetches the indexes and runs the
 //! binaries, and hands the results to a [`Provider`].
 
+pub mod composer;
 pub mod github;
 pub mod mailpit;
 pub mod mysql;
@@ -40,6 +41,8 @@ pub struct Artifact {
     /// MySQL: a detached GPG signature sits next to the file, at its URL
     /// plus `.asc`.
     pub signed: bool,
+    /// Composer: the oldest PHP the build runs on, as PHP's version id.
+    pub min_php: Option<u32>,
 }
 
 impl Artifact {
@@ -79,6 +82,14 @@ impl Catalog {
         self.artifacts.iter().find(|artifact| match version {
             Some(version) => artifact.version == version,
             None => artifact.version.slot() == slot,
+        })
+    }
+
+    /// [`Catalog::pick`] with the tool's own slots (Composer's `2`).
+    pub fn pick_in(&self, tool: Tool, slot: Slot, version: Option<Version>) -> Option<&Artifact> {
+        self.artifacts.iter().find(|artifact| match version {
+            Some(version) => artifact.version == version && tool.slot_of(version) == slot,
+            None => tool.slot_of(artifact.version) == slot,
         })
     }
 }
@@ -291,6 +302,20 @@ impl Sha256 {
     }
 
     pub fn finish(self) -> [u8; 32] {
+        sha2::Digest::finalize(self.0).into()
+    }
+}
+
+/// SHA-384 of a stream: what Composer's `.sig` signs.
+#[derive(Default)]
+pub struct Sha384(sha2::Sha384);
+
+impl Sha384 {
+    pub fn update(&mut self, chunk: &[u8]) {
+        sha2::Digest::update(&mut self.0, chunk);
+    }
+
+    pub fn finish(self) -> [u8; 48] {
         sha2::Digest::finalize(self.0).into()
     }
 }

@@ -1031,7 +1031,7 @@ impl Supervisor {
                     setup::write_redis_files(&self.layout, wanted.key.slot, &wanted.spec)?;
                 }
                 Tool::Rustfs => setup::create_rustfs_dirs(&self.layout)?,
-                Tool::Mailpit | Tool::Php | Tool::Nginx => {}
+                Tool::Mailpit | Tool::Php | Tool::Nginx | Tool::Composer => {}
             }
             let existing = self
                 .tools()

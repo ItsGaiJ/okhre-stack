@@ -68,6 +68,7 @@ pub fn releases(
             size: found.size,
             moved_to: None,
             signed: false,
+            min_php: None,
         });
     }
     artifacts.sort_by_key(|artifact| std::cmp::Reverse(artifact.version));

@@ -47,7 +47,7 @@ pub fn service_name(key: SlotKey) -> String {
         Tool::Php => key.slot.php_group(),
         Tool::Nginx => NGINX.to_owned(),
         Tool::Mysql | Tool::Redis => format!("{}-{}", key.tool, key.slot),
-        Tool::Mailpit | Tool::Rustfs => key.tool.name().to_owned(),
+        Tool::Mailpit | Tool::Rustfs | Tool::Composer => key.tool.name().to_owned(),
     }
 }
 
@@ -204,7 +204,7 @@ pub fn service_spec(
                 name,
             })
         }
-        Tool::Php | Tool::Nginx => None,
+        Tool::Php | Tool::Nginx | Tool::Composer => None,
     }
 }
 

@@ -905,7 +905,7 @@ impl AppConfig {
             Tool::Mysql => self.mysql.get(&slot).copied().unwrap_or_default(),
             Tool::Redis => self.redis.get(&slot).copied().unwrap_or_default(),
             Tool::Mailpit | Tool::Rustfs => self.single(tool),
-            Tool::Php | Tool::Nginx => ServiceSettings::default(),
+            Tool::Php | Tool::Nginx | Tool::Composer => ServiceSettings::default(),
         }
     }
 

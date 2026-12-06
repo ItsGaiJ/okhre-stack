@@ -20,14 +20,41 @@ impl VersionError {
 }
 
 /// A `major.minor` line such as PHP 8.4. Projects and pools reference slots,
-/// never patch versions.
+/// never patch versions. Composer's current line is major-only
+/// ([`Slot::line`], written `2`): it follows every minor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Slot {
     pub major: u16,
     pub minor: u16,
 }
 
+/// The `minor` of a major-only slot; it sorts after every `major.minor`.
+const LINE: u16 = u16::MAX;
+
 impl Slot {
+    /// A major-only slot, `2`: every 2.x release.
+    pub fn line(major: u16) -> Self {
+        Slot { major, minor: LINE }
+    }
+
+    pub fn is_line(self) -> bool {
+        self.minor == LINE
+    }
+
+    /// `major.minor`, or a bare major where `lines` allows one (Composer's).
+    pub fn parse_with_lines(s: &str, lines: bool) -> Result<Self, VersionError> {
+        if lines && !s.contains('.') {
+            return parse_number(s)
+                .filter(|major| *major < LINE)
+                .map(Slot::line)
+                .ok_or_else(|| VersionError {
+                    input: s.to_owned(),
+                    expected: "major or major.minor, e.g. 2 or 2.2",
+                });
+        }
+        s.parse()
+    }
+
     /// `php84` for 8.4: the pool group and nginx upstream name.
     pub fn php_group(self) -> String {
         format!("php{}{}", self.major, self.minor)
@@ -36,7 +63,11 @@ impl Slot {
 
 impl fmt::Display for Slot {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}.{}", self.major, self.minor)
+        if self.is_line() {
+            write!(f, "{}", self.major)
+        } else {
+            write!(f, "{}.{}", self.major, self.minor)
+        }
     }
 }
 
@@ -51,7 +82,9 @@ impl FromStr for Slot {
         let (major, minor) = s.split_once('.').ok_or_else(err)?;
         Ok(Slot {
             major: parse_number(major).ok_or_else(err)?,
-            minor: parse_number(minor).ok_or_else(err)?,
+            minor: parse_number(minor)
+                .filter(|minor| *minor < LINE)
+                .ok_or_else(err)?,
         })
     }
 }
@@ -194,6 +227,23 @@ mod tests {
         assert_eq!(slot.php_group(), "php84");
         assert_eq!(slot.to_string(), "8.4");
         assert_eq!("10.11".parse::<Slot>().unwrap().to_string(), "10.11");
+    }
+
+    #[test]
+    fn a_line_slot_is_its_major_alone() {
+        let line = Slot::line(2);
+        assert_eq!(line.to_string(), "2");
+        assert!(line.is_line());
+        assert_eq!(Slot::parse_with_lines("2", true), Ok(line));
+        assert_eq!(
+            Slot::parse_with_lines("2.2", true),
+            Ok(Slot { major: 2, minor: 2 })
+        );
+        assert!(Slot::parse_with_lines("2", false).is_err());
+        assert!("2".parse::<Slot>().is_err());
+        assert!(Slot::parse_with_lines("65535", true).is_err());
+        assert!("2.65535".parse::<Slot>().is_err());
+        assert!(Slot { major: 2, minor: 2 } < line);
     }
 
     #[test]

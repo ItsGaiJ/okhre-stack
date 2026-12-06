@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 /// Bumped by any breaking change to a message.
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// `\\.\pipe\ochre-agent-<SID>`: one agent per Windows user, so two users on
 /// one PC neither clash nor see each other's pipe.
@@ -112,6 +112,8 @@ pub enum Tool {
     Redis,
     Mailpit,
     Rustfs,
+    /// Slots `2` (every 2.x release) and `2.2` (LTS); it runs on no switch.
+    Composer,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -900,6 +902,9 @@ pub enum WarningCode {
     MysqlEndOfLife,
     /// `name`, `exit_code`: a project's process exited by itself.
     ProcessExited,
+    /// `slot`, `until`: a Composer line that only gets critical security
+    /// fixes.
+    ComposerSecurityOnly,
     /// A code from a newer agent.
     #[serde(other)]
     Unknown,
@@ -1238,8 +1243,8 @@ pub enum ErrorCode {
     FileNotRecognized,
     /// `tool`, and `slot` when given: nothing of it is installed.
     ServiceNotInstalled,
-    /// `tool`, `version`: the build does not match its GPG signature; the
-    /// file was deleted.
+    /// `tool`, `version`: the build does not match its signature (MySQL's
+    /// GPG `.asc`, Composer's `.sig`); the file was deleted.
     SignatureInvalid,
     /// `tool`, `version`, `reason` (`no_signature`, `unreadable`,
     /// `other_key`, `after_expiry`): no signature Ochre can check, and no

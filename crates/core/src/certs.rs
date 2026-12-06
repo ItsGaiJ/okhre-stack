@@ -89,12 +89,18 @@ pub fn renewal(
 
 /// The DER bytes of the first `CERTIFICATE` in a PEM text.
 pub fn pem_to_der(pem: &str) -> Option<Vec<u8>> {
-    let start = pem.find("-----BEGIN CERTIFICATE-----")? + "-----BEGIN CERTIFICATE-----".len();
-    let len = pem[start..].find("-----END CERTIFICATE-----")?;
+    pem_block(pem, "CERTIFICATE")
+}
+
+/// The DER bytes of the first PEM block with this label (`PUBLIC KEY`).
+pub fn pem_block(pem: &str, label: &str) -> Option<Vec<u8>> {
+    let begin = format!("-----BEGIN {label}-----");
+    let start = pem.find(&begin)? + begin.len();
+    let len = pem[start..].find(&format!("-----END {label}-----"))?;
     base64_decode(&pem[start..start + len])
 }
 
-fn base64_decode(text: &str) -> Option<Vec<u8>> {
+pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(text.len() * 3 / 4);
     let mut acc = 0u32;
     let mut bits = 0;

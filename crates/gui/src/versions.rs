@@ -173,11 +173,11 @@ pub fn calm_pools(php: &[SlotView], groups: &mut [GroupView]) {
 
 /// The data folder a tool keeps for a slot, relative to the root, and the
 /// name the user types to delete it (as `ochre <tool> remove --delete-data`
-/// asks); None for PHP and nginx.
+/// asks); None for PHP, nginx and Composer.
 pub fn data_folder(tool: Tool, slot: &str) -> Option<(String, String)> {
     let name = crate::view::tool_name(tool);
     match tool {
-        Tool::Php | Tool::Nginx => None,
+        Tool::Php | Tool::Nginx | Tool::Composer => None,
         Tool::Mailpit | Tool::Rustfs => Some((format!(r"data\{name}"), name.to_owned())),
         Tool::Mysql | Tool::Redis => Some((format!(r"data\{name}\{slot}"), slot.to_owned())),
     }
