@@ -13,7 +13,7 @@ component SlotLine inherits VerticalLayout {
     callback remove(SlotRow);
     callback use-nginx(string);
     callback edit-pool(SlotRow);
-    callback keep-running(string, bool);
+    callback allow-php(string, bool);
     callback xdebug(string, bool);
 
     Rectangle {
@@ -147,16 +147,16 @@ component SlotLine inherits VerticalLayout {
         VerticalLayout {
             alignment: center;
             Switch {
-                checked: root.entry.keep-running;
-                label: @tr("Keep running");
+                checked: root.entry.allowed;
+                label: @tr("Allow without a site");
                 toggled => {
-                    root.keep-running(root.entry.slot, !root.entry.keep-running);
+                    root.allow-php(root.entry.slot, !root.entry.allowed);
                 }
             }
         }
 
         Text {
-            text: @tr("Keep running");
+            text: @tr("Allow without a site");
             color: Theme.text-2;
             font-size: Theme.font-small;
             vertical-alignment: center;
@@ -198,7 +198,7 @@ component SlotGroup inherits VerticalLayout {
     callback remove(SlotRow);
     callback use-nginx(string);
     callback edit-pool(SlotRow);
-    callback keep-running(string, bool);
+    callback allow-php(string, bool);
     callback xdebug(string, bool);
 
     spacing: 4px;
@@ -233,8 +233,8 @@ component SlotGroup inherits VerticalLayout {
         edit-pool(row) => {
             root.edit-pool(row);
         }
-        keep-running(slot, on) => {
-            root.keep-running(slot, on);
+        allow-php(slot, on) => {
+            root.allow-php(slot, on);
         }
         xdebug(slot, on) => {
             root.xdebug(slot, on);
@@ -345,7 +345,7 @@ export component Versions inherits VerticalLayout {
     callback rollback(string, string);
     callback use-nginx(string);
     callback install-file(string);
-    callback keep-running(string, bool);
+    callback allow-php(string, bool);
     callback xdebug(string, bool);
     callback ask(Ask);
     callback panel(Panel);
@@ -520,8 +520,8 @@ export component Versions inherits VerticalLayout {
                     edit-pool(row) => {
                         root.panel({ kind: "pool", title: row.title, tool: row.tool, slot: row.slot, min: row.min, max: row.max, idle: row.idle });
                     }
-                    keep-running(slot, on) => {
-                        root.keep-running(slot, on);
+                    allow-php(slot, on) => {
+                        root.allow-php(slot, on);
                     }
                     xdebug(slot, on) => {
                         root.xdebug(slot, on);

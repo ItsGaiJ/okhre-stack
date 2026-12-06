@@ -6,8 +6,8 @@
 
 import { Theme } from "theme.slint";
 import { Texts } from "texts.slint";
-import { Ask, Detail, Notice, Panel } from "types.slint";
-import { Button, Field, Icon, IconButton, Icons, MenuFrame, MenuItem, Scroller } from "controls.slint";
+import { Ask, Detail, Notice, Panel, Site } from "types.slint";
+import { Button, Choice, Field, Icon, IconButton, Icons, MenuFrame, MenuItem, Scroller, Switch, DropButton } from "controls.slint";
 
 component PanelNotice inherits Text {
     in property <Notice> notice;
@@ -289,6 +289,193 @@ component NumberRow inherits HorizontalLayout {
     }
 }
 
+// A label on the left, the control on the right.
+component PanelRow inherits HorizontalLayout {
+    in property <string> label;
+    spacing: 8px;
+    Text {
+        text: root.label;
+        color: Theme.text-2;
+        width: 96px;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+
+    @children
+}
+
+// Which site a new process is for. A long list scrolls.
+component SiteChoice inherits Rectangle {
+    in property <[Site]> sites;
+    // The chosen site's id; empty: none yet.
+    in property <string> current;
+    in property <string> current-name;
+    callback chosen(Site);
+
+    height: drop.height;
+    min-width: 140px;
+
+    drop := DropButton {
+        width: parent.width;
+        text: root.current == "" ? @tr("Choose a site") : root.current-name;
+        label: @tr("Site");
+        clicked => {
+            popup.show();
+        }
+    }
+
+    popup := PopupWindow {
+        x: 0;
+        y: root.height + 4px;
+        width: root.width;
+        MenuFrame {
+            Scroller {
+                height: Math.min(list.preferred-height, 6 * (Theme.control-height + 3px));
+                content-height: list.preferred-height;
+                bar-x: self.width - 6px;
+                list := VerticalLayout {
+                    width: parent.width;
+                    spacing: 1px;
+                    for site in root.sites: MenuItem {
+                        // The group tells apart sites of the same name, unless it repeats the name.
+                        text: site.group == "" || site.group.to-lowercase() == site.name.to-lowercase() ? site.name : site.group + " › " + site.name;
+                        active: site.id == root.current;
+                        clicked => {
+                            root.chosen(site);
+                            popup.close();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component ProcessBody inherits VerticalLayout {
+    in-out property <Panel> panel;
+    in property <[Site]> sites;
+    callback save(Panel);
+    callback closed();
+
+    spacing: 8px;
+    // Editing keeps the process in its site.
+    if root.panel.original == "": PanelRow {
+        label: @tr("Site");
+        SiteChoice {
+            horizontal-stretch: 1;
+            sites: root.sites;
+            current: root.panel.slot;
+            current-name: root.panel.title;
+            chosen(site) => {
+                root.panel.slot = site.id;
+                root.panel.title = site.name;
+            }
+        }
+    }
+
+    PanelRow {
+        label: @tr("Name");
+        Field {
+            horizontal-stretch: 1;
+            text: root.panel.name;
+            placeholder: @tr("queue");
+            label: @tr("Name");
+            edited(text) => {
+                root.panel.name = text;
+            }
+        }
+    }
+
+    PanelRow {
+        label: @tr("Command");
+        Field {
+            horizontal-stretch: 1;
+            text: root.panel.cmd;
+            placeholder: @tr("php artisan queue:work");
+            label: @tr("Command");
+            edited(text) => {
+                root.panel.cmd = text;
+            }
+        }
+    }
+
+    PanelRow {
+        label: @tr("Folder");
+        Field {
+            horizontal-stretch: 1;
+            text: root.panel.folder;
+            placeholder: @tr("the site's folder");
+            label: @tr("Folder");
+            edited(text) => {
+                root.panel.folder = text;
+            }
+        }
+    }
+
+    PanelRow {
+        label: @tr("Restart it");
+        Choice {
+            horizontal-stretch: 1;
+            options: ["on-failure", "always", "never"];
+            current: root.panel.restart;
+            kind: "restart";
+            label: @tr("Restart it");
+            chosen(value) => {
+                root.panel.restart = value;
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Switch {
+                checked: root.panel.autostart;
+                label: @tr("Start with the site");
+                toggled => {
+                    root.panel.autostart = !root.panel.autostart;
+                }
+            }
+        }
+
+        Text {
+            text: @tr("Start with the site");
+            color: Theme.text;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+
+    Text {
+        text: @tr("Runs in the site's folder with the site's PHP first on its Path. Its output goes to its log.");
+        color: Theme.muted;
+        font-size: Theme.font-small;
+        wrap: word-wrap;
+    }
+
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: end;
+        Button {
+            text: @tr("Cancel");
+            clicked => {
+                root.closed();
+            }
+        }
+
+        Button {
+            text: root.panel.original != "" ? @tr("Save") : @tr("Add");
+            primary: true;
+            enabled: root.panel.slot != "" && root.panel.name != "" && root.panel.cmd != "";
+            clicked => {
+                root.save(root.panel);
+            }
+        }
+    }
+}
+
 component PoolBody inherits VerticalLayout {
     in property <Panel> panel;
     callback save(string, string, string, string);
@@ -446,11 +633,14 @@ export component Panels inherits Rectangle {
     in property <[string]> databases;
     in property <[string]> db-clients;
     in property <bool> db-loading;
+    // For a new process's site.
+    in property <[Site]> sites;
     callback connection(string, string);
     callback create-database(string, string);
     callback open-database(string, string, string);
     callback save-pool(string, string, string, string);
     callback remove-slot(string, string, bool);
+    callback save-process(Panel);
     callback ask(Ask);
 
     background: #00000059;
@@ -527,6 +717,17 @@ export component Panels inherits Rectangle {
                 save(slot, min, max, idle) => {
                     root.notice = { code: "", first: "", second: "", action: "", target: "" };
                     root.save-pool(slot, min, max, idle);
+                }
+                closed => {
+                    root.close();
+                }
+            }
+            if root.panel.kind == "process": ProcessBody {
+                panel <=> root.panel;
+                sites: root.sites;
+                save(panel) => {
+                    root.notice = { code: "", first: "", second: "", action: "", target: "" };
+                    root.save-process(panel);
                 }
                 closed => {
                     root.close();

@@ -32,20 +32,28 @@ pub struct MemberView {
     pub pid: Option<u32>,
     pub port: u16,
     pub restarts: u32,
+    /// A process that ended on its own, with this code.
+    pub exit_code: Option<i32>,
 }
 
-/// One row of the Services page: a pool (`php84`) or a single service (`nginx`).
+/// One row of the Services page: a pool (`php84`), a project's processes
+/// (`blog/`) or a single service (`nginx`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroupView {
     /// What start/stop/restart target: the group or the service name.
     pub name: String,
     pub title: String,
     pub pool: bool,
+    /// A project's processes, shown like a pool's members.
+    pub project: bool,
     pub running: usize,
     pub tone: Tone,
     pub restarts: u32,
     /// Lowest and highest member port.
     pub ports: (u16, u16),
+    /// Its switch is a remembered setting (`run`), not a start and stop:
+    /// MySQL, Redis, Mailpit, RustFS, and a PHP version no site uses.
+    pub run_switch: bool,
     pub expanded: bool,
     pub members: Vec<MemberView>,
     /// Why it cannot run, such as an nginx that is not installed.
@@ -62,15 +70,18 @@ pub struct GroupView {
     pub queued: u32,
 }
 
-/// What the Overview page shows.
+/// What the Overview page shows. Sites' processes are not services: they
+/// count apart, and only their failures show with the services'.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Summary {
-    /// Groups with at least one member on.
+    /// Services with at least one member on.
     pub on: usize,
-    /// Groups with at least one member running.
+    /// Services with at least one member running.
     pub active: Vec<GroupView>,
-    /// Members that failed or wait to be restarted.
+    /// Members, processes too, that failed or wait to be restarted.
     pub attention: Vec<MemberView>,
+    pub commands_running: usize,
+    pub commands_total: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,7 +93,8 @@ pub enum LogKind {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogRow {
-    /// The pool member that wrote it (`2` for `php84-2`); empty for a single service.
+    /// The pool member (`2` for `php84-2`) or process (`worker`) that wrote
+    /// it, padded so the tags line up; empty for a single service.
     pub tag: String,
     pub kind: LogKind,
 }
@@ -175,11 +187,11 @@ impl State {
             .find(|status| status.service == service)
     }
 
-    /// The group or service a name belongs to: `php84-2` → `php84`.
+    /// The group or service a name belongs to: `php84-2` → `php84`,
+    /// `blog/worker` → `blog/`.
     fn group_of(&self, name: &str) -> String {
         self.status_of(name)
-            .and_then(|status| status.group.clone())
-            .unwrap_or_else(|| name.to_owned())
+            .map_or_else(|| name.to_owned(), group_key)
     }
 
     pub fn log_target(&self) -> Option<&str> {
@@ -222,7 +234,7 @@ impl State {
         let members: Vec<String> = self
             .services
             .iter()
-            .filter(|status| status.service == target || status.group.as_deref() == Some(target))
+            .filter(|status| status.service == target || group_key(status) == target)
             .map(|status| status.service.clone())
             .collect();
         if members.is_empty() {
@@ -285,14 +297,23 @@ impl State {
         }
         let pooled = self.log.target.as_deref() != Some(entry.service.as_str());
         let tag = if pooled {
-            member_number(&entry.service)
+            format!("{:>1$}", member_tag(&entry.service), self.tag_width())
         } else {
-            ""
+            String::new()
         };
         Some(LogRow {
-            tag: tag.to_owned(),
+            tag,
             kind: entry.kind.clone(),
         })
+    }
+
+    /// The longest tag of the followed members, in characters.
+    fn tag_width(&self) -> usize {
+        self.log_members()
+            .iter()
+            .map(|member| member_tag(member).chars().count())
+            .max()
+            .unwrap_or(0)
     }
 
     /// What the log view must do since the last call: rebuild or append.
@@ -325,24 +346,31 @@ impl State {
                 pid: status.pid,
                 port: status.port,
                 restarts: status.restarts,
+                exit_code: status.exit_code,
             };
-            let key = status.group.as_deref().unwrap_or(&status.service);
+            let key = group_key(status);
+            let project = status.group.is_none() && status.project.is_some();
             let at = match groups.iter().position(|group| group.name == key) {
                 Some(at) => at,
                 None => {
                     groups.push(GroupView {
-                        name: key.to_owned(),
-                        title: title(key),
-                        pool: status.group.is_some(),
+                        name: key.clone(),
+                        title: match &status.project {
+                            Some(id) if project => id.clone(),
+                            _ => title(&key),
+                        },
+                        pool: status.group.is_some() || project,
+                        project,
                         running: 0,
                         tone: Tone::Off,
                         restarts: 0,
                         ports: (0, 0),
-                        expanded: self.expanded.contains(key),
+                        run_switch: false,
+                        expanded: self.expanded.contains(&key),
                         members: Vec::new(),
                         error: None,
                         warnings: Vec::new(),
-                        tool: tool_of(key),
+                        tool: if project { None } else { tool_of(&key) },
                         run: false,
                         second_port: None,
                         busy: 0,
@@ -382,13 +410,15 @@ impl State {
 
     pub fn summary(&self, groups: &[GroupView]) -> Summary {
         let members = groups.iter().flat_map(|group| &group.members);
+        let services = || groups.iter().filter(|group| !group.project);
+        let commands: Vec<&MemberView> = groups
+            .iter()
+            .filter(|group| group.project)
+            .flat_map(|group| &group.members)
+            .collect();
         Summary {
-            on: groups
-                .iter()
-                .filter(|group| group.members.iter().any(|member| is_on(member.state)))
-                .count(),
-            active: groups
-                .iter()
+            on: services().filter(|group| group.is_on()).count(),
+            active: services()
                 .filter(|group| group.running > 0)
                 .cloned()
                 .collect(),
@@ -398,7 +428,29 @@ impl State {
                 })
                 .cloned()
                 .collect(),
+            commands_running: commands
+                .iter()
+                .filter(|member| member.state == ServiceState::Running)
+                .count(),
+            commands_total: commands.len(),
         }
+    }
+}
+
+impl GroupView {
+    /// A member is running or on its way there.
+    pub fn is_on(&self) -> bool {
+        self.members.iter().any(|member| is_on(member.state))
+    }
+}
+
+/// The row a status belongs to: its pool, its project for a process
+/// (`blog/`, which no service name can be), or the service itself.
+fn group_key(status: &ServiceStatus) -> String {
+    match (&status.group, &status.project) {
+        (Some(group), _) => group.clone(),
+        (None, Some(project)) => format!("{project}/"),
+        (None, None) => status.service.clone(),
     }
 }
 
@@ -494,6 +546,13 @@ pub fn member_number(service: &str) -> &str {
     service.rsplit('-').next().unwrap_or(service)
 }
 
+/// What names a member in its group: `php84-2` → `2`, `blog/worker` → `worker`.
+pub fn member_tag(service: &str) -> &str {
+    service
+        .split_once('/')
+        .map_or_else(|| member_number(service), |(_, name)| name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -514,8 +573,8 @@ mod tests {
             queued: 0,
             run: false,
             second_port: None,
-            exit_code: None,
             project: None,
+            exit_code: None,
         }
     }
 
@@ -674,6 +733,42 @@ mod tests {
             Some(LogChange::Append(vec![line("2", "c")]))
         );
         assert_eq!(state.take_log_change(), None);
+    }
+
+    #[test]
+    fn processes_group_under_their_project() {
+        let process = |name: &str, state| ServiceStatus {
+            project: Some("mysql-app".to_owned()),
+            exit_code: Some(3),
+            ..status(&format!("mysql-app/{name}"), None, state, 0)
+        };
+        let mut state = sample();
+        state.update(process("worker", ServiceState::Running));
+        state.update(process("vite", ServiceState::Stopped));
+
+        let groups = state.groups();
+        let project = &groups[2];
+        assert_eq!(project.name, "mysql-app/");
+        assert_eq!(project.title, "mysql-app");
+        assert!(project.pool && project.project);
+        assert_eq!(project.tool, None);
+        assert_eq!(project.running, 1);
+        assert_eq!(project.ports, (0, 0));
+        assert_eq!(project.members[0].exit_code, Some(3));
+        let summary = state.summary(&groups);
+        assert_eq!((summary.commands_running, summary.commands_total), (1, 2));
+        assert_eq!(summary.on, 2);
+        assert_eq!(summary.active.len(), 2);
+
+        assert!(state.select_log("mysql-app/vite"));
+        assert_eq!(state.log_filter(), Some("mysql-app/vite"));
+        state.select_log("mysql-app/");
+        state.push_line("mysql-app/worker", "a".to_owned());
+        state.push_line("mysql-app/vite", "b".to_owned());
+        assert_eq!(
+            reset_rows(&mut state),
+            [line("worker", "a"), line("  vite", "b")]
+        );
     }
 
     #[test]

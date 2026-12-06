@@ -3,9 +3,27 @@
 //! The Sites page in plain Rust: one row per project, grouped, with a status
 //! dot taken from the services that serve it. No Slint types here.
 
-use ochre_proto::{ErrorBody, ProjectInfo, ProjectState, Warning, WarningCode};
+use ochre_proto::{
+    ErrorBody, ProjectInfo, ProjectState, RestartPolicy, ServiceState, Warning, WarningCode,
+};
 
 use crate::state::{GroupView, Tone};
+
+/// A process of a site, as its service last reported.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcView {
+    pub name: String,
+    /// `blog/worker`.
+    pub service: String,
+    pub cmd: String,
+    /// A folder inside the project; empty for the project folder.
+    pub cwd: String,
+    pub autostart: bool,
+    /// `always`, `on-failure` or `never`.
+    pub restart: &'static str,
+    pub state: ServiceState,
+    pub exit_code: Option<i32>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SiteView {
@@ -27,6 +45,9 @@ pub struct SiteView {
     pub ejected: bool,
     pub error: Option<ErrorBody>,
     pub warnings: Vec<Warning>,
+    pub processes: Vec<ProcView>,
+    /// Its processes are folded away on the Commands page.
+    pub collapsed: bool,
 }
 
 /// `8.4` → `php84`, the name of its pool's group.
@@ -70,7 +91,44 @@ fn site(info: &ProjectInfo, groups: &[GroupView]) -> SiteView {
         ejected: record.is_some_and(|p| p.ejected),
         error: info.error.clone(),
         warnings: info.warnings.clone(),
+        processes: processes(info, groups),
+        collapsed: false,
     }
+}
+
+/// A process the agent does not run, as for a disabled site, is stopped.
+fn processes(info: &ProjectInfo, groups: &[GroupView]) -> Vec<ProcView> {
+    let Some(record) = info.project.as_ref() else {
+        return Vec::new();
+    };
+    let key = format!("{}/", info.id);
+    let members = groups
+        .iter()
+        .find(|group| group.project && group.name == key)
+        .map(|group| group.members.as_slice())
+        .unwrap_or_default();
+    record
+        .processes
+        .iter()
+        .map(|process| {
+            let service = format!("{}/{}", info.id, process.name);
+            let member = members.iter().find(|member| member.name == service);
+            ProcView {
+                name: process.name.clone(),
+                cmd: process.cmd.clone(),
+                cwd: process.cwd.clone().unwrap_or_default(),
+                autostart: process.autostart,
+                restart: match process.restart {
+                    RestartPolicy::Always => "always",
+                    RestartPolicy::OnFailure => "on-failure",
+                    RestartPolicy::Never => "never",
+                },
+                state: member.map_or(ServiceState::Stopped, |member| member.state),
+                exit_code: member.and_then(|member| member.exit_code),
+                service,
+            }
+        })
+        .collect()
 }
 
 /// The first domain once the hosts file has it, else `localhost`.
@@ -178,10 +236,12 @@ mod tests {
             name: name.to_owned(),
             title: name.to_owned(),
             pool: name != "nginx",
+            project: false,
             running: 0,
             tone,
             restarts: 0,
             ports: (0, 0),
+            run_switch: false,
             expanded: false,
             members: Vec::new(),
             error: None,
@@ -213,6 +273,42 @@ mod tests {
         assert_eq!(rows[0].more, 1);
         assert_eq!(rows[0].php, "8.4");
         assert_eq!(rows[0].url, "https://blog.test");
+    }
+
+    #[test]
+    fn processes_show_their_service_state_or_stopped() {
+        let mut shop = info("shop", "w", Some("8.4"), ProjectState::Enabled);
+        let process = |name: &str| ochre_proto::ProcessRecord {
+            name: name.to_owned(),
+            cmd: format!("php {name}.php"),
+            autostart: true,
+            restart: ochre_proto::RestartPolicy::OnFailure,
+            cwd: None,
+            env: std::collections::BTreeMap::new(),
+        };
+        if let Some(record) = shop.project.as_mut() {
+            record.processes = vec![process("worker"), process("cron")];
+        }
+        let mut group = group("shop/", Tone::Bad);
+        group.project = true;
+        group.members.push(crate::state::MemberView {
+            name: "shop/worker".to_owned(),
+            state: ServiceState::Failed,
+            tone: Tone::Bad,
+            pid: None,
+            port: 0,
+            restarts: 4,
+            exit_code: Some(255),
+        });
+
+        let rows = sites(&[shop], &[group]);
+        let procs = &rows[0].processes;
+        assert_eq!(procs[0].service, "shop/worker");
+        assert_eq!(procs[0].state, ServiceState::Failed);
+        assert_eq!(procs[0].exit_code, Some(255));
+        assert_eq!(procs[1].cmd, "php cron.php");
+        assert_eq!(procs[1].state, ServiceState::Stopped);
+        assert_eq!(procs[1].exit_code, None);
     }
 
     #[test]

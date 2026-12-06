@@ -31,9 +31,12 @@ pub struct SlotView {
     pub pool: Option<PoolSettings>,
     /// PHP only: the Xdebug version while it is on, else empty.
     pub xdebug: String,
+    /// PHP only: *Allow without a site* is on, or it is set to run.
+    pub allowed: bool,
 }
 
-/// An installed service that does not run: no enabled site needs it.
+/// A PHP version allowed without a site that does not run: the Services
+/// page lists it, switched off.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IdleView {
     pub title: String,
@@ -82,6 +85,7 @@ pub fn slots(list: &SlotList, available: Option<&Available>) -> Vec<SlotView> {
                 warnings: info.warnings.clone(),
                 hold: info.hold,
                 selected: info.selected,
+                allowed: info.pool.is_some_and(|pool| pool.run),
                 pool: info.pool,
                 xdebug: info.xdebug.clone().unwrap_or_default(),
             }
@@ -117,24 +121,15 @@ pub fn offers(available: &Available, list: &SlotList) -> Vec<OfferView> {
 
 /// Installed services that do not run because no enabled site needs them:
 /// each PHP slot without its pool, and nginx while it has no row.
-pub fn idle(php: &[SlotView], nginx: &[SlotView], running: &[&str]) -> Vec<IdleView> {
-    let mut idle: Vec<IdleView> = php
-        .iter()
-        .filter(|row| !running.contains(&pool_group(&row.slot).as_str()))
+pub fn idle(php: &[SlotView], shown: &[&str]) -> Vec<IdleView> {
+    php.iter()
+        .filter(|row| row.allowed && !shown.contains(&pool_group(&row.slot).as_str()))
         .map(|row| IdleView {
             title: tool_title(row.tool, &row.slot),
             tool: row.tool,
             slot: row.slot.clone(),
         })
-        .collect();
-    if !nginx.is_empty() && !running.contains(&"nginx") {
-        idle.push(IdleView {
-            title: "nginx".to_owned(),
-            tool: Tool::Nginx,
-            slot: String::new(),
-        });
-    }
-    idle
+        .collect()
 }
 
 /// The PHP pools that are stopped and that no site or *Keep running* asks
@@ -308,18 +303,14 @@ mod tests {
     }
 
     #[test]
-    fn installed_services_without_a_site_are_idle() {
-        let php = slots(&list(), None);
-        let titles = |idle: Vec<IdleView>| -> Vec<String> {
-            idle.into_iter().map(|row| row.title).collect()
-        };
-        assert_eq!(titles(idle(&php, &[], &[])), ["PHP 8.4"]);
-        assert_eq!(idle(&php, &[], &[])[0].slot, "8.4");
-        assert!(idle(&php, &[], &["php84", "nginx"]).is_empty());
-        let mut nginx = php.clone();
-        nginx[0].tool = Tool::Nginx;
-        assert_eq!(titles(idle(&[], &nginx, &[])), ["nginx"]);
-        assert!(idle(&[], &nginx, &["nginx"]).is_empty());
+    fn only_allowed_php_versions_show_switched_off() {
+        let mut php = slots(&list(), None);
+        assert!(idle(&php, &[]).is_empty());
+        php[0].allowed = true;
+        let idle_rows = idle(&php, &[]);
+        assert_eq!(idle_rows[0].title, "PHP 8.4");
+        assert_eq!(idle_rows[0].slot, "8.4");
+        assert!(idle(&php, &["php84"]).is_empty());
     }
 
     fn pool(states: &[ServiceState]) -> Vec<GroupView> {
@@ -343,8 +334,8 @@ mod tests {
                     queued: 0,
                     run: false,
                     second_port: None,
-                    exit_code: None,
                     project: None,
+                    exit_code: None,
                 })
                 .collect(),
         );

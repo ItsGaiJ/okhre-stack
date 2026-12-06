@@ -2,10 +2,13 @@
 
 // The one place where agent codes become translated sentences.
 
-import { SvcState, Notice, Group, Member, Ask, Task, Panel } from "types.slint";
+import { SvcState, Notice, Group, Member, Ask, Task, Panel, Proc } from "types.slint";
 
 export global Texts {
     public pure function ports(group: Group) -> string {
+        if group.port-low == 0 && group.second-port == 0 {
+            return "";
+        }
         if group.second-port > 0 {
             return ":" + group.port-low + ", :" + group.second-port;
         }
@@ -112,7 +115,24 @@ export global Texts {
         return tool;
     }
 
+    // A process's state on the Sites page.
+    public pure function proc-state(proc: Proc, live: bool) -> string {
+        if !live {
+            return @tr("off with the site");
+        }
+        if proc.exited {
+            return state-name(proc.state) + ", " + @tr("exit code {}", proc.exit-code);
+        }
+        return state-name(proc.state);
+    }
+
     public pure function panel-title(panel: Panel) -> string {
+        if panel.kind == "process" && panel.original != "" {
+            return @tr("Edit {} of {}", panel.original, panel.title);
+        }
+        if panel.kind == "process" {
+            return @tr("Add a process");
+        }
         if panel.kind == "connection" {
             return @tr("Connect to {}", panel.name == "" ? panel.title : panel.name + " (" + panel.title + ")");
         }
@@ -140,6 +160,15 @@ export global Texts {
     }
 
     public pure function member-info(member: Member) -> string {
+        if member.exited {
+            return @tr("exit code {}", member.exit-code) + "  ·  " + restarts(member.restarts);
+        }
+        if member.port == 0 && member.pid > 0 {
+            return @tr("PID {}", member.pid) + "  ·  " + restarts(member.restarts);
+        }
+        if member.port == 0 {
+            return restarts(member.restarts);
+        }
         if member.pid > 0 {
             return @tr("PID {}", member.pid) + "  ·  :" + member.port + "  ·  " + restarts(member.restarts);
         }
@@ -471,11 +500,17 @@ export global Texts {
         if notice.code == "pool_saved" {
             return @tr("{} now runs {} processes.", notice.first, notice.second);
         }
-        if notice.code == "keep_running_on" {
-            return @tr("{} keeps running, even with no site.", notice.first);
+        if notice.code == "allow_php_on" {
+            return @tr("{} can now be switched on in Services, even with no site.", notice.first);
         }
-        if notice.code == "keep_running_off" {
+        if notice.code == "allow_php_off" {
             return @tr("{} runs only while an enabled site needs it.", notice.first);
+        }
+        if notice.code == "process_name_invalid" {
+            return @tr("Use letters, digits, - and _ for the name.");
+        }
+        if notice.code == "process_name_taken" {
+            return @tr("{} already has a process named {}.", notice.first, notice.second);
         }
         if notice.code == "pool_number_invalid" {
             return @tr("The processes must be whole numbers: at least 1, and the most no fewer than the least.");
@@ -519,6 +554,12 @@ export global Texts {
         if notice.code == "xdebug_not_available" {
             return @tr("php.net has no Xdebug build for PHP {} yet.", notice.first);
         }
+        if notice.code == "process_cmd_empty" {
+            return @tr("The process {} needs a command.", notice.first);
+        }
+        if notice.code == "process_exited" {
+            return @tr("{} exited with code {}.", notice.first, notice.second);
+        }
         if notice.code == "agent_unknown" {
             return @tr("The agent sent a message this version of Ochre does not know. Update Ochre.");
         }
@@ -545,6 +586,9 @@ export global Texts {
     public pure function ask-text(ask: Ask) -> string {
         if ask.code == "remove_site" {
             return @tr("Remove {}? Its folder and files stay on disk.", ask.first);
+        }
+        if ask.code == "remove_process" {
+            return @tr("Stop {} and remove it from {}?", ask.target, ask.first);
         }
         if ask.code == "remove_slot" {
             return @tr("Remove {}? Its downloaded files are deleted.", ask.first);
@@ -658,6 +702,15 @@ export global Texts {
     public pure function option-name(kind: string, value: string) -> string {
         if kind == "php" {
             return value == "" ? @tr("None") : "PHP " + value;
+        }
+        if kind == "restart" {
+            if value == "always" {
+                return @tr("After any exit");
+            }
+            if value == "never" {
+                return @tr("Never");
+            }
+            return @tr("After a failure");
         }
         if kind != "preset" {
             return value;

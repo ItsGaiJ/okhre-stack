@@ -24,7 +24,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use ochre_proto::Tool;
-use slint::{ComponentHandle, Model, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::backend::{Action, UiCommand};
@@ -86,9 +86,11 @@ fn main() -> anyhow::Result<()> {
         .map(settings::load)
         .unwrap_or_default();
     apply_settings(&window, &saved);
+    let allowed_php = saved.allowed_php.clone();
     let settings_file = keep_settings(&window, settings_path, saved);
-    connect_reset(&window, settings_file.clone());
     let commands = backend::spawn(view::Ui::new(&window))?;
+    let _ = commands.send(UiCommand::AllowedPhp(allowed_php));
+    connect_reset(&window, settings_file.clone(), &commands);
     connect_callbacks(&window, &commands);
     // Closing the window ends the GUI only; the agent keeps its services running.
     window.run()?;
@@ -134,6 +136,21 @@ fn apply_settings(window: &AppWindow, settings: &Settings) {
     window.set_maintenance(settings.maintenance);
     window.set_install_from_file(settings.install_from_file);
     window.set_rail_wanted(settings.sidebar_collapsed);
+    window.set_allowed_php(ModelRc::from(Rc::new(VecModel::from(
+        settings
+            .allowed_php
+            .iter()
+            .map(SharedString::from)
+            .collect::<Vec<_>>(),
+    ))));
+}
+
+fn allowed_php(window: &AppWindow) -> Vec<String> {
+    window
+        .get_allowed_php()
+        .iter()
+        .map(|slot| slot.to_string())
+        .collect()
 }
 
 fn read_settings(window: &AppWindow) -> Settings {
@@ -164,6 +181,7 @@ fn read_settings(window: &AppWindow) -> Settings {
         maintenance: window.get_maintenance(),
         install_from_file: window.get_install_from_file(),
         sidebar_collapsed: window.get_rail_wanted(),
+        allowed_php: allowed_php(window),
     }
 }
 
@@ -210,7 +228,12 @@ fn keep_settings(
 
 /// Settings › Reset: the defaults on screen, and no file left behind until a
 /// setting is changed again.
-fn connect_reset(window: &AppWindow, file: Option<Rc<SettingsFile>>) {
+fn connect_reset(
+    window: &AppWindow,
+    file: Option<Rc<SettingsFile>>,
+    commands: &UnboundedSender<UiCommand>,
+) {
+    let commands = commands.clone();
     let weak = window.as_weak();
     window.on_reset_settings(move || {
         let Some(window) = weak.upgrade() else {
@@ -226,6 +249,7 @@ fn connect_reset(window: &AppWindow, file: Option<Rc<SettingsFile>>) {
             }
         }
         apply_settings(&window, &defaults);
+        let _ = commands.send(UiCommand::AllowedPhp(defaults.allowed_php));
     });
 }
 
@@ -256,6 +280,9 @@ fn connect_callbacks(window: &AppWindow, commands: &UnboundedSender<UiCommand>) 
 
     let to_backend = send(commands);
     window.on_toggle_group(move |group| to_backend(UiCommand::ToggleGroup(group.into())));
+
+    let to_backend = send(commands);
+    window.on_toggle_commands(move |site| to_backend(UiCommand::ToggleCommands(site.into())));
 
     let to_backend = send(commands);
     window.on_start_agent(move || to_backend(UiCommand::StartAgent));
@@ -428,6 +455,25 @@ fn connect_sites(window: &AppWindow, commands: &UnboundedSender<UiCommand>) {
     let to_backend = sender(commands);
     window.on_remove_site(move |id| to_backend(UiCommand::RemoveSite(id.into())));
     let to_backend = sender(commands);
+    window.on_save_process(move |panel| {
+        to_backend(UiCommand::SaveProcess {
+            project: panel.slot.into(),
+            original: panel.original.into(),
+            name: panel.name.into(),
+            cmd: panel.cmd.into(),
+            cwd: panel.folder.into(),
+            autostart: panel.autostart,
+            restart: panel.restart.into(),
+        });
+    });
+    let to_backend = sender(commands);
+    window.on_remove_process(move |project, name| {
+        to_backend(UiCommand::RemoveProcess {
+            project: project.into(),
+            name: name.into(),
+        });
+    });
+    let to_backend = sender(commands);
     window.on_update_hosts(move || to_backend(UiCommand::UpdateHosts));
     let to_backend = sender(commands);
     window.on_clear_hosts(move || to_backend(UiCommand::ClearHosts));
@@ -496,8 +542,21 @@ fn connect_versions(window: &AppWindow, commands: &UnboundedSender<UiCommand>) {
         });
     });
     let to_backend = sender(commands);
-    window.on_keep_running(move |slot, on| {
-        to_backend(UiCommand::KeepRunning {
+    let weak = window.as_weak();
+    window.on_allow_php(move |slot, on| {
+        if let Some(window) = weak.upgrade() {
+            let mut slots = allowed_php(&window);
+            slots.retain(|known| known != slot.as_str());
+            if on {
+                slots.push(slot.to_string());
+                slots.sort();
+            }
+            window.set_allowed_php(ModelRc::from(Rc::new(VecModel::from(
+                slots.iter().map(SharedString::from).collect::<Vec<_>>(),
+            ))));
+            window.invoke_settings_changed();
+        }
+        to_backend(UiCommand::AllowPhp {
             slot: slot.into(),
             on,
         });

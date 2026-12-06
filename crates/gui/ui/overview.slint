@@ -104,6 +104,12 @@ export component Overview inherits Scroller {
                 show-dot: false;
             }
 
+            if root.summary.commands-total > 0: Stat {
+                value: root.summary.commands-running + "/" + root.summary.commands-total;
+                label: @tr("Commands running");
+                show-dot: false;
+            }
+
             Stat {
                 value: root.summary.attention.length;
                 label: @tr("Need attention");

@@ -1,0 +1,407 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Every site's processes (a queue worker, `npm run dev`), grouped by site. They
+// run only while their site is enabled. Not services: the Services page does
+// not list them.
+
+import { Theme } from "theme.slint";
+import { Texts } from "texts.slint";
+import { Site, SiteState, Proc, Panel, Ask, Conn } from "types.slint";
+import { AgentBanner, Button, Dot, Icon, IconButton, Icons, MenuFrame, MenuItem, Scroller, Switch } from "controls.slint";
+
+// The name and state columns are as wide as the widest across every site, so
+// all rows line up; the menu stays at the right edge whether the other buttons
+// show or not.
+component CommandRow inherits Rectangle {
+    in property <Proc> proc;
+    // Its site is enabled: it can run.
+    in property <bool> live;
+    in property <length> name-width;
+    in property <length> state-width;
+    callback act(string);
+    callback logs();
+    callback edit();
+    callback remove();
+
+    height: Theme.row-height - 4px;
+    border-radius: Theme.radius-control;
+    background: touch.has-hover ? Theme.hover : transparent;
+    accessible-role: list-item;
+    accessible-label: root.proc.name;
+
+    touch := TouchArea { }
+
+    HorizontalLayout {
+        padding-left: 54px;
+        padding-right: 4px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Dot {
+                tone: root.proc.tone;
+            }
+        }
+
+        Text {
+            vertical-alignment: center;
+            overflow: elide;
+            text: root.proc.name;
+            color: Theme.text;
+            width: root.name-width;
+        }
+
+        Text {
+            vertical-alignment: center;
+            overflow: elide;
+            text: Texts.proc-state(root.proc, root.live);
+            color: Theme.text-2;
+            font-size: Theme.font-small;
+            width: root.state-width;
+        }
+
+        Text {
+            vertical-alignment: center;
+            overflow: elide;
+            text: root.proc.cmd;
+            color: Theme.muted;
+            font-family: Theme.font-mono;
+            font-size: Theme.font-small;
+            horizontal-stretch: 1;
+        }
+
+        if root.live && root.proc.on: VerticalLayout {
+            alignment: center;
+            Button {
+                text: @tr("Restart");
+                clicked => {
+                    root.act("restart");
+                }
+            }
+        }
+
+        if root.live: VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: Icons.logs;
+                label: @tr("Open log");
+                clicked => {
+                    root.logs();
+                }
+            }
+        }
+
+        if root.live: VerticalLayout {
+            alignment: center;
+            Switch {
+                checked: root.proc.on;
+                label: root.proc.name;
+                toggled => {
+                    root.act(root.proc.on ? "stop" : "start");
+                }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: Icons.more;
+                label: @tr("More for {}", root.proc.name);
+                clicked => {
+                    menu.show();
+                }
+            }
+        }
+    }
+
+    menu := PopupWindow {
+        x: parent.width - 170px;
+        y: parent.height;
+        width: 166px;
+        MenuFrame {
+            MenuItem {
+                text: @tr("Edit");
+                clicked => {
+                    root.edit();
+                }
+            }
+            MenuItem {
+                text: @tr("Remove");
+                clicked => {
+                    root.remove();
+                }
+            }
+        }
+    }
+}
+
+component SiteCommands inherits VerticalLayout {
+    in property <Site> site;
+    in property <bool> first;
+    in property <length> name-width;
+    in property <length> state-width;
+    callback act(string, string);
+    callback logs(string);
+    callback panel(Panel);
+    callback ask(Ask);
+    callback toggle(string);
+
+    if !root.first: Rectangle {
+        height: 9px;
+        Rectangle {
+            x: 6px;
+            y: 4px;
+            width: parent.width - 12px;
+            height: 1px;
+            background: Theme.border;
+        }
+    }
+
+    Rectangle {
+        height: Theme.row-height;
+        border-radius: Theme.radius-control;
+        background: header.has-hover ? Theme.hover : transparent;
+        accessible-role: button;
+        accessible-label: root.site.name;
+        accessible-expandable: true;
+        accessible-expanded: !root.site.collapsed;
+        accessible-action-default => {
+            root.toggle(root.site.id);
+        }
+        accessible-action-expand => {
+            root.toggle(root.site.id);
+        }
+
+        header :=TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.toggle(root.site.id);
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 4px;
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                width: 16px;
+                Icon {
+                    icon: root.site.collapsed ? Icons.chevron-right : Icons.chevron-down;
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                Dot {
+                    tone: root.site.tone;
+                }
+            }
+
+            Text {
+                vertical-alignment: center;
+                overflow: elide;
+                text: root.site.name;
+                color: Theme.text;
+                font-weight: 600;
+                max-width: 200px;
+            }
+
+            Text {
+                vertical-alignment: center;
+                overflow: elide;
+                text: root.site.state == SiteState.enabled ? root.site.domain : @tr("site off");
+                color: Theme.muted;
+                font-size: Theme.font-small;
+            }
+
+            // Folded: how many run, since the rows do not show.
+            Text {
+                vertical-alignment: center;
+                overflow: elide;
+                text: root.site.collapsed && root.site.state == SiteState.enabled ? @tr("{}/{} processes running", root.site.processes-running, root.site.processes.length) : "";
+                color: Theme.text-2;
+                font-size: Theme.font-small;
+                horizontal-stretch: 1;
+            }
+
+            VerticalLayout {
+                alignment: center;
+                IconButton {
+                    icon: Icons.plus;
+                    label: @tr("Add a process to {}", root.site.name);
+                    clicked => {
+                        root.panel({ kind: "process", title: root.site.name, slot: root.site.id, autostart: true, restart: "on-failure" });
+                    }
+                }
+            }
+        }
+    }
+
+    // Under the site, like a pool's processes on the Services page.
+    if !root.site.collapsed: Rectangle {
+        Rectangle {
+            x: 14px;
+            width: 1px;
+            background: Theme.border;
+        }
+
+        VerticalLayout {
+            for proc in root.site.processes: CommandRow {
+                proc: proc;
+                live: root.site.state == SiteState.enabled;
+                name-width: root.name-width;
+                state-width: root.state-width;
+                act(action) => {
+                    root.act(action, proc.service);
+                }
+                logs => {
+                    root.logs(proc.service);
+                }
+                edit => {
+                    root.panel({ kind: "process", title: root.site.name, slot: root.site.id, name: proc.name, cmd: proc.cmd, folder: proc.cwd, autostart: proc.autostart, restart: proc.restart, original: proc.name });
+                }
+                remove => {
+                    root.ask({ code: "remove_process", first: root.site.name, tool: root.site.id, target: proc.name });
+                }
+            }
+        }
+    }
+}
+
+export component Commands inherits VerticalLayout {
+    in property <[Site]> sites;
+    in property <Conn> connection;
+    // Processes across every site, as their site files list them.
+    in property <int> count;
+    // The first site with a process: no divider above it.
+    in property <int> first;
+    callback start-agent();
+    callback open-sites();
+    callback act(string, string);
+    callback logs(string);
+    callback panel(Panel);
+    callback ask(Ask);
+    callback toggle(string);
+
+    // Widest name and state across every site, folded ones too, so the
+    // columns do not move when a site folds.
+    property <length> name-width: Math.clamp(names.preferred-width, 40px, 180px) + 8px;
+    property <length> state-width: Math.clamp(states.preferred-width, 40px, 200px) + 8px;
+
+    padding: 12px;
+    spacing: 8px;
+
+    HorizontalLayout {
+        spacing: 6px;
+        Text {
+            color: Theme.text;
+            text: @tr("Commands");
+            font-size: Theme.font-heading;
+            font-weight: 600;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+
+        if root.connection == Conn.connected && root.sites.length > 0: VerticalLayout {
+            alignment: center;
+            Button {
+                text: @tr("Add a process");
+                primary: true;
+                // The panel asks which site, unless there is only one.
+                clicked => {
+                    root.panel({
+                        kind: "process",
+                        title: root.sites.length == 1 ? root.sites[0].name : "",
+                        slot: root.sites.length == 1 ? root.sites[0].id : "",
+                        autostart: true,
+                        restart: "on-failure",
+                    });
+                }
+            }
+        }
+    }
+
+    if root.connection != Conn.connected: AgentBanner {
+        connection: root.connection;
+        start-agent => {
+            root.start-agent();
+        }
+    }
+
+    if root.connection == Conn.connected && root.count == 0: HorizontalLayout {
+        spacing: 10px;
+        Text {
+            text: root.sites.length > 0 ? @tr("No command yet. A site's processes, such as a queue worker or npm run dev, start and stop with the site.") : @tr("No command yet. Add a site first: its processes, such as a queue worker or npm run dev, start and stop with it.");
+            color: Theme.muted;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+
+        if root.sites.length == 0: VerticalLayout {
+            alignment: center;
+            Button {
+                text: @tr("Go to Sites");
+                clicked => {
+                    root.open-sites();
+                }
+            }
+        }
+    }
+
+    Scroller {
+        vertical-stretch: 1;
+        content-height: rows.preferred-height;
+        rows := VerticalLayout {
+            width: parent.width;
+            alignment: start;
+            // Measures the columns; never shown.
+            Rectangle {
+                height: 0px;
+                visible: false;
+                names := VerticalLayout {
+                    for site in root.sites: VerticalLayout {
+                        for proc in site.processes: Text {
+                            text: proc.name;
+                            accessible-role: none;
+                        }
+                    }
+                }
+
+                states := VerticalLayout {
+                    for site in root.sites: VerticalLayout {
+                        for proc in site.processes: Text {
+                            text: Texts.proc-state(proc, site.state == SiteState.enabled);
+                            font-size: Theme.font-small;
+                            accessible-role: none;
+                        }
+                    }
+                }
+            }
+
+            for site[index] in root.sites: VerticalLayout {
+                if site.processes.length > 0: SiteCommands {
+                    site: site;
+                    first: index == root.first;
+                    name-width: root.name-width;
+                    state-width: root.state-width;
+                    toggle(id) => {
+                        root.toggle(id);
+                    }
+                    act(action, service) => {
+                        root.act(action, service);
+                    }
+                    logs(service) => {
+                        root.logs(service);
+                    }
+                    panel(panel) => {
+                        root.panel(panel);
+                    }
+                    ask(question) => {
+                        root.ask(question);
+                    }
+                }
+            }
+        }
+    }
+}

@@ -11,10 +11,10 @@ use slint::{Model, ModelRc, SharedString, VecModel};
 
 use crate::backend::{agent_notice, warning_notice};
 use crate::form::{Field, FormData};
-use crate::sites::SiteView;
+use crate::sites::{ProcView, SiteView};
 use crate::state::{
     GroupView, LOG_ENTRIES, LogChange, LogKind, LogRow, MemberView, Summary, Tone, is_on,
-    member_number,
+    member_tag,
 };
 use crate::ui;
 use crate::versions::{IdleView, OfferView, SlotView, data_folder};
@@ -123,19 +123,25 @@ impl Ui {
         });
     }
 
-    pub fn services(&self, groups: Vec<GroupView>, summary: Summary, log_group: Option<GroupView>) {
+    /// `groups` has everything the Logs page can follow; `on` and `off` are
+    /// the Services page's two lists.
+    pub fn services(
+        &self,
+        groups: Vec<GroupView>,
+        on: Vec<GroupView>,
+        off: Vec<GroupView>,
+        summary: Summary,
+        log_group: Option<GroupView>,
+    ) {
         self.apply(move |window| {
-            let rows: Vec<ui::Group> = groups.iter().map(group).collect();
-            let current = window.get_groups();
-            match current.as_any().downcast_ref::<VecModel<ui::Group>>() {
-                // Same rows: update in place so the list keeps its widgets.
-                Some(model) if model.row_count() == rows.len() => {
-                    for (index, row) in rows.into_iter().enumerate() {
-                        model.set_row_data(index, row);
-                    }
-                }
-                Some(model) => model.set_vec(rows),
-                None => window.set_groups(ModelRc::from(Rc::new(VecModel::from(rows)))),
+            if let Some(model) = replace_groups(&window.get_groups(), &groups) {
+                window.set_groups(model);
+            }
+            if let Some(model) = replace_groups(&window.get_services_on(), &on) {
+                window.set_services_on(model);
+            }
+            if let Some(model) = replace_groups(&window.get_services_off(), &off) {
+                window.set_services_off(model);
             }
             window.set_summary(self::summary(&summary));
             window.set_log_group(log_group.as_ref().map(group).unwrap_or_default());
@@ -200,6 +206,12 @@ impl Ui {
 
     pub fn sites(&self, rows: Vec<SiteView>, chips: Vec<SiteView>) {
         self.apply(move |window| {
+            window.set_command_count(count(rows.iter().map(|row| row.processes.len()).sum()));
+            window.set_first_command_site(
+                rows.iter()
+                    .position(|row| !row.processes.is_empty())
+                    .map_or(-1, count),
+            );
             let rows: Vec<ui::Site> = rows.iter().map(site).collect();
             set_rows(&window.get_sites(), rows, |model| window.set_sites(model));
             let chips: Vec<ui::Site> = chips.iter().map(site).collect();
@@ -500,6 +512,32 @@ fn site(view: &SiteView) -> ui::Site {
             .map(|error| ui_notice(agent_notice(error)))
             .unwrap_or_default(),
         warnings: notices(&view.warnings),
+        processes: ModelRc::from(Rc::new(VecModel::from(
+            view.processes.iter().map(proc).collect::<Vec<_>>(),
+        ))),
+        processes_running: count(
+            view.processes
+                .iter()
+                .filter(|process| process.state == ServiceState::Running)
+                .count(),
+        ),
+        collapsed: view.collapsed,
+    }
+}
+
+fn proc(view: &ProcView) -> ui::Proc {
+    ui::Proc {
+        name: view.name.as_str().into(),
+        service: view.service.as_str().into(),
+        cmd: view.cmd.as_str().into(),
+        cwd: view.cwd.as_str().into(),
+        autostart: view.autostart,
+        restart: view.restart.into(),
+        state: state(view.state),
+        tone: tone(crate::state::tone(view.state)),
+        on: is_on(view.state),
+        exited: view.exit_code.is_some(),
+        exit_code: view.exit_code.unwrap_or(0),
     }
 }
 
@@ -523,7 +561,7 @@ fn slot_row(view: &SlotView) -> ui::SlotRow {
         idle: view
             .pool
             .map_or(0, |pool| i32::try_from(pool.idle).unwrap_or(i32::MAX)),
-        keep_running: view.pool.is_some_and(|pool| pool.run),
+        allowed: view.allowed,
         xdebug: view.xdebug.as_str().into(),
     }
 }
@@ -538,6 +576,25 @@ fn offer(view: &OfferView) -> ui::Offer {
         installed: view.installed,
         support: view.support.as_str().into(),
         date: view.date.as_str().into(),
+    }
+}
+
+/// Same number of rows: updated in place, so the list keeps its widgets.
+/// Returns a new model to set otherwise.
+fn replace_groups(current: &ModelRc<ui::Group>, views: &[GroupView]) -> Option<ModelRc<ui::Group>> {
+    let rows: Vec<ui::Group> = views.iter().map(group).collect();
+    match current.as_any().downcast_ref::<VecModel<ui::Group>>() {
+        Some(model) if model.row_count() == rows.len() => {
+            for (index, row) in rows.into_iter().enumerate() {
+                model.set_row_data(index, row);
+            }
+            None
+        }
+        Some(model) => {
+            model.set_vec(rows);
+            None
+        }
+        None => Some(ModelRc::from(Rc::new(VecModel::from(rows)))),
     }
 }
 
@@ -581,6 +638,8 @@ fn summary(view: &Summary) -> ui::Summary {
         on: count(view.on),
         active: ModelRc::from(Rc::new(VecModel::from(active))),
         attention: ModelRc::from(Rc::new(VecModel::from(attention))),
+        commands_running: count(view.commands_running),
+        commands_total: count(view.commands_total),
     }
 }
 
@@ -594,6 +653,7 @@ fn group(view: &GroupView) -> ui::Group {
         name: view.name.as_str().into(),
         title: view.title.as_str().into(),
         pool: view.pool,
+        run_switch: view.run_switch,
         running: count(view.running),
         total: count(view.members.len()),
         tone: tone(view.tone),
@@ -639,7 +699,7 @@ fn group(view: &GroupView) -> ui::Group {
 
 fn member(view: &MemberView, in_pool: bool) -> ui::Member {
     let short = if in_pool {
-        member_number(&view.name)
+        member_tag(&view.name)
     } else {
         &view.name
     };
@@ -654,6 +714,8 @@ fn member(view: &MemberView, in_pool: bool) -> ui::Member {
             .map_or(0, |pid| i32::try_from(pid).unwrap_or(i32::MAX)),
         port: i32::from(view.port),
         restarts: count(view.restarts as usize),
+        exited: view.exit_code.is_some(),
+        exit_code: view.exit_code.unwrap_or(0),
     }
 }
 

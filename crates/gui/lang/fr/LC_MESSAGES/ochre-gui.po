@@ -38,14 +38,8 @@ msgstr[1] "{n} redémarrages"
 msgid "PID {}"
 msgstr "PID {}"
 
-
-
 msgid "Restart"
 msgstr "Redémarrer"
-
-
-
-
 
 msgid "Services"
 msgstr "Services"
@@ -79,7 +73,6 @@ msgstr "Clair"
 
 msgid "Dark"
 msgstr "Sombre"
-
 
 msgid "running"
 msgstr "en marche"
@@ -609,8 +602,6 @@ msgstr "sans somme de contrôle"
 msgid "installed"
 msgstr "installé"
 
-
-
 msgid "Back"
 msgstr "Retour"
 
@@ -619,7 +610,6 @@ msgstr "Installer une version"
 
 msgid "No PHP version is installed."
 msgstr "Aucune version de PHP n'est installée."
-
 
 msgid "Nothing on offer could be read."
 msgstr "Aucune version proposée n'a pu être lue."
@@ -636,10 +626,8 @@ msgstr "Aller aux sites"
 msgid "Go to Versions"
 msgstr "Aller aux versions"
 
-
 msgid "Newer patches are available: {}. Use Update on their row."
 msgstr "Des correctifs plus récents sont disponibles : {}. Utilisez Mettre à jour sur leur ligne."
-
 
 msgid "{} is installed."
 msgstr "{} est installé."
@@ -667,9 +655,6 @@ msgstr "Choisissez le dossier du site, ou tapez son chemin et appuyez sur Entré
 
 msgid "Check for new versions"
 msgstr "Rechercher de nouvelles versions"
-
-msgid "Idle: starts when an enabled site needs it"
-msgstr "Au repos : démarre quand un site activé en a besoin"
 
 msgid "in use"
 msgstr "utilisé"
@@ -782,6 +767,63 @@ msgstr "{} ne peut pas être un nom de base de données : utilisez a-z, 0-9 et _
 msgid "php.net has no Xdebug build for PHP {} yet."
 msgstr "php.net n'a pas encore de version de Xdebug pour PHP {}."
 
+msgid "exit code {}"
+msgstr "code de sortie {}"
+
+msgid "Stop {} and remove it from {}?"
+msgstr "Arrêter {} et le retirer de {} ?"
+
+msgid "After any exit"
+msgstr "Après tout arrêt"
+
+msgid "Never"
+msgstr "Jamais"
+
+msgid "After a failure"
+msgstr "Après un échec"
+
+msgid "off with the site"
+msgstr "arrêté avec le site"
+
+msgid "Add a process to {}"
+msgstr "Ajouter un processus à {}"
+
+msgid "Add a process"
+msgstr "Ajouter un processus"
+
+msgid "Command"
+msgstr "Commande"
+
+msgid "php artisan queue:work"
+msgstr "php artisan queue:work"
+
+msgid "the site's folder"
+msgstr "le dossier du site"
+
+msgid "Start with the site"
+msgstr "Démarrer avec le site"
+
+msgid "Restart it"
+msgstr "Le redémarrer"
+
+msgid "Runs in the site's folder with the site's PHP first on its Path. Its output goes to its log."
+msgstr "S'exécute dans le dossier du site, avec le PHP du site en tête de son Path. Sa sortie va dans son journal."
+
+msgid "queue"
+msgstr "queue"
+
+msgid "Use letters, digits, - and _ for the name."
+msgstr "Utilisez des lettres, des chiffres, - et _ pour le nom."
+
+msgid "{} already has a process named {}."
+msgstr "{} a déjà un processus nommé {}."
+
+msgid "The process {} needs a command."
+msgstr "Le processus {} a besoin d'une commande."
+
+msgid "{} exited with code {}."
+msgstr "{} s'est arrêté avec le code {}."
+
 msgid "Saving the data of {}…"
 msgstr "Sauvegarde des données de {}…"
 
@@ -881,12 +923,6 @@ msgstr "Nom à confirmer"
 msgid "Databases"
 msgstr "Bases de données"
 
-msgid "Keep running"
-msgstr "Toujours lancé"
-
-msgid "Keep {} running"
-msgstr "Garder {} lancé"
-
 msgid "Install from a file"
 msgstr "Installer depuis un fichier"
 
@@ -944,9 +980,6 @@ msgstr "Xdebug est désactivé pour {}."
 msgid "{} now runs {} processes."
 msgstr "{} lance désormais {} processus."
 
-msgid "{} keeps running, even with no site."
-msgstr "{} reste lancé, même sans site."
-
 msgid "{} runs only while an enabled site needs it."
 msgstr "{} ne tourne que lorsqu'un site activé en a besoin."
 
@@ -991,3 +1024,47 @@ msgstr "Innovation"
 
 msgid "Install {} from a file"
 msgstr "Installer {} depuis un fichier"
+
+msgid "Commands"
+msgstr "Commandes"
+
+msgid "Commands running"
+msgstr "Commandes lancées"
+
+msgid "No command yet. A site's processes, such as a queue worker or npm run dev, start and stop with the site."
+msgstr "Aucune commande pour l'instant. Les processus d'un site, comme un worker de file d'attente ou npm run dev, démarrent et s'arrêtent avec le site."
+
+msgid "No command yet. Add a site first: its processes, such as a queue worker or npm run dev, start and stop with it."
+msgstr "Aucune commande pour l'instant. Ajoutez d'abord un site : ses processus, comme un worker de file d'attente ou npm run dev, démarrent et s'arrêtent avec lui."
+
+msgid "site off"
+msgstr "site arrêté"
+
+msgid "{}/{} processes running"
+msgstr "{}/{} processus lancés"
+
+msgid "{n} process, off with the site"
+msgid_plural "{n} processes, off with the site"
+msgstr[0] "{n} processus, arrêté avec le site"
+msgstr[1] "{n} processus, arrêtés avec le site"
+
+msgid "Edit {} of {}"
+msgstr "Modifier {} de {}"
+
+msgid "Running"
+msgstr "En marche"
+
+msgid "Off"
+msgstr "Arrêtés"
+
+msgid "Allow without a site"
+msgstr "Autoriser sans site"
+
+msgid "{} can now be switched on in Services, even with no site."
+msgstr "{} peut maintenant être lancé depuis Services, même sans site."
+
+msgid "Site"
+msgstr "Site"
+
+msgid "Choose a site"
+msgstr "Choisir un site"

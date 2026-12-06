@@ -49,6 +49,9 @@ pub struct Settings {
     /// Versions › *Install from a file*.
     pub install_from_file: bool,
     pub sidebar_collapsed: bool,
+    /// Versions › *Allow without a site*: the PHP versions the Services page
+    /// lists, switched off, though no site uses them.
+    pub allowed_php: Vec<String>,
 }
 
 impl Default for Settings {
@@ -62,6 +65,7 @@ impl Default for Settings {
             maintenance: false,
             install_from_file: false,
             sidebar_collapsed: false,
+            allowed_php: Vec::new(),
         }
     }
 }
@@ -118,6 +122,7 @@ mod tests {
             maintenance: true,
             install_from_file: true,
             sidebar_collapsed: true,
+            allowed_php: vec!["7.4".to_owned()],
         };
         let text = toml::to_string(&settings).unwrap();
         assert!(text.contains("navigation = \"top-bar\""), "{text}");

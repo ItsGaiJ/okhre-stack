@@ -15,8 +15,12 @@ export struct Member {
     // Running or on its way there: what the on/off switch shows.
     on: bool,
     pid: int,
+    // 0 for a process.
     port: int,
     restarts: int,
+    // A process that ended on its own, and its code.
+    exited: bool,
+    exit-code: int,
 }
 
 // An error to show: an agent error code or one of the GUI's own codes
@@ -34,6 +38,9 @@ export struct Group {
     name: string,
     title: string,
     pool: bool,
+    // Its switch is the remembered run setting: MySQL, Redis, Mailpit,
+    // RustFS, and a PHP version no site uses.
+    run-switch: bool,
     running: int,
     total: int,
     tone: Tone,
@@ -72,11 +79,14 @@ export struct Summary {
     on: int,
     active: [Group],
     attention: [Member],
+    // Sites' processes.
+    commands-running: int,
+    commands-total: int,
 }
 
 // One line of the followed log, or a state the service entered meanwhile.
 export struct LogRow {
-    // The pool member that wrote it; empty for a single service.
+    // The pool member or process that wrote it; empty for a single service.
     tag: string,
     status: bool,
     state: SvcState,
@@ -86,6 +96,25 @@ export struct LogRow {
 
 
 export enum SiteState { enabled, disabled, invalid }
+
+// A process of a site, such as a queue worker.
+export struct Proc {
+    name: string,
+    // Its service: blog/worker.
+    service: string,
+    cmd: string,
+    // A folder inside the site; empty for the site's folder.
+    cwd: string,
+    autostart: bool,
+    // always, on-failure or never.
+    restart: string,
+    state: SvcState,
+    tone: Tone,
+    on: bool,
+    // It ended on its own, with this code.
+    exited: bool,
+    exit-code: int,
+}
 
 // One row of the Sites page.
 export struct Site {
@@ -107,6 +136,10 @@ export struct Site {
     ejected: bool,
     error: Notice,
     warnings: [Notice],
+    processes: [Proc],
+    processes-running: int,
+    // Its processes are folded away on the Commands page.
+    collapsed: bool,
 }
 
 // The Add / Edit site form. Domains are a separate list (form-domains).
@@ -164,7 +197,8 @@ export struct SlotRow {
     min: int,
     max: int,
     idle: int,
-    keep-running: bool,
+    // Allow without a site: the Services page lists it, to be switched on.
+    allowed: bool,
     xdebug: string,
 }
 
@@ -221,13 +255,21 @@ export struct Panel {
     max: string,
     idle: string,
     // remove_data: where the data is and what to type to delete it.
+    // process: the folder it runs in and its name; slot is the site's id,
+    // title its name.
     folder: string,
     name: string,
+    // process: as typed; restart is always, on-failure or never. original:
+    // the name of the process edited, empty when adding one.
+    cmd: string,
+    autostart: bool,
+    restart: string,
+    original: string,
 }
 
 // A question before an action that cannot be undone, or that needs consent:
 // remove_site, remove_slot, install_unverified, update_hosts, drop_database,
-// xdebug_unverified.
+// xdebug_unverified, remove_process (tool: the site's id, target: the process).
 export struct Ask {
     code: string,
     first: string,

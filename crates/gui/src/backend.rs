@@ -14,9 +14,10 @@ use ochre_proto::client::{Caller, Client, ClientError};
 use ochre_proto::{
     Available, Call, Databases, DbName, DbSlot, ErrorBody, ErrorCode, Event, Hello, HostsStatus,
     LogLines, LogsTail, NginxSelected, NginxUse, PROTOCOL_VERSION, PhpSetPool, PhpXdebug,
-    PoolSettings, ProjectId, ProjectInfo, ProjectRecord, Rescanned, ServiceSetRun, ServiceStatus,
-    SlotInstall, SlotInstalled, SlotList, SlotParams, SlotRemoved, SlotRolledBack, SlotUpdated,
-    Subscribe, Target, TlsStatus, Tool, ToolParams, Topic, Warning, WarningCode, XdebugSet,
+    PoolSettings, ProcessRecord, ProjectId, ProjectInfo, ProjectRecord, ProjectUpdate, Rescanned,
+    RestartPolicy, ServiceSetRun, ServiceStatus, SlotInstall, SlotInstalled, SlotList, SlotParams,
+    SlotRemoved, SlotRolledBack, SlotUpdated, Subscribe, Target, TlsStatus, Tool, ToolParams,
+    Topic, Warning, WarningCode, XdebugSet,
 };
 use serde_json::{Map, Value};
 use tokio::sync::mpsc;
@@ -56,6 +57,8 @@ pub enum UiCommand {
     },
     SelectLog(String),
     ToggleGroup(String),
+    /// Folds or unfolds a site on the Commands page.
+    ToggleCommands(String),
     StartAgent,
     /// An empty Add site form.
     NewSite,
@@ -69,6 +72,21 @@ pub enum UiCommand {
     SaveSite(FormData),
     SetSiteEnabled(String, bool),
     RemoveSite(String),
+    /// From the process panel; `original` is the name of the process edited,
+    /// empty when adding. `restart` is always, on-failure or never.
+    SaveProcess {
+        project: String,
+        original: String,
+        name: String,
+        cmd: String,
+        cwd: String,
+        autostart: bool,
+        restart: String,
+    },
+    RemoveProcess {
+        project: String,
+        name: String,
+    },
     Eject(String, bool),
     UpdateHosts,
     /// Removes the hosts block through ochre-helper.
@@ -104,7 +122,12 @@ pub enum UiCommand {
         tool: Tool,
         title: String,
     },
-    KeepRunning {
+    /// The PHP versions *Allow without a site* is on for, from the window's
+    /// settings.
+    AllowedPhp(Vec<String>),
+    /// Versions › *Allow without a site*; off also stops the version if it
+    /// was set to run.
+    AllowPhp {
         slot: String,
         on: bool,
     },
@@ -192,6 +215,8 @@ pub fn spawn(ui: Ui) -> anyhow::Result<mpsc::UnboundedSender<UiCommand>> {
                 back,
                 state: State::default(),
                 agent: AgentView::default(),
+                allowed_php: BTreeSet::new(),
+                folded_sites: BTreeSet::new(),
             };
             runtime.block_on(backend.run(commands));
         })?;
@@ -227,6 +252,10 @@ struct Backend {
     back: mpsc::UnboundedSender<UiCommand>,
     state: State,
     agent: AgentView,
+    /// Versions › *Allow without a site*, kept in the window's settings.
+    allowed_php: BTreeSet<String>,
+    /// Sites folded on the Commands page, by id.
+    folded_sites: BTreeSet<String>,
 }
 
 impl Backend {
@@ -343,7 +372,15 @@ impl Backend {
                 self.refresh_projects(caller).await;
                 self.refresh_slots(caller).await;
             }
-            Event::ProjectChanged { .. } | Event::HostsOutOfSync { .. } => {
+            Event::ProjectChanged { .. } => {
+                // A removed or disabled project's processes are gone, and no
+                // event says so. Projects first: they name the processes' rows.
+                self.refresh_projects(caller).await;
+                if let Err(err) = self.refresh(caller).await {
+                    self.ui.notice(notice(&err));
+                }
+            }
+            Event::HostsOutOfSync { .. } => {
                 self.refresh_projects(caller).await;
             }
             Event::SlotChanged { .. } | Event::SlotUpdated { .. } => {
@@ -390,6 +427,8 @@ impl Backend {
                     self.ui.task(Some(task.clone()));
                 }
             }
+            // A process's exit code also comes with its status, which the
+            // log shows.
             Event::PortReassigned { .. }
             | Event::ServiceFailed { .. }
             | Event::LogWarning { .. } => {}
@@ -412,6 +451,12 @@ impl Backend {
                 self.state.toggle(&group);
                 self.push_services();
             }
+            UiCommand::ToggleCommands(site) => {
+                if !self.folded_sites.remove(&site) {
+                    self.folded_sites.insert(site);
+                }
+                self.push_agent_view();
+            }
             UiCommand::StartAgent => {}
             UiCommand::PickFolder { title, for_form } => self.pick_folder(title, for_form),
             UiCommand::NewSite => {
@@ -432,6 +477,36 @@ impl Backend {
                     Call::ProjectDisable(id)
                 };
                 self.spawn_call(caller, call, None);
+            }
+            UiCommand::SaveProcess {
+                project,
+                original,
+                name,
+                cmd,
+                cwd,
+                autostart,
+                restart,
+            } => {
+                let process = ProcessRecord {
+                    name: name.trim().to_owned(),
+                    cmd: cmd.trim().to_owned(),
+                    autostart,
+                    restart: match restart.as_str() {
+                        "always" => RestartPolicy::Always,
+                        "never" => RestartPolicy::Never,
+                        _ => RestartPolicy::OnFailure,
+                    },
+                    cwd: Some(cwd.trim().to_owned()).filter(|cwd| !cwd.is_empty()),
+                    env: BTreeMap::new(),
+                };
+                self.save_process(caller, &project, &original, process);
+            }
+            UiCommand::RemoveProcess { project, name } => {
+                if let Some(mut processes) = self.processes_of(&project) {
+                    processes.retain(|process| process.name != name);
+                    let call = set_processes(project, processes);
+                    self.spawn_call(caller, call, None);
+                }
             }
             UiCommand::RemoveSite(id) => {
                 self.spawn_call(caller, Call::ProjectRemove(ProjectId { id }), None);
@@ -567,23 +642,41 @@ impl Backend {
                     Some(NoticeView::new("nginx_selected", &selected.slot, ""))
                 });
             }
-            UiCommand::KeepRunning { slot, on } => {
+            UiCommand::AllowedPhp(slots) => {
+                self.allowed_php = slots.into_iter().collect();
+                self.push_slots();
+            }
+            UiCommand::AllowPhp { slot, on } => {
                 let title = tool_title(Tool::Php, &slot);
-                let call = Call::PhpSetPool(PhpSetPool {
-                    slot,
-                    min: None,
-                    max: None,
-                    idle: None,
-                    run: Some(on),
-                });
-                let code = if on {
-                    "keep_running_on"
+                let runs = self
+                    .sections()
+                    .iter()
+                    .flat_map(|(_, rows)| rows)
+                    .any(|row| {
+                        row.tool == Tool::Php
+                            && row.slot == slot
+                            && row.pool.is_some_and(|pool| pool.run)
+                    });
+                if on {
+                    self.allowed_php.insert(slot);
                 } else {
-                    "keep_running_off"
-                };
-                self.spawn_change(caller, call, move |_| {
-                    Some(NoticeView::new(code, &title, ""))
-                });
+                    self.allowed_php.remove(&slot);
+                    if runs {
+                        self.agent
+                            .switching
+                            .insert((Tool::Php, slot.clone()), false);
+                        let call = Call::ServiceSetRun(ServiceSetRun {
+                            tool: Tool::Php,
+                            slot: Some(slot.clone()),
+                            run: false,
+                        });
+                        self.spawn_call(caller, call, Some(Done::RunSet(Tool::Php, slot)));
+                    }
+                }
+                let code = if on { "allow_php_on" } else { "allow_php_off" };
+                self.ui
+                    .versions_result(Some(NoticeView::new(code, &title, "")));
+                self.push_slots();
             }
             UiCommand::Xdebug {
                 slot,
@@ -881,6 +974,69 @@ impl Backend {
                 }
             };
             let _ = back.send(UiCommand::Done(Done::TaskEnded(result)));
+        });
+    }
+
+    fn processes_of(&self, project: &str) -> Option<Vec<ProcessRecord>> {
+        self.agent
+            .projects
+            .iter()
+            .find(|info| info.id == project)
+            .and_then(|info| info.project.as_ref())
+            .map(|record| record.processes.clone())
+    }
+
+    /// Checked here first, so the panel can say what is wrong in plain words.
+    /// An edited process keeps its place and its environment.
+    fn save_process(
+        &self,
+        caller: &Caller,
+        project: &str,
+        original: &str,
+        mut process: ProcessRecord,
+    ) {
+        let Some(mut processes) = self.processes_of(project) else {
+            return;
+        };
+        let edited = processes
+            .iter()
+            .position(|other| !original.is_empty() && other.name == original);
+        if let Some(at) = edited {
+            let old = processes.remove(at);
+            process.env = old.env;
+        }
+        if !ochre_core::process::valid_name(&process.name) {
+            self.ui
+                .panel_notice(NoticeView::new("process_name_invalid", "", ""));
+            return;
+        }
+        if processes
+            .iter()
+            .any(|other| other.name.eq_ignore_ascii_case(&process.name))
+        {
+            let site = self
+                .agent
+                .projects
+                .iter()
+                .find(|info| info.id == project)
+                .and_then(|info| info.project.as_ref()?.name.clone())
+                .unwrap_or_else(|| project.to_owned());
+            self.ui
+                .panel_notice(NoticeView::new("process_name_taken", &site, &process.name));
+            return;
+        }
+        match edited {
+            Some(at) => processes.insert(at, process),
+            None => processes.push(process),
+        }
+        let call = set_processes(project.to_owned(), processes);
+        let caller = caller.clone();
+        let ui = self.ui.clone();
+        tokio::spawn(async move {
+            match caller.call(call).await {
+                Ok(_) => ui.close_panel(),
+                Err(err) => ui.panel_notice(notice(&err)),
+            }
         });
     }
 
@@ -1205,6 +1361,8 @@ impl Backend {
             Err(err) => tracing::warn!("cannot read the TLS status: {err}"),
         }
         self.push_agent_view();
+        // Sites name their processes' rows.
+        self.push_services();
     }
 
     async fn refresh_slots(&mut self, caller: &Caller) {
@@ -1246,7 +1404,11 @@ impl Backend {
             .iter()
             .map(|tool| {
                 let list = self.agent.lists.get(tool).unwrap_or(&empty);
-                (*tool, versions::slots(list, self.agent.available.get(tool)))
+                let mut rows = versions::slots(list, self.agent.available.get(tool));
+                for row in rows.iter_mut().filter(|row| row.tool == Tool::Php) {
+                    row.allowed |= self.allowed_php.contains(&row.slot);
+                }
+                (*tool, rows)
             })
             .collect()
     }
@@ -1264,7 +1426,10 @@ impl Backend {
     }
 
     fn push_agent_view(&self) {
-        let rows = sites::sites(&self.agent.projects, &self.groups());
+        let mut rows = sites::sites(&self.agent.projects, &self.groups());
+        for row in &mut rows {
+            row.collapsed = self.folded_sites.contains(&row.id);
+        }
         let chips = sites::up(&rows);
         self.ui.sites(rows, chips);
         self.push_status_notice();
@@ -1276,6 +1441,17 @@ impl Backend {
         let sections = self.sections();
         if let Some((_, php)) = sections.iter().find(|(tool, _)| *tool == Tool::Php) {
             versions::calm_pools(php, &mut groups);
+        }
+        for group in groups.iter_mut().filter(|group| group.project) {
+            let site = self
+                .agent
+                .projects
+                .iter()
+                .find(|info| group.name.strip_suffix('/') == Some(info.id.as_str()))
+                .and_then(|info| info.project.as_ref()?.name.clone());
+            if let Some(site) = site {
+                group.title = site;
+            }
         }
         groups
     }
@@ -1396,7 +1572,9 @@ impl Backend {
         }
     }
 
-    /// The Services page: its rows, then the installed services that idle.
+    /// The Services page: the services on, then those off and the PHP
+    /// versions allowed without a site. Sites' processes are not services:
+    /// only the Logs page lists them with the services.
     fn push_services(&self) {
         let sections = self.sections();
         let rows = |wanted: Tool| {
@@ -1410,6 +1588,23 @@ impl Backend {
         let unneeded = versions::unneeded_pools(rows(Tool::Php), &groups);
         groups.retain(|group| !unneeded.contains(&group.name));
         for group in &mut groups {
+            group.run_switch = match &group.tool {
+                Some((Tool::Mysql | Tool::Redis | Tool::Mailpit | Tool::Rustfs, _)) => true,
+                Some((Tool::Php, slot)) => {
+                    match rows(Tool::Php)
+                        .iter()
+                        .find(|row| &row.slot == slot && row.used_by.is_empty())
+                    {
+                        Some(row) => {
+                            // A pool's run setting is in its pool info, not its members' status.
+                            group.run = row.pool.is_some_and(|pool| pool.run);
+                            true
+                        }
+                        None => false,
+                    }
+                }
+                _ => false,
+            };
             if let Some(on) = group
                 .tool
                 .as_ref()
@@ -1423,9 +1618,14 @@ impl Backend {
             .iter()
             .find(|group| Some(group.name.as_str()) == self.state.log_target())
             .cloned();
-        let running: Vec<&str> = groups.iter().map(|group| group.name.as_str()).collect();
-        let idle = versions::idle(rows(Tool::Php), rows(Tool::Nginx), &running);
-        self.ui.services(groups, summary, log_group);
+        let shown: Vec<&str> = groups.iter().map(|group| group.name.as_str()).collect();
+        let idle = versions::idle(rows(Tool::Php), &shown);
+        let (on, off): (Vec<GroupView>, Vec<GroupView>) = groups
+            .iter()
+            .filter(|group| !group.project)
+            .cloned()
+            .partition(GroupView::is_on);
+        self.ui.services(groups, on, off, summary, log_group);
         self.ui.idle_services(idle);
     }
 
@@ -1638,7 +1838,6 @@ pub fn warning_notice(warning: &Warning) -> NoticeView {
             param("port"),
             param("process"),
         ),
-        WarningCode::ProcessExited => (code_name(warning.code), param("name"), param("exit_code")),
         WarningCode::LocalPortInUse => (
             if param("process").is_empty() {
                 "local_port_in_use_unknown"
@@ -1669,6 +1868,7 @@ pub fn warning_notice(warning: &Warning) -> NoticeView {
             String::new(),
         ),
         WarningCode::DataKept => (code_name(warning.code), param("path"), String::new()),
+        WarningCode::ProcessExited => (code_name(warning.code), param("name"), param("exit_code")),
         WarningCode::Unknown => ("agent_unknown".to_owned(), String::new(), String::new()),
     };
     NoticeView::new(&code, &first, &second)
@@ -1792,6 +1992,14 @@ pub fn agent_notice(body: &ErrorBody) -> NoticeView {
         return notice.with_action("install_file", "mysql");
     }
     notice
+}
+
+fn set_processes(id: String, processes: Vec<ProcessRecord>) -> Call {
+    Call::ProjectUpdate(ProjectUpdate {
+        id,
+        processes: Some(processes),
+        ..ProjectUpdate::default()
+    })
 }
 
 #[cfg(test)]

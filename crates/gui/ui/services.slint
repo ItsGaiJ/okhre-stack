@@ -2,19 +2,21 @@
 
 import { Theme } from "theme.slint";
 import { Texts } from "texts.slint";
-import { Group, Member, Conn, LogRow, Tone, Idle } from "types.slint";
+import { Group, Member, Conn, LogRow, Tone, Idle, SvcState } from "types.slint";
 import { AgentBanner, Button, Dot, Icon, IconButton, Icons, MemberDots, MenuFrame, MenuItem, Scroller, Segmented, Switch } from "controls.slint";
 import { LogView } from "logs.slint";
 
 // Restart (while on or switched on), the log, a menu for MySQL, Redis, Mailpit and
-// RustFS, and the on/off switch, kept at the right edge. Their switch is the
-// run setting (run_on, run_off); the others' starts and stops the service.
+// RustFS, and the on/off switch, kept at the right edge. With run-switch (those
+// four, and a PHP version no site uses) the switch is the remembered run
+// setting (run_on, run_off); otherwise it starts and stops the service.
 component Actions inherits HorizontalLayout {
     in property <bool> on;
     in property <string> label;
     // php, nginx, mysql, redis, mailpit or rustfs; empty for a pool member.
     in property <string> tool;
     in property <bool> run;
+    in property <bool> run-switch;
     property <bool> tool-service: root.tool == "mysql" || root.tool == "redis" || root.tool == "mailpit" || root.tool == "rustfs";
     callback act(string);
     callback logs();
@@ -24,7 +26,7 @@ component Actions inherits HorizontalLayout {
     spacing: 6px;
     alignment: end;
     // A service switched on that failed is retried with it.
-    if root.on || (root.tool-service && root.run): VerticalLayout {
+    if root.on || (root.run-switch && root.run): VerticalLayout {
         alignment: center;
         Button {
             text: @tr("Restart");
@@ -84,10 +86,10 @@ component Actions inherits HorizontalLayout {
     VerticalLayout {
         alignment: center;
         Switch {
-            checked: root.tool-service ? root.run : root.on;
+            checked: root.run-switch ? root.run : root.on;
             label: root.label;
             toggled => {
-                if root.tool-service {
+                if root.run-switch {
                     root.act(root.run ? "run_off" : "run_on");
                 } else {
                     root.act(root.on ? "stop" : "start");
@@ -134,26 +136,28 @@ component MemberRow inherits Rectangle {
         }
 
         Text {
+            vertical-alignment: center;
+            overflow: elide;
             color: Theme.text;
             text: root.member.name;
             min-width: 60px;
-            vertical-alignment: center;
         }
 
         Text {
+            vertical-alignment: center;
+            overflow: elide;
             text: Texts.state-name(root.member.state);
             color: Theme.text-2;
             min-width: 92px;
-            vertical-alignment: center;
         }
 
         Text {
+            vertical-alignment: center;
+            overflow: elide;
             text: Texts.member-info(root.member);
             color: Theme.muted;
             font-size: Theme.font-small;
             horizontal-stretch: 1;
-            overflow: elide;
-            vertical-alignment: center;
         }
 
         Actions {
@@ -245,18 +249,20 @@ component GroupRow inherits VerticalLayout {
             }
 
             Text {
+                vertical-alignment: center;
+                overflow: elide;
                 color: Theme.text;
                 text: root.group.title;
                 font-weight: 600;
                 min-width: 84px;
-                vertical-alignment: center;
             }
 
             Text {
+                vertical-alignment: center;
+                overflow: elide;
                 text: Texts.group-state(root.group);
                 color: Theme.text-2;
                 min-width: 92px;
-                vertical-alignment: center;
             }
 
             // Kept for single services too, so the ports line up.
@@ -284,6 +290,7 @@ component GroupRow inherits VerticalLayout {
                 label: root.group.title;
                 tool: root.group.tool;
                 run: root.group.run;
+                run-switch: root.group.run-switch;
                 act(action) => {
                     if action == "run_on" || action == "run_off" {
                         root.service-act(action, root.group);
@@ -358,12 +365,13 @@ component GroupRow inherits VerticalLayout {
     }
 }
 
-// An installed service that no enabled site needs, so it does not run. A
-// PHP version can be kept running anyway.
+// A PHP version allowed without a site (Versions page) that does not run:
+// its switch sets it to run, as MySQL's does.
 component IdleRow inherits VerticalLayout {
     in property <Idle> idle;
     in property <bool> first;
-    callback keep-running(string);
+    in property <bool> advanced;
+    callback run(string);
 
     if !root.first: Rectangle {
         height: 5px;
@@ -383,6 +391,10 @@ component IdleRow inherits VerticalLayout {
             padding-left: 6px;
             padding-right: 6px;
             spacing: 8px;
+            if root.advanced: Rectangle {
+                width: 16px;
+            }
+
             VerticalLayout {
                 alignment: center;
                 Dot {
@@ -391,7 +403,7 @@ component IdleRow inherits VerticalLayout {
             }
 
             Text {
-                color: Theme.muted;
+                color: Theme.text;
                 text: root.idle.title;
                 font-weight: 600;
                 min-width: 84px;
@@ -399,26 +411,20 @@ component IdleRow inherits VerticalLayout {
             }
 
             Text {
-                text: @tr("Idle: starts when an enabled site needs it");
-                color: Theme.muted;
+                text: Texts.state-name(SvcState.stopped);
+                color: Theme.text-2;
+                min-width: 92px;
                 horizontal-stretch: 1;
-                overflow: elide;
                 vertical-alignment: center;
             }
 
-            if root.idle.tool == "php": Text {
-                text: @tr("Keep running");
-                color: Theme.text-2;
-                font-size: Theme.font-small;
-                vertical-alignment: center;
-            }
-            if root.idle.tool == "php": VerticalLayout {
+            VerticalLayout {
                 alignment: center;
                 Switch {
                     checked: false;
-                    label: @tr("Keep {} running", root.idle.title);
+                    label: root.idle.title;
                     toggled => {
-                        root.keep-running(root.idle.slot);
+                        root.run(root.idle.slot);
                     }
                 }
             }
@@ -428,7 +434,7 @@ component IdleRow inherits VerticalLayout {
 
 component IdleCard inherits Rectangle {
     in property <Idle> idle;
-    callback keep-running(string);
+    callback run(string);
 
     border-radius: Theme.radius-card;
     border-width: 1px;
@@ -439,7 +445,6 @@ component IdleCard inherits Rectangle {
     VerticalLayout {
         padding: 12px;
         spacing: 6px;
-        alignment: start;
         HorizontalLayout {
             spacing: 8px;
             VerticalLayout {
@@ -450,7 +455,7 @@ component IdleCard inherits Rectangle {
             }
 
             Text {
-                color: Theme.muted;
+                color: Theme.text;
                 text: root.idle.title;
                 font-weight: 600;
                 horizontal-stretch: 1;
@@ -460,31 +465,33 @@ component IdleCard inherits Rectangle {
         }
 
         Text {
-            text: @tr("Idle: starts when an enabled site needs it");
-            color: Theme.muted;
+            text: Texts.state-name(SvcState.stopped);
+            color: Theme.text-2;
             font-size: Theme.font-small;
-            wrap: word-wrap;
         }
 
-        if root.idle.tool == "php": HorizontalLayout {
-            spacing: 8px;
-            alignment: end;
-            Text {
-                text: @tr("Keep running");
-                color: Theme.text-2;
-                font-size: Theme.font-small;
-                vertical-alignment: center;
-            }
+        Rectangle {
+            min-height: 8px;
+        }
 
+        HorizontalLayout {
+            alignment: end;
             Switch {
                 checked: false;
-                label: @tr("Keep {} running", root.idle.title);
+                label: root.idle.title;
                 toggled => {
-                    root.keep-running(root.idle.slot);
+                    root.run(root.idle.slot);
                 }
             }
         }
     }
+}
+
+// Running, or Off, above its part of the list.
+component SectionTitle inherits Text {
+    color: Theme.text-2;
+    font-size: Theme.font-small;
+    font-weight: 600;
 }
 
 component Card inherits Rectangle {
@@ -567,6 +574,7 @@ component Card inherits Rectangle {
             label: root.group.title;
             tool: root.group.tool;
             run: root.group.run;
+            run-switch: root.group.run-switch;
             act(action) => {
                 if action == "run_on" || action == "run_off" {
                     root.service-act(action, root.group);
@@ -585,7 +593,9 @@ component Card inherits Rectangle {
 }
 
 export component Services inherits VerticalLayout {
-    in property <[Group]> groups;
+    // Services on (running, starting, restarting), and the others.
+    in property <[Group]> running;
+    in property <[Group]> off;
     in property <Conn> connection;
     in property <bool> advanced;
     in property <string> log-target;
@@ -603,13 +613,14 @@ export component Services inherits VerticalLayout {
     callback start-agent();
     // Whether any PHP or nginx version is installed; picks the empty page's hint.
     in property <bool> installed;
-    // Installed services no enabled site needs: PHP 8.3, nginx.
+    // PHP versions allowed without a site that do not run.
     in property <[Idle]> idle;
     callback open-page(int);
     // run_on, run_off, open, connection or databases, on a MySQL, Redis, Mailpit
     // or RustFS row.
     callback service-act(string, Group);
-    callback keep-running(string);
+    // Sets a PHP version that no site uses to run.
+    callback run-php(string);
 
     // Whether any group is on; decides between Stop all / Restart all and Start all.
     in property <bool> any-on;
@@ -651,7 +662,7 @@ export component Services inherits VerticalLayout {
                 }
             }
         }
-        if root.connection == Conn.connected && !root.any-on && root.groups.length > 0: VerticalLayout {
+        if root.connection == Conn.connected && !root.any-on && root.off.length > 0: VerticalLayout {
             alignment: center;
             Button {
                 text: @tr("Start all");
@@ -678,7 +689,7 @@ export component Services inherits VerticalLayout {
         }
     }
 
-    if root.connection == Conn.connected && root.groups.length == 0: HorizontalLayout {
+    if root.connection == Conn.connected && root.running.length + root.off.length + root.idle.length == 0: HorizontalLayout {
         spacing: 10px;
         Text {
             text: root.installed ? @tr("Nothing runs yet. PHP and nginx start on their own while an enabled site needs them.") : @tr("Nothing runs yet. Install PHP and nginx, then add a site: they start while a site needs them.");
@@ -708,7 +719,45 @@ export component Services inherits VerticalLayout {
             rows := VerticalLayout {
                 width: parent.width;
                 alignment: start;
-                for group[index] in root.groups: GroupRow {
+                if root.running.length > 0: HorizontalLayout {
+                    padding-left: 6px;
+                    padding-bottom: 2px;
+                    SectionTitle {
+                        text: @tr("Running");
+                    }
+                }
+                for group[index] in root.running: GroupRow {
+                    group: group;
+                    first: index == 0;
+                    advanced: root.advanced;
+                    narrow: root.width < root.list-wide;
+                    log-target: root.log-target;
+                    log-filter: root.log-filter;
+                    act(action, target) => {
+                        root.act(action, target);
+                    }
+                    select(name) => {
+                        root.select(name);
+                    }
+                    toggle(name) => {
+                        root.toggle(name);
+                    }
+                    logs(name) => {
+                        root.logs(name);
+                    }
+                    service-act(action, group) => {
+                        root.service-act(action, group);
+                    }
+                }
+                if root.off.length + root.idle.length > 0: HorizontalLayout {
+                    padding-left: 6px;
+                    padding-top: root.running.length > 0 ? 14px : 0px;
+                    padding-bottom: 2px;
+                    SectionTitle {
+                        text: @tr("Off");
+                    }
+                }
+                for group[index] in root.off: GroupRow {
                     group: group;
                     first: index == 0;
                     advanced: root.advanced;
@@ -733,49 +782,90 @@ export component Services inherits VerticalLayout {
                 }
                 for idle[index] in root.idle: IdleRow {
                     idle: idle;
-                    first: index == 0 && root.groups.length == 0;
-                    keep-running(slot) => {
-                        root.keep-running(slot);
+                    first: index == 0 && root.off.length == 0;
+                    advanced: root.advanced;
+                    run(slot) => {
+                        root.run-php(slot);
                     }
                 }
             }
         }
 
-        if root.view == 1: Scroller {
+        if root.view == 1: grid := Scroller {
             width: parent.width;
             height: parent.height;
             property <int> columns: Math.max(1, Math.floor((self.width + root.gap) / (root.card-min + root.gap)));
             property <length> card-width: (self.width - (columns - 1) * root.gap) / columns;
-            content-height: Math.ceil((root.groups.length + root.idle.length) / columns) * (root.card-height + root.gap);
-            for group[index] in root.groups: Card {
-                x: Math.mod(index, columns) * (card-width + root.gap);
-                y: Math.floor(index / columns) * (root.card-height + root.gap);
-                width: card-width;
-                height: root.card-height;
-                group: group;
-                selected: root.log-target == group.name;
-                act(action, target) => {
-                    root.act(action, target);
+            content-height: cards.preferred-height;
+            cards := VerticalLayout {
+                width: parent.width;
+                alignment: start;
+                spacing: 6px;
+                if root.running.length > 0: SectionTitle {
+                    text: @tr("Running");
                 }
-                select(name) => {
-                    root.select(name);
+                if root.running.length > 0: Rectangle {
+                    height: Math.ceil(root.running.length / grid.columns) * (root.card-height + root.gap) - root.gap;
+                    for group[index] in root.running: Card {
+                        x: Math.mod(index, grid.columns) * (grid.card-width + root.gap);
+                        y: Math.floor(index / grid.columns) * (root.card-height + root.gap);
+                        width: grid.card-width;
+                        height: root.card-height;
+                        group: group;
+                        selected: root.log-target == group.name;
+                        act(action, target) => {
+                            root.act(action, target);
+                        }
+                        select(name) => {
+                            root.select(name);
+                        }
+                        logs(name) => {
+                            root.logs(name);
+                        }
+                        service-act(action, group) => {
+                            root.service-act(action, group);
+                        }
+                    }
                 }
-                logs(name) => {
-                    root.logs(name);
+                if root.off.length + root.idle.length > 0: HorizontalLayout {
+                    padding-top: root.running.length > 0 ? 8px : 0px;
+                    SectionTitle {
+                        text: @tr("Off");
+                    }
                 }
-                service-act(action, group) => {
-                    root.service-act(action, group);
-                }
-            }
-            for idle[index] in root.idle: IdleCard {
-                property <int> place: root.groups.length + index;
-                x: Math.mod(place, columns) * (card-width + root.gap);
-                y: Math.floor(place / columns) * (root.card-height + root.gap);
-                width: card-width;
-                height: root.card-height;
-                idle: idle;
-                keep-running(slot) => {
-                    root.keep-running(slot);
+                if root.off.length + root.idle.length > 0: Rectangle {
+                    height: Math.ceil((root.off.length + root.idle.length) / grid.columns) * (root.card-height + root.gap) - root.gap;
+                    for group[index] in root.off: Card {
+                        x: Math.mod(index, grid.columns) * (grid.card-width + root.gap);
+                        y: Math.floor(index / grid.columns) * (root.card-height + root.gap);
+                        width: grid.card-width;
+                        height: root.card-height;
+                        group: group;
+                        selected: root.log-target == group.name;
+                        act(action, target) => {
+                            root.act(action, target);
+                        }
+                        select(name) => {
+                            root.select(name);
+                        }
+                        logs(name) => {
+                            root.logs(name);
+                        }
+                        service-act(action, group) => {
+                            root.service-act(action, group);
+                        }
+                    }
+                    for idle[index] in root.idle: IdleCard {
+                        property <int> place: root.off.length + index;
+                        x: Math.mod(place, grid.columns) * (grid.card-width + root.gap);
+                        y: Math.floor(place / grid.columns) * (root.card-height + root.gap);
+                        width: grid.card-width;
+                        height: root.card-height;
+                        idle: idle;
+                        run(slot) => {
+                            root.run-php(slot);
+                        }
+                    }
                 }
             }
         }

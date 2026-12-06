@@ -11,6 +11,7 @@ import { Logs } from "logs.slint";
 import { Versions } from "versions.slint";
 import { Settings } from "settings.slint";
 import { Panels } from "panels.slint";
+import { Commands } from "commands.slint";
 // Inter, under the SIL Open Font License (fonts/OFL.txt).
 import "../fonts/Inter-Regular.ttf";
 import "../fonts/Inter-Medium.ttf";
@@ -19,7 +20,16 @@ import "../fonts/Inter-SemiBold.ttf";
 export { Theme, Appearance, Texts, Tone, SvcState, Member, SiteState }
 
 export component AppWindow inherits Window {
+    // Everything the Logs page can follow, sites' processes too.
     in property <[Group]> groups;
+    // The Services page's two lists.
+    in property <[Group]> services-on;
+    in property <[Group]> services-off;
+    // Processes across every site, and the first site that has one (-1: none).
+    in property <int> command-count;
+    in property <int> first-command-site: -1;
+    // Versions › Allow without a site, kept with the window's settings.
+    in-out property <[string]> allowed-php;
     in property <Summary> summary;
     in property <Conn> connection: Conn.connecting;
     in property <string> agent-version;
@@ -63,6 +73,7 @@ export component AppWindow inherits Window {
     callback act(string, string);
     callback select-log(string);
     callback toggle-group(string);
+    callback toggle-commands(string);
     callback start-agent();
     callback language-selected(int);
     callback new-site();
@@ -78,6 +89,8 @@ export component AppWindow inherits Window {
     callback edit-site(string);
     callback eject(string, bool);
     callback remove-site(string);
+    callback save-process(Panel);
+    callback remove-process(string, string);
     callback notice-action(string, string);
     callback dismiss-status();
     callback check-updates();
@@ -90,7 +103,8 @@ export component AppWindow inherits Window {
     callback remove-slot(string, string, bool);
     // The tool, and the file picker's title.
     callback install-file(string, string);
-    callback keep-running(string, bool);
+    // Versions › Allow without a site.
+    callback allow-php(string, bool);
     callback xdebug(string, bool, bool);
     callback save-pool(string, string, string, string);
     callback set-run(string, string, bool);
@@ -246,6 +260,16 @@ export component AppWindow inherits Window {
                 }
 
                 NavItem {
+                    text: @tr("Commands");
+                    icon: Icons.commands;
+                    active: root.page == 6;
+                    rail: root.rail;
+                    clicked => {
+                        root.page = 6;
+                    }
+                }
+
+                NavItem {
                     text: @tr("Logs");
                     icon: Icons.logs;
                     active: root.page == 3;
@@ -387,6 +411,20 @@ export component AppWindow inherits Window {
                                 compact: root.compact-tabs;
                                 clicked => {
                                     root.page = 2;
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 0;
+                            TopTab {
+                                text: @tr("Commands");
+                                icon: Icons.commands;
+                                active: root.page == 6;
+                                compact: root.compact-tabs;
+                                clicked => {
+                                    root.page = 6;
                                 }
                             }
                         }
@@ -539,7 +577,7 @@ export component AppWindow inherits Window {
                     root.start-agent();
                 }
                 open-services => {
-                    root.page = 1;
+                    root.page = 2;
                 }
                 open-logs(name) => {
                     root.select-log(name);
@@ -599,11 +637,48 @@ export component AppWindow inherits Window {
                 ask(question) => {
                     root.ask = question;
                 }
+                panel(panel) => {
+                    root.panel = panel;
+                }
+                open-commands => {
+                    root.page = 6;
+                }
+            }
+
+            if root.page == 6: Commands {
+                vertical-stretch: 1;
+                sites: root.sites;
+                connection: root.connection;
+                count: root.command-count;
+                first: root.first-command-site;
+                start-agent => {
+                    root.start-agent();
+                }
+                open-sites => {
+                    root.page = 1;
+                }
+                act(action, service) => {
+                    root.act(action, service);
+                }
+                logs(service) => {
+                    root.select-log(service);
+                    root.page = 3;
+                }
+                panel(panel) => {
+                    root.panel = panel;
+                }
+                toggle(site) => {
+                    root.toggle-commands(site);
+                }
+                ask(question) => {
+                    root.ask = question;
+                }
             }
 
             if root.page == 2: Services {
                 vertical-stretch: 1;
-                groups: root.groups;
+                running: root.services-on;
+                off: root.services-off;
                 connection: root.connection;
                 any-on: root.summary.on > 0;
                 advanced: root.advanced;
@@ -642,8 +717,8 @@ export component AppWindow inherits Window {
                         root.open-databases(group.slot);
                     }
                 }
-                keep-running(slot) => {
-                    root.keep-running(slot, true);
+                run-php(slot) => {
+                    root.set-run("php", slot, true);
                 }
                 open-page(page) => {
                     root.page = page;
@@ -706,8 +781,8 @@ export component AppWindow inherits Window {
                 install-file(tool) => {
                     root.install-file(tool, Texts.picker-title(tool));
                 }
-                keep-running(slot, on) => {
-                    root.keep-running(slot, on);
+                allow-php(slot, on) => {
+                    root.allow-php(slot, on);
                 }
                 xdebug(slot, on) => {
                     root.xdebug(slot, on, false);
@@ -778,6 +853,7 @@ export component AppWindow inherits Window {
         databases: root.databases;
         db-clients: root.db-clients;
         db-loading: root.db-loading;
+        sites: root.sites;
         connection(slot, name) => {
             root.show-connection("mysql", slot, name);
         }
@@ -792,6 +868,9 @@ export component AppWindow inherits Window {
         }
         remove-slot(tool, slot, delete-data) => {
             root.remove-slot(tool, slot, delete-data);
+        }
+        save-process(panel) => {
+            root.save-process(panel);
         }
         ask(question) => {
             root.ask = question;
@@ -837,6 +916,8 @@ export component AppWindow inherits Window {
                         clicked => {
                             if root.ask.code == "remove_site" {
                                 root.remove-site(root.ask.target);
+                            } else if root.ask.code == "remove_process" {
+                                root.remove-process(root.ask.tool, root.ask.target);
                             } else if root.ask.code == "remove_slot" {
                                 root.remove-slot(root.ask.tool, root.ask.target, false);
                             } else if root.ask.code == "install_unverified" || root.ask.code == "signature_unverified" {
