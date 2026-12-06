@@ -3,7 +3,7 @@
 import { Theme } from "theme.slint";
 import { Texts } from "texts.slint";
 import { Site, SiteState, SiteForm, DomainRow, FormErrors, Conn, Ask, Tone, Panel } from "types.slint";
-import { AgentBanner, Button, Choice, Dot, Field, Icon, IconButton, Icons, MenuFrame, MenuItem, Scroller, Switch } from "controls.slint";
+import { BaselineText, AgentBanner, Button, Choice, Dot, Field, Icon, IconButton, Icons, MenuFrame, MenuItem, Scroller, Switch } from "controls.slint";
 
 component GroupTitle inherits Text {
     color: Theme.text-2;
@@ -47,9 +47,7 @@ component SiteRow inherits VerticalLayout {
                 }
             }
 
-            Text {
-                vertical-alignment: center;
-                overflow: elide;
+            BaselineText {
                 text: root.site.name;
                 color: Theme.text;
                 font-weight: 600;
@@ -57,17 +55,13 @@ component SiteRow inherits VerticalLayout {
                 max-width: 160px;
             }
 
-            Text {
-                vertical-alignment: center;
-                overflow: elide;
+            BaselineText {
                 text: root.site.domain == "" ? @tr("no domain") : root.site.more > 0 ? root.site.domain + "  +" + root.site.more : root.site.domain;
                 color: root.site.domain == "" ? Theme.muted : Theme.text-2;
                 horizontal-stretch: 1;
             }
 
-            Text {
-                vertical-alignment: center;
-                overflow: elide;
+            BaselineText {
                 text: root.site.php == "" ? "" : "PHP " + root.site.php;
                 color: Theme.muted;
                 font-size: Theme.font-small;

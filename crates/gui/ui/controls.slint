@@ -658,6 +658,51 @@ export component ProgressBar inherits Rectangle {
     }
 }
 
+// One line of text on the row's baseline instead of centred on its own height,
+// so texts of different sizes or fonts in one row line up. The baseline is
+// where a body-size line centred in the row has it.
+export component BaselineText {
+    in property <string> text;
+    in property <brush> color: Theme.text;
+    // 0, empty: the window's default.
+    in property <length> font-size;
+    in property <string> font-family;
+    in property <int> font-weight;
+
+    // Whole pixels: fractional positions are rounded differently per font size.
+    property <length> baseline: Math.round(((root.height - body.preferred-height) / 2 + body.line-ascent) / 1px) * 1px;
+
+    preferred-width: label.preferred-width;
+    preferred-height: label.preferred-height;
+    min-width: 0px;
+    // Like a label: the room left goes to the element that asks for it.
+    horizontal-stretch: 0;
+
+    body := Text {
+        visible: false;
+        text: " ";
+        font-size: Theme.font-body;
+        accessible-role: none;
+        property <length> line-ascent: (self.preferred-height + self.font-metrics.ascent - Math.abs(self.font-metrics.descent)) / 2;
+    }
+
+    label := Text {
+        x: 0px;
+        // Top of the line to its baseline: the ascent and half the font's line
+        // gap (Consolas has one), which is split above and below the line.
+        property <length> line-ascent: (self.preferred-height + self.font-metrics.ascent - Math.abs(self.font-metrics.descent)) / 2;
+        y: root.baseline - Math.round(self.line-ascent / 1px) * 1px;
+        width: root.width;
+        text: root.text;
+        color: root.color;
+        font-size: root.font-size;
+        font-family: root.font-family;
+        font-weight: root.font-weight;
+        overflow: elide;
+        vertical-alignment: top;
+    }
+}
+
 // A Flickable with a scroll bar while its content is taller than it. The bar
 // sits in the page's right padding by default; `bar-x` moves it.
 export component Scroller {

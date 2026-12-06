@@ -7,7 +7,7 @@
 import { Theme } from "theme.slint";
 import { Texts } from "texts.slint";
 import { Site, SiteState, Proc, Panel, Ask, Conn } from "types.slint";
-import { AgentBanner, Button, Dot, Icon, IconButton, Icons, MenuFrame, MenuItem, Scroller, Switch } from "controls.slint";
+import { BaselineText, AgentBanner, Button, Dot, Icon, IconButton, Icons, MenuFrame, MenuItem, Scroller, Switch } from "controls.slint";
 
 // The name and state columns are as wide as the widest across every site, so
 // all rows line up; the menu stays at the right edge whether the other buttons
@@ -42,26 +42,20 @@ component CommandRow inherits Rectangle {
             }
         }
 
-        Text {
-            vertical-alignment: center;
-            overflow: elide;
+        BaselineText {
             text: root.proc.name;
             color: Theme.text;
             width: root.name-width;
         }
 
-        Text {
-            vertical-alignment: center;
-            overflow: elide;
+        BaselineText {
             text: Texts.proc-state(root.proc, root.live);
             color: Theme.text-2;
             font-size: Theme.font-small;
             width: root.state-width;
         }
 
-        Text {
-            vertical-alignment: center;
-            overflow: elide;
+        BaselineText {
             text: root.proc.cmd;
             color: Theme.muted;
             font-family: Theme.font-mono;
@@ -197,27 +191,21 @@ component SiteCommands inherits VerticalLayout {
                 }
             }
 
-            Text {
-                vertical-alignment: center;
-                overflow: elide;
+            BaselineText {
                 text: root.site.name;
                 color: Theme.text;
                 font-weight: 600;
                 max-width: 200px;
             }
 
-            Text {
-                vertical-alignment: center;
-                overflow: elide;
+            BaselineText {
                 text: root.site.state == SiteState.enabled ? root.site.domain : @tr("site off");
                 color: Theme.muted;
                 font-size: Theme.font-small;
             }
 
             // Folded: how many run, since the rows do not show.
-            Text {
-                vertical-alignment: center;
-                overflow: elide;
+            BaselineText {
                 text: root.site.collapsed && root.site.state == SiteState.enabled ? @tr("{}/{} processes running", root.site.processes-running, root.site.processes.length) : "";
                 color: Theme.text-2;
                 font-size: Theme.font-small;

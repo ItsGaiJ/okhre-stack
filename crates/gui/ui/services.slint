@@ -3,7 +3,7 @@
 import { Theme } from "theme.slint";
 import { Texts } from "texts.slint";
 import { Group, Member, Conn, LogRow, Tone, Idle, SvcState } from "types.slint";
-import { AgentBanner, Button, Dot, Icon, IconButton, Icons, MemberDots, MenuFrame, MenuItem, Scroller, Segmented, Switch } from "controls.slint";
+import { BaselineText, AgentBanner, Button, Dot, Icon, IconButton, Icons, MemberDots, MenuFrame, MenuItem, Scroller, Segmented, Switch } from "controls.slint";
 import { LogView } from "logs.slint";
 
 // Restart (while on or switched on), the log, a menu for MySQL, Redis, Mailpit and
@@ -135,25 +135,19 @@ component MemberRow inherits Rectangle {
             }
         }
 
-        Text {
-            vertical-alignment: center;
-            overflow: elide;
+        BaselineText {
             color: Theme.text;
             text: root.member.name;
             min-width: 60px;
         }
 
-        Text {
-            vertical-alignment: center;
-            overflow: elide;
+        BaselineText {
             text: Texts.state-name(root.member.state);
             color: Theme.text-2;
             min-width: 92px;
         }
 
-        Text {
-            vertical-alignment: center;
-            overflow: elide;
+        BaselineText {
             text: Texts.member-info(root.member);
             color: Theme.muted;
             font-size: Theme.font-small;
@@ -178,8 +172,6 @@ component GroupRow inherits VerticalLayout {
     in property <bool> first;
     // Individual processes can be shown (Settings > Advanced).
     in property <bool> advanced;
-    // Too narrow for the ports column: they go on a line of their own.
-    in property <bool> narrow;
     in property <string> log-target;
     in property <string> log-filter;
     callback act(string, string);
@@ -189,6 +181,8 @@ component GroupRow inherits VerticalLayout {
     callback service-act(string, Group);
 
     property <bool> expandable: root.advanced && root.group.pool;
+    // Otherwise they go on a line of their own.
+    property <bool> ports-fit: ports-slot.width >= ports-size.preferred-width;
     property <bool> selected: root.log-target == root.group.name && (root.log-filter == "" || !root.expandable);
 
     if !root.first: Rectangle {
@@ -248,18 +242,14 @@ component GroupRow inherits VerticalLayout {
                 }
             }
 
-            Text {
-                vertical-alignment: center;
-                overflow: elide;
+            BaselineText {
                 color: Theme.text;
                 text: root.group.title;
                 font-weight: 600;
                 min-width: 84px;
             }
 
-            Text {
-                vertical-alignment: center;
-                overflow: elide;
+            BaselineText {
                 text: Texts.group-state(root.group);
                 color: Theme.text-2;
                 min-width: 92px;
@@ -273,19 +263,30 @@ component GroupRow inherits VerticalLayout {
                 }
             }
 
-            if !root.narrow: Text {
-                text: Texts.ports(root.group);
-                color: Theme.muted;
-                font-size: Theme.font-small;
+            // What is left of the row; the ports show here when they fit.
+            ports-slot := Rectangle {
                 horizontal-stretch: 1;
-                overflow: elide;
-                vertical-alignment: center;
-            }
-            if root.narrow: Rectangle {
-                horizontal-stretch: 1;
+                min-width: 0px;
+                preferred-width: 0px;
+                ports-size := Text {
+                    visible: false;
+                    text: Texts.ports(root.group);
+                    font-size: Theme.font-small;
+                    accessible-role: none;
+                }
+
+                if root.ports-fit: BaselineText {
+                    width: parent.width;
+                    height: parent.height;
+                    text: Texts.ports(root.group);
+                    color: Theme.muted;
+                    font-size: Theme.font-small;
+                }
             }
 
             Actions {
+                // The room left goes to the ports.
+                horizontal-stretch: 0;
                 on: root.group.on;
                 label: root.group.title;
                 tool: root.group.tool;
@@ -309,7 +310,7 @@ component GroupRow inherits VerticalLayout {
     }
 
     // In line with the title.
-    if root.narrow && root.group.port-low > 0: HorizontalLayout {
+    if !root.ports-fit && root.group.port-low > 0: HorizontalLayout {
         padding-left: root.advanced ? 46px : 22px;
         padding-right: 6px;
         padding-bottom: 4px;
@@ -625,8 +626,6 @@ export component Services inherits VerticalLayout {
     // Whether any group is on; decides between Stop all / Restart all and Start all.
     in property <bool> any-on;
     property <length> card-min: 190px;
-    // Below this page width the list's ports column would be cut off.
-    property <length> list-wide: 600px;
     property <length> card-height: 112px;
     property <length> gap: 8px;
 
@@ -730,7 +729,6 @@ export component Services inherits VerticalLayout {
                     group: group;
                     first: index == 0;
                     advanced: root.advanced;
-                    narrow: root.width < root.list-wide;
                     log-target: root.log-target;
                     log-filter: root.log-filter;
                     act(action, target) => {
@@ -761,7 +759,6 @@ export component Services inherits VerticalLayout {
                     group: group;
                     first: index == 0;
                     advanced: root.advanced;
-                    narrow: root.width < root.list-wide;
                     log-target: root.log-target;
                     log-filter: root.log-filter;
                     act(action, target) => {
