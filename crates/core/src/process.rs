@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! A project's processes: `[[process]]` in its file (a queue worker,
-//! `npm run dev`), each run by the agent as a service named `<project>/<name>`.
+//! `npm run dev`), each run by the agent as a service named `<project>/<name>`,
+//! and its schedules: `[[schedule]]`, a cron line and a command.
 
 use std::path::{Path, PathBuf};
 
@@ -47,6 +48,31 @@ pub struct ProcessDef {
     pub cwd: String,
     /// Added to the agent's environment, in name order.
     pub env: Vec<(String, String)>,
+}
+
+/// `[[schedule]]`: `cmd` runs when the local time matches `cron`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScheduleDef {
+    pub cron: String,
+    pub cmd: String,
+}
+
+/// The name of a project's schedule log, as if it were a process: no
+/// process may have it.
+pub const SCHEDULE: &str = "schedule";
+
+impl ScheduleDef {
+    /// A run: a process that is not restarted, with the processes' environment.
+    pub fn as_process(&self) -> ProcessDef {
+        ProcessDef {
+            name: SCHEDULE.to_owned(),
+            cmd: self.cmd.clone(),
+            autostart: false,
+            restart: Restart::Never,
+            cwd: String::new(),
+            env: Vec::new(),
+        }
+    }
 }
 
 /// Letters, digits, `-` and `_`, 1 to 64 characters.
@@ -194,6 +220,7 @@ mod tests {
             proxy_port: None,
             ejected: false,
             processes: Vec::new(),
+            schedules: Vec::new(),
         };
         let def = ProcessDef {
             name: "vite".to_owned(),

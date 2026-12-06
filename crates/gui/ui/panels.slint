@@ -476,6 +476,143 @@ component ProcessBody inherits VerticalLayout {
     }
 }
 
+component ScheduleBody inherits VerticalLayout {
+    in-out property <Panel> panel;
+    in property <[Site]> sites;
+    callback save(Panel);
+    callback closed();
+
+    spacing: 8px;
+    // Editing keeps the schedule in its site.
+    if root.panel.original == "": PanelRow {
+        label: @tr("Site");
+        SiteChoice {
+            horizontal-stretch: 1;
+            sites: root.sites;
+            current: root.panel.slot;
+            current-name: root.panel.title;
+            chosen(site) => {
+                root.panel.slot = site.id;
+                root.panel.title = site.name;
+            }
+        }
+    }
+
+    PanelRow {
+        label: @tr("When");
+        Choice {
+            horizontal-stretch: 1;
+            options: ["every-minute", "hourly", "daily", "weekly", "custom"];
+            current: root.panel.when;
+            kind: "when";
+            label: @tr("When");
+            chosen(value) => {
+                root.panel.when = value;
+            }
+        }
+    }
+
+    if root.panel.when == "weekly": PanelRow {
+        label: @tr("Day");
+        Choice {
+            horizontal-stretch: 1;
+            options: ["1", "2", "3", "4", "5", "6", "0"];
+            current: root.panel.weekday;
+            kind: "weekday";
+            label: @tr("Day");
+            chosen(value) => {
+                root.panel.weekday = value;
+            }
+        }
+    }
+
+    if root.panel.when == "hourly": PanelRow {
+        label: @tr("Minute");
+        Field {
+            horizontal-stretch: 1;
+            text: root.panel.time;
+            placeholder: "00";
+            label: @tr("Minute past the hour");
+            edited(text) => {
+                root.panel.time = text;
+            }
+        }
+    }
+
+    if root.panel.when == "daily" || root.panel.when == "weekly": PanelRow {
+        label: @tr("Time");
+        Field {
+            horizontal-stretch: 1;
+            text: root.panel.time;
+            placeholder: "02:00";
+            label: @tr("Time");
+            edited(text) => {
+                root.panel.time = text;
+            }
+        }
+    }
+
+    if root.panel.when == "custom": PanelRow {
+        label: @tr("Cron line");
+        Field {
+            horizontal-stretch: 1;
+            text: root.panel.cron;
+            placeholder: "*/5 * * * 1-5";
+            label: @tr("Cron line");
+            edited(text) => {
+                root.panel.cron = text;
+            }
+        }
+    }
+
+    if root.panel.when == "custom": Text {
+        text: @tr("Minute, hour, day of month, month, day of week (0 or 7 is Sunday).");
+        color: Theme.muted;
+        font-size: Theme.font-small;
+        wrap: word-wrap;
+    }
+
+    PanelRow {
+        label: @tr("Command");
+        Field {
+            horizontal-stretch: 1;
+            text: root.panel.cmd;
+            placeholder: @tr("php artisan schedule:run");
+            label: @tr("Command");
+            edited(text) => {
+                root.panel.cmd = text;
+            }
+        }
+    }
+
+    Text {
+        text: @tr("Runs in the site's folder with the site's PHP first on its Path, on this computer's clock, while the site is on. A run still going when the next is due is skipped. Its output goes to the site's schedule log.");
+        color: Theme.muted;
+        font-size: Theme.font-small;
+        wrap: word-wrap;
+    }
+
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: end;
+        Button {
+            text: @tr("Cancel");
+            clicked => {
+                root.closed();
+            }
+        }
+
+        Button {
+            text: root.panel.original != "" ? @tr("Save") : @tr("Add");
+            primary: true;
+            enabled: root.panel.slot != "" && root.panel.cmd != "";
+            clicked => {
+                root.save(root.panel);
+            }
+        }
+    }
+}
+
 component PoolBody inherits VerticalLayout {
     in property <Panel> panel;
     callback save(string, string, string, string);
@@ -641,6 +778,7 @@ export component Panels inherits Rectangle {
     callback save-pool(string, string, string, string);
     callback remove-slot(string, string, bool);
     callback save-process(Panel);
+    callback save-schedule(Panel);
     callback ask(Ask);
 
     background: #00000059;
@@ -728,6 +866,17 @@ export component Panels inherits Rectangle {
                 save(panel) => {
                     root.notice = { code: "", first: "", second: "", action: "", target: "" };
                     root.save-process(panel);
+                }
+                closed => {
+                    root.close();
+                }
+            }
+            if root.panel.kind == "schedule": ScheduleBody {
+                panel <=> root.panel;
+                sites: root.sites;
+                save(panel) => {
+                    root.notice = { code: "", first: "", second: "", action: "", target: "" };
+                    root.save-schedule(panel);
                 }
                 closed => {
                     root.close();

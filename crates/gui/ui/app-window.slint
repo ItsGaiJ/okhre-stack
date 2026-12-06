@@ -91,6 +91,11 @@ export component AppWindow inherits Window {
     callback remove-site(string);
     callback save-process(Panel);
     callback remove-process(string, string);
+    callback save-schedule(Panel);
+    // The site's id and the schedule's index: from 0 for run, as typed in
+    // an Ask's target for remove.
+    callback remove-schedule(string, string);
+    callback run-schedule(string, int);
     callback notice-action(string, string);
     callback dismiss-status();
     callback check-updates();
@@ -673,6 +678,9 @@ export component AppWindow inherits Window {
                 ask(question) => {
                     root.ask = question;
                 }
+                run-schedule(site, index) => {
+                    root.run-schedule(site, index);
+                }
             }
 
             if root.page == 2: Services {
@@ -872,6 +880,9 @@ export component AppWindow inherits Window {
         save-process(panel) => {
             root.save-process(panel);
         }
+        save-schedule(panel) => {
+            root.save-schedule(panel);
+        }
         ask(question) => {
             root.ask = question;
         }
@@ -918,6 +929,8 @@ export component AppWindow inherits Window {
                                 root.remove-site(root.ask.target);
                             } else if root.ask.code == "remove_process" {
                                 root.remove-process(root.ask.tool, root.ask.target);
+                            } else if root.ask.code == "remove_schedule" {
+                                root.remove-schedule(root.ask.tool, root.ask.target);
                             } else if root.ask.code == "remove_slot" {
                                 root.remove-slot(root.ask.tool, root.ask.target, false);
                             } else if root.ask.code == "install_unverified" || root.ask.code == "signature_unverified" {

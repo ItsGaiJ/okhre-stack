@@ -7,6 +7,7 @@ use ochre_proto::{
     ErrorBody, ProjectInfo, ProjectState, RestartPolicy, ServiceState, Warning, WarningCode,
 };
 
+use crate::schedules::When;
 use crate::state::{GroupView, Tone};
 
 /// A process of a site, as its service last reported.
@@ -23,6 +24,20 @@ pub struct ProcView {
     pub restart: &'static str,
     pub state: ServiceState,
     pub exit_code: Option<i32>,
+}
+
+/// A schedule of a site, with its last run since the agent started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SchedView {
+    /// From 0, in file order.
+    pub index: usize,
+    pub cron: String,
+    pub cmd: String,
+    pub when: When,
+    /// As the agent wrote it (UTC); None before the first run.
+    pub last_run: Option<String>,
+    pub exit_code: Option<i32>,
+    pub running: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +61,7 @@ pub struct SiteView {
     pub error: Option<ErrorBody>,
     pub warnings: Vec<Warning>,
     pub processes: Vec<ProcView>,
+    pub schedules: Vec<SchedView>,
     /// Its processes are folded away on the Commands page.
     pub collapsed: bool,
 }
@@ -92,8 +108,32 @@ fn site(info: &ProjectInfo, groups: &[GroupView]) -> SiteView {
         error: info.error.clone(),
         warnings: info.warnings.clone(),
         processes: processes(info, groups),
+        schedules: schedules(info),
         collapsed: false,
     }
+}
+
+fn schedules(info: &ProjectInfo) -> Vec<SchedView> {
+    let Some(record) = info.project.as_ref() else {
+        return Vec::new();
+    };
+    record
+        .schedules
+        .iter()
+        .enumerate()
+        .map(|(index, schedule)| {
+            let status = info.schedules.get(index).cloned().unwrap_or_default();
+            SchedView {
+                index,
+                cron: schedule.cron.clone(),
+                cmd: schedule.cmd.clone(),
+                when: crate::schedules::when(&schedule.cron),
+                last_run: status.last_run,
+                exit_code: status.last_exit_code,
+                running: status.running,
+            }
+        })
+        .collect()
 }
 
 /// A process the agent does not run, as for a disabled site, is stopped.
@@ -219,6 +259,7 @@ mod tests {
                 proxy_port: None,
                 ejected: false,
                 processes: Vec::new(),
+                schedules: Vec::new(),
             }),
             group_name: Some(group.to_owned()),
             urls: vec![
@@ -228,6 +269,7 @@ mod tests {
             ],
             error: None,
             warnings: Vec::new(),
+            schedules: Vec::new(),
         }
     }
 

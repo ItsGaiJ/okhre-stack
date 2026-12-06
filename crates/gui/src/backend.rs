@@ -15,9 +15,9 @@ use ochre_proto::{
     Available, Call, Databases, DbName, DbSlot, ErrorBody, ErrorCode, Event, Hello, HostsStatus,
     LogLines, LogsTail, NginxSelected, NginxUse, PROTOCOL_VERSION, PhpSetPool, PhpXdebug,
     PoolSettings, ProcessRecord, ProjectId, ProjectInfo, ProjectRecord, ProjectUpdate, Rescanned,
-    RestartPolicy, ServiceSetRun, ServiceStatus, SlotInstall, SlotInstalled, SlotList, SlotParams,
-    SlotRemoved, SlotRolledBack, SlotUpdated, Subscribe, Target, TlsStatus, Tool, ToolParams,
-    Topic, Warning, WarningCode, XdebugSet,
+    RestartPolicy, ScheduleRecord, ScheduleRun, ServiceSetRun, ServiceStatus, SlotInstall,
+    SlotInstalled, SlotList, SlotParams, SlotRemoved, SlotRolledBack, SlotUpdated, Subscribe,
+    Target, TlsStatus, Tool, ToolParams, Topic, Warning, WarningCode, XdebugSet,
 };
 use serde_json::{Map, Value};
 use tokio::sync::mpsc;
@@ -86,6 +86,25 @@ pub enum UiCommand {
     RemoveProcess {
         project: String,
         name: String,
+    },
+    /// From the schedule panel; `edited` is the place of the schedule
+    /// edited, None when adding. The When choice as `schedules::line` takes it.
+    SaveSchedule {
+        project: String,
+        edited: Option<usize>,
+        when: String,
+        time: String,
+        weekday: String,
+        cron: String,
+        cmd: String,
+    },
+    RemoveSchedule {
+        project: String,
+        index: usize,
+    },
+    RunSchedule {
+        project: String,
+        index: usize,
     },
     Eject(String, bool),
     UpdateHosts,
@@ -507,6 +526,36 @@ impl Backend {
                     let call = set_processes(project, processes);
                     self.spawn_call(caller, call, None);
                 }
+            }
+            UiCommand::SaveSchedule {
+                project,
+                edited,
+                when,
+                time,
+                weekday,
+                cron,
+                cmd,
+            } => {
+                self.save_schedule(
+                    caller,
+                    &project,
+                    edited,
+                    &[&when, &time, &weekday, &cron],
+                    &cmd,
+                );
+            }
+            UiCommand::RemoveSchedule { project, index } => {
+                if let Some(mut schedules) = self.schedules_of(&project)
+                    && index < schedules.len()
+                {
+                    schedules.remove(index);
+                    let call = set_schedules(project, schedules);
+                    self.spawn_call(caller, call, None);
+                }
+            }
+            UiCommand::RunSchedule { project, index } => {
+                let call = Call::ScheduleRun(ScheduleRun { project, index });
+                self.spawn_call(caller, call, None);
             }
             UiCommand::RemoveSite(id) => {
                 self.spawn_call(caller, Call::ProjectRemove(ProjectId { id }), None);
@@ -1040,6 +1089,61 @@ impl Backend {
         });
     }
 
+    fn schedules_of(&self, project: &str) -> Option<Vec<ScheduleRecord>> {
+        self.agent
+            .projects
+            .iter()
+            .find(|info| info.id == project)
+            .and_then(|info| info.project.as_ref())
+            .map(|record| record.schedules.clone())
+    }
+
+    /// `choice` is the panel's When, time, weekday and typed cron line.
+    /// Checked here first, so the panel can say what is wrong in plain words.
+    fn save_schedule(
+        &self,
+        caller: &Caller,
+        project: &str,
+        edited: Option<usize>,
+        choice: &[&str; 4],
+        cmd: &str,
+    ) {
+        let [when, time, weekday, cron] = *choice;
+        let cron = match crate::schedules::line(when, time, weekday, cron) {
+            Ok(cron) => cron,
+            Err(code) => {
+                self.ui.panel_notice(NoticeView::new(code, "", ""));
+                return;
+            }
+        };
+        let cmd = cmd.trim();
+        if cmd.is_empty() {
+            self.ui
+                .panel_notice(NoticeView::new("schedule_cmd_empty", "", ""));
+            return;
+        }
+        let Some(mut schedules) = self.schedules_of(project) else {
+            return;
+        };
+        let schedule = ScheduleRecord {
+            cron,
+            cmd: cmd.to_owned(),
+        };
+        match edited.and_then(|at| schedules.get_mut(at)) {
+            Some(old) => *old = schedule,
+            None => schedules.push(schedule),
+        }
+        let call = set_schedules(project.to_owned(), schedules);
+        let caller = caller.clone();
+        let ui = self.ui.clone();
+        tokio::spawn(async move {
+            match caller.call(call).await {
+                Ok(_) => ui.close_panel(),
+                Err(err) => ui.panel_notice(notice(&err)),
+            }
+        });
+    }
+
     fn save_pool(&self, caller: &Caller, slot: String, min: &str, max: &str, idle: &str) {
         let Some((min, max, idle)) = versions::pool_numbers(min, max, idle) else {
             self.ui
@@ -1352,6 +1456,18 @@ impl Backend {
             Ok(projects) => self.agent.projects = projects,
             Err(err) => self.ui.notice(notice(&err)),
         }
+        self.state.set_scheduled(
+            self.agent
+                .projects
+                .iter()
+                .filter(|info| {
+                    info.project
+                        .as_ref()
+                        .is_some_and(|record| !record.schedules.is_empty())
+                })
+                .map(|info| info.id.clone())
+                .collect(),
+        );
         match caller.call(Call::HostsStatus).await.and_then(parse) {
             Ok(hosts) => self.agent.hosts = Some(hosts),
             Err(err) => tracing::warn!("cannot read the hosts status: {err}"),
@@ -1964,6 +2080,14 @@ pub fn agent_notice(body: &ErrorBody) -> NoticeView {
         ErrorCode::FileNotRecognized => (param("file"), String::new()),
         ErrorCode::XdebugNotAvailable => (param("slot"), param("compiler")),
         ErrorCode::ProcessCmdEmpty => (param("name"), String::new()),
+        ErrorCode::ScheduleNotFound | ErrorCode::ScheduleRunning => {
+            let number = body
+                .params
+                .get("index")
+                .and_then(Value::as_u64)
+                .map_or_else(String::new, |index| (index + 1).to_string());
+            (param("project"), number)
+        }
         ErrorCode::ServiceNotInstalled => (titled("slot"), String::new()),
         ErrorCode::SignatureInvalid | ErrorCode::SignatureUnavailable => {
             (titled("version"), String::new())
@@ -1992,6 +2116,14 @@ pub fn agent_notice(body: &ErrorBody) -> NoticeView {
         return notice.with_action("install_file", "mysql");
     }
     notice
+}
+
+fn set_schedules(id: String, schedules: Vec<ScheduleRecord>) -> Call {
+    Call::ProjectUpdate(ProjectUpdate {
+        id,
+        schedules: Some(schedules),
+        ..ProjectUpdate::default()
+    })
 }
 
 fn set_processes(id: String, processes: Vec<ProcessRecord>) -> Call {

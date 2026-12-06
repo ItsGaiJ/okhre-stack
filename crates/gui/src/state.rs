@@ -6,6 +6,7 @@
 
 use std::collections::{HashSet, VecDeque};
 
+use ochre_core::process::SCHEDULE;
 use ochre_core::time::parse_rfc3339;
 use ochre_proto::{ErrorBody, ServiceState, ServiceStatus, Tool, Warning};
 
@@ -127,6 +128,9 @@ pub struct State {
     services: Vec<ServiceStatus>,
     expanded: HashSet<String>,
     log: Log,
+    /// Projects with schedules: their `<id>/schedule` log is followed with
+    /// their processes, though it is no service.
+    scheduled: Vec<String>,
 }
 
 impl State {
@@ -149,6 +153,18 @@ impl State {
 
     pub fn clear(&mut self) {
         self.services.clear();
+    }
+
+    pub fn set_scheduled(&mut self, projects: Vec<String>) {
+        self.scheduled = projects;
+    }
+
+    /// `blog/schedule` for a project with schedules: its project's id.
+    fn schedule_project<'a>(&self, name: &'a str) -> Option<&'a str> {
+        match name.split_once('/') {
+            Some((id, SCHEDULE)) if self.scheduled.iter().any(|known| known == id) => Some(id),
+            _ => None,
+        }
     }
 
     pub fn update(&mut self, status: ServiceStatus) {
@@ -190,8 +206,13 @@ impl State {
     /// The group or service a name belongs to: `php84-2` → `php84`,
     /// `blog/worker` → `blog/`.
     fn group_of(&self, name: &str) -> String {
-        self.status_of(name)
-            .map_or_else(|| name.to_owned(), group_key)
+        if let Some(status) = self.status_of(name) {
+            return group_key(status);
+        }
+        match self.schedule_project(name) {
+            Some(id) => format!("{id}/"),
+            None => name.to_owned(),
+        }
     }
 
     pub fn log_target(&self) -> Option<&str> {
@@ -231,12 +252,17 @@ impl State {
         let Some(target) = self.log.target.as_deref() else {
             return Vec::new();
         };
-        let members: Vec<String> = self
+        let mut members: Vec<String> = self
             .services
             .iter()
             .filter(|status| status.service == target || group_key(status) == target)
             .map(|status| status.service.clone())
             .collect();
+        if let Some(id) = target.strip_suffix('/')
+            && self.scheduled.iter().any(|known| known == id)
+        {
+            members.push(format!("{id}/{SCHEDULE}"));
+        }
         if members.is_empty() {
             vec![target.to_owned()]
         } else {
@@ -405,6 +431,46 @@ impl State {
             let ports = group.members.iter().map(|member| member.port);
             group.ports = (ports.clone().min().unwrap_or(0), ports.max().unwrap_or(0));
         }
+        // After the counts: the schedule log is no process, and its row
+        // only picks it on the Logs page.
+        for id in &self.scheduled {
+            let key = format!("{id}/");
+            let at = match groups.iter().position(|group| group.name == key) {
+                Some(at) => at,
+                None => {
+                    groups.push(GroupView {
+                        name: key.clone(),
+                        title: id.clone(),
+                        pool: true,
+                        project: true,
+                        running: 0,
+                        tone: Tone::Off,
+                        restarts: 0,
+                        ports: (0, 0),
+                        run_switch: false,
+                        expanded: self.expanded.contains(&key),
+                        members: Vec::new(),
+                        error: None,
+                        warnings: Vec::new(),
+                        tool: None,
+                        run: false,
+                        second_port: None,
+                        busy: 0,
+                        queued: 0,
+                    });
+                    groups.len() - 1
+                }
+            };
+            groups[at].members.push(MemberView {
+                name: format!("{id}/{SCHEDULE}"),
+                state: ServiceState::Stopped,
+                tone: Tone::Off,
+                pid: None,
+                port: 0,
+                restarts: 0,
+                exit_code: None,
+            });
+        }
         groups
     }
 
@@ -415,6 +481,7 @@ impl State {
             .iter()
             .filter(|group| group.project)
             .flat_map(|group| &group.members)
+            .filter(|member| self.schedule_project(&member.name).is_none())
             .collect();
         Summary {
             on: services().filter(|group| group.is_on()).count(),
@@ -859,5 +926,39 @@ mod tests {
         assert_eq!(tool_of("php84"), Some((Tool::Php, "8.4".to_owned())));
         assert_eq!(tool_of("mailpit"), Some((Tool::Mailpit, String::new())));
         assert_eq!(tool_of("php84-1"), None);
+    }
+
+    #[test]
+    fn a_schedule_log_follows_with_its_project() {
+        let mut state = State::default();
+        let mut queue = status("shop/queue", None, ServiceState::Running, 0);
+        queue.project = Some("shop".into());
+        state.replace_all(vec![queue]);
+        state.set_scheduled(vec!["shop".into(), "blog".into()]);
+
+        let groups = state.groups();
+        let shop = groups.iter().find(|group| group.name == "shop/").unwrap();
+        let names: Vec<&str> = shop.members.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, ["shop/queue", "shop/schedule"]);
+        assert_eq!((shop.running, shop.tone), (1, Tone::Ok));
+        let blog = groups.iter().find(|group| group.name == "blog/").unwrap();
+        assert!(blog.project && blog.pool);
+        let summary = state.summary(&groups);
+        assert_eq!((summary.commands_running, summary.commands_total), (1, 1));
+
+        assert!(state.select_log("shop/schedule"));
+        assert_eq!(state.log_target(), Some("shop/"));
+        assert_eq!(state.log_filter(), Some("shop/schedule"));
+        assert_eq!(state.log_members(), ["shop/queue", "shop/schedule"]);
+        state.push_line("shop/schedule", "ran".into());
+        state.push_line("shop/queue", "hidden by the filter".into());
+        let Some(LogChange::Reset(rows)) = state.take_log_change() else {
+            panic!("no reset");
+        };
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].tag, "schedule");
+
+        assert!(state.select_log("blog/"));
+        assert_eq!(state.log_members(), ["blog/schedule"]);
     }
 }

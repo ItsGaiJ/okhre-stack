@@ -116,6 +116,26 @@ export struct Proc {
     exit-code: int,
 }
 
+// A schedule of a site: a command run at set times.
+export struct Sched {
+    // From 0, in the site's file.
+    index: int,
+    cron: string,
+    cmd: string,
+    // every-minute, hourly, daily, weekly or custom; time is the minute
+    // (05) for hourly, 02:30 for daily and weekly; weekday 0 (Sunday) to 6.
+    when: string,
+    time: string,
+    weekday: string,
+    // When its last run started, on this computer's clock; empty: not yet.
+    last-run: string,
+    // Its last run ended, with this code.
+    exited: bool,
+    exit-code: int,
+    running: bool,
+    tone: Tone,
+}
+
 // One row of the Sites page.
 export struct Site {
     id: string,
@@ -138,6 +158,7 @@ export struct Site {
     warnings: [Notice],
     processes: [Proc],
     processes-running: int,
+    schedules: [Sched],
     // Its processes are folded away on the Commands page.
     collapsed: bool,
 }
@@ -265,11 +286,19 @@ export struct Panel {
     autostart: bool,
     restart: string,
     original: string,
+    // schedule: slot, title and cmd as for a process; the When choice as in
+    // Sched, cron the line typed for custom; original the schedule's number
+    // from 1, empty when adding one.
+    when: string,
+    time: string,
+    weekday: string,
+    cron: string,
 }
 
 // A question before an action that cannot be undone, or that needs consent:
 // remove_site, remove_slot, install_unverified, update_hosts, drop_database,
-// xdebug_unverified, remove_process (tool: the site's id, target: the process).
+// xdebug_unverified, remove_process (tool: the site's id, target: the process),
+// remove_schedule (tool: the site's id, target: its index from 0).
 export struct Ask {
     code: string,
     first: string,

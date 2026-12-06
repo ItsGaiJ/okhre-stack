@@ -350,6 +350,7 @@ mod tests {
             proxy_port: None,
             ejected: false,
             processes: Vec::new(),
+            schedules: Vec::new(),
         }
     }
 

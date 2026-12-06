@@ -176,7 +176,8 @@ export component Logs inherits VerticalLayout {
             }
 
             for member in root.target-group.members: SegmentItem {
-                text: member.short;
+                // A site's schedule log, beside its processes.
+                text: member.name == root.target + "schedule" ? @tr("Schedules") : member.short;
                 active: member.name == root.filter;
                 clicked => {
                     root.select(member.name);

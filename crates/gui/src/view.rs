@@ -11,7 +11,7 @@ use slint::{Model, ModelRc, SharedString, VecModel};
 
 use crate::backend::{agent_notice, warning_notice};
 use crate::form::{Field, FormData};
-use crate::sites::{ProcView, SiteView};
+use crate::sites::{ProcView, SchedView, SiteView};
 use crate::state::{
     GroupView, LOG_ENTRIES, LogChange, LogKind, LogRow, MemberView, Summary, Tone, is_on,
     member_tag,
@@ -206,10 +206,14 @@ impl Ui {
 
     pub fn sites(&self, rows: Vec<SiteView>, chips: Vec<SiteView>) {
         self.apply(move |window| {
-            window.set_command_count(count(rows.iter().map(|row| row.processes.len()).sum()));
+            window.set_command_count(count(
+                rows.iter()
+                    .map(|row| row.processes.len() + row.schedules.len())
+                    .sum(),
+            ));
             window.set_first_command_site(
                 rows.iter()
-                    .position(|row| !row.processes.is_empty())
+                    .position(|row| !row.processes.is_empty() || !row.schedules.is_empty())
                     .map_or(-1, count),
             );
             let rows: Vec<ui::Site> = rows.iter().map(site).collect();
@@ -521,7 +525,54 @@ fn site(view: &SiteView) -> ui::Site {
                 .filter(|process| process.state == ServiceState::Running)
                 .count(),
         ),
+        schedules: ModelRc::from(Rc::new(VecModel::from(
+            view.schedules.iter().map(sched).collect::<Vec<_>>(),
+        ))),
         collapsed: view.collapsed,
+    }
+}
+
+fn sched(view: &SchedView) -> ui::Sched {
+    ui::Sched {
+        index: count(view.index),
+        cron: view.cron.as_str().into(),
+        cmd: view.cmd.as_str().into(),
+        when: view.when.kind.into(),
+        time: view.when.time.as_str().into(),
+        weekday: view.when.weekday.as_str().into(),
+        last_run: view
+            .last_run
+            .as_deref()
+            .map(clock_text)
+            .unwrap_or_default()
+            .into(),
+        exited: view.exit_code.is_some(),
+        exit_code: view.exit_code.unwrap_or(0),
+        running: view.running,
+        tone: tone(match (view.running, view.exit_code, &view.last_run) {
+            (true, _, _) => Tone::Busy,
+            (false, Some(0), _) => Tone::Ok,
+            (false, Some(_), _) => Tone::Bad,
+            (false, None, Some(_)) => Tone::Warn,
+            (false, None, None) => Tone::Off,
+        }),
+    }
+}
+
+/// An agent timestamp on this computer's clock: `14:03` today, else
+/// `2026-12-05 14:03`.
+fn clock_text(rfc3339: &str) -> String {
+    use ochre_platform::system::local_time;
+    let Some(at) = ochre_core::time::parse_rfc3339(rfc3339).and_then(local_time) else {
+        return rfc3339.to_owned();
+    };
+    let time = format!("{:02}:{:02}", at.hour, at.minute);
+    let today = local_time(std::time::SystemTime::now())
+        .is_some_and(|now| (now.year, now.month, now.day) == (at.year, at.month, at.day));
+    if today {
+        time
+    } else {
+        format!("{:04}-{:02}-{:02} {time}", at.year, at.month, at.day)
     }
 }
 

@@ -7,6 +7,7 @@
 pub mod certs;
 pub mod config;
 pub mod connection;
+pub mod cron;
 pub mod database;
 pub mod hosts;
 pub mod layout;

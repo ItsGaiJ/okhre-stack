@@ -9,9 +9,10 @@ use ochre_core::database::DbClient;
 use ochre_core::hosts::exit;
 use ochre_proto::{
     Available, Databases, DbChanged, ErrorBody, ErrorCode, HostsStatus, NginxSelected,
-    PoolSettings, ProcessRecord, ProjectInfo, ProjectState, Rescanned, RestartPolicy, ServiceState,
-    ServiceStatus, SlotInstalled, SlotList, SlotRemoved, SlotRolledBack, SlotUpdated, TlsImported,
-    TlsStatus, Tool, Warning, WarningCode, XdebugSet,
+    PoolSettings, ProcessRecord, ProjectInfo, ProjectState, Rescanned, RestartPolicy,
+    ScheduleRecord, ScheduleStatus, ServiceState, ServiceStatus, SlotInstalled, SlotList,
+    SlotRemoved, SlotRolledBack, SlotUpdated, TlsImported, TlsStatus, Tool, Warning, WarningCode,
+    XdebugSet,
 };
 use serde_json::{Map, Value};
 
@@ -324,6 +325,18 @@ pub fn describe(error: &ErrorBody) -> String {
         ErrorCode::ProcessCmdEmpty => {
             format!("the process '{}' needs a command to run", param("name"))
         }
+        ErrorCode::ScheduleNotFound => {
+            format!(
+                "{} has no schedule {}",
+                param("project"),
+                schedule_number(&param("index"))
+            )
+        }
+        ErrorCode::ScheduleRunning => format!(
+            "schedule {} of {} is still running from its last start",
+            schedule_number(&param("index")),
+            param("project")
+        ),
         ErrorCode::Unknown => {
             "the agent sent an error this version of ochre does not know; update ochre".to_owned()
         }
@@ -910,6 +923,58 @@ pub fn process_list(id: &str, processes: &[ProcessRecord], status: &[ServiceStat
         ]);
     }
     table(&rows)
+}
+
+/// `ochre project schedule list`: each schedule with its last run.
+pub fn schedule_list(id: &str, schedules: &[ScheduleRecord], status: &[ScheduleStatus]) -> String {
+    if schedules.is_empty() {
+        return format!(
+            "{id} has no schedule. Add one with: ochre project schedule add {id} \"* * * * *\" --cmd \"...\"\n"
+        );
+    }
+    let mut rows = vec![header(&["N", "CRON", "LAST RUN", "EXIT", "COMMAND"])];
+    for (index, schedule) in schedules.iter().enumerate() {
+        let status = status.get(index).cloned().unwrap_or_default();
+        let last_run = status
+            .last_run
+            .as_deref()
+            .map_or_else(|| "-".to_owned(), local_stamp);
+        let exit = match (status.running, status.last_exit_code) {
+            (true, _) => "running".to_owned(),
+            (false, Some(code)) => code.to_string(),
+            (false, None) => "-".to_owned(),
+        };
+        rows.push(vec![
+            (index + 1).to_string(),
+            schedule.cron.clone(),
+            last_run,
+            exit,
+            schedule.cmd.clone(),
+        ]);
+    }
+    table(&rows)
+}
+
+/// An agent timestamp on the local clock, `2026-12-06 14:03:05`.
+fn local_stamp(rfc3339: &str) -> String {
+    ochre_core::time::parse_rfc3339(rfc3339)
+        .and_then(ochre_platform::system::local_time)
+        .map_or_else(
+            || rfc3339.to_owned(),
+            |at| {
+                format!(
+                    "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+                    at.year, at.month, at.day, at.hour, at.minute, at.second
+                )
+            },
+        )
+}
+
+/// The agent counts schedules from 0; people, from 1.
+fn schedule_number(index: &str) -> String {
+    index
+        .parse::<usize>()
+        .map_or_else(|_| index.to_owned(), |index| (index + 1).to_string())
 }
 
 pub fn restart_name(restart: RestartPolicy) -> &'static str {
@@ -1552,5 +1617,37 @@ mod tests {
             describe(&error),
             "'Shop' cannot be a database name: use a-z, 0-9 and _"
         );
+    }
+
+    #[test]
+    fn schedules_list_with_their_last_run() {
+        let schedules = [
+            ScheduleRecord {
+                cron: "* * * * *".into(),
+                cmd: "php artisan schedule:run".into(),
+            },
+            ScheduleRecord {
+                cron: "30 2 * * 0".into(),
+                cmd: "php artisan backup:run".into(),
+            },
+        ];
+        let running = ScheduleStatus {
+            last_run: Some("not a time".into()),
+            last_exit_code: None,
+            running: true,
+        };
+        let text = schedule_list("shop", &schedules, &[running]);
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines[0].starts_with("N  CRON"));
+        assert!(
+            lines[1].starts_with("1  * * * * *   not a time  running  php artisan schedule:run")
+        );
+        assert!(lines[2].starts_with("2  30 2 * * 0  -           -        php artisan backup:run"));
+        assert!(schedule_list("shop", &[], &[]).starts_with("shop has no schedule."));
+
+        let error = ErrorBody::new(ErrorCode::ScheduleNotFound)
+            .with("project", "shop")
+            .with("index", 2);
+        assert_eq!(describe(&error), "shop has no schedule 3");
     }
 }

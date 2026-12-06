@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 /// Bumped by any breaking change to a message.
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 
 /// `\\.\pipe\ochre-agent-<SID>`: one agent per Windows user, so two users on
 /// one PC neither clash nor see each other's pipe.
@@ -62,6 +62,7 @@ pub enum Call {
     DbList(DbSlot),
     DbCreate(DbName),
     DbDrop(DbName),
+    ScheduleRun(ScheduleRun),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -265,6 +266,14 @@ pub struct ProjectId {
     pub id: String,
 }
 
+/// `schedule.run`: runs a project's schedule now, due or not.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduleRun {
+    pub project: String,
+    /// From 0, in file order.
+    pub index: usize,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportMkcert {
     /// Replace a CA that already signed certificates; they are issued again.
@@ -307,6 +316,9 @@ pub struct ProjectRecord {
     /// `[[process]]`, in file order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub processes: Vec<ProcessRecord>,
+    /// `[[schedule]]`, in file order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub schedules: Vec<ScheduleRecord>,
 }
 
 fn yes() -> bool {
@@ -330,6 +342,28 @@ pub struct ProcessRecord {
     pub cwd: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub env: BTreeMap<String, String>,
+}
+
+/// A project's schedule: `cmd` runs, like a process, when the local time
+/// matches `cron`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduleRecord {
+    /// Five fields: minute, hour, day of month, month, day of week.
+    pub cron: String,
+    pub cmd: String,
+}
+
+/// The last run of a schedule since the agent started.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduleStatus {
+    /// When it started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_run: Option<String>,
+    /// Left out while it runs, and when it ended without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_exit_code: Option<i32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub running: bool,
 }
 
 /// What a process's exit leads to.
@@ -393,6 +427,9 @@ pub struct ProjectUpdate {
     /// The whole list, replacing the one saved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub processes: Option<Vec<ProcessRecord>>,
+    /// The whole list, replacing the one saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedules: Option<Vec<ScheduleRecord>>,
 }
 
 /// A key that is there, even as `null`: `Some(None)`. With `default`, a
@@ -476,6 +513,9 @@ pub struct ProjectInfo {
     pub error: Option<ErrorBody>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<Warning>,
+    /// One per schedule of `project`, in the same order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub schedules: Vec<ScheduleStatus>,
 }
 
 impl Call {
@@ -516,6 +556,7 @@ impl Call {
             Call::DbList(_) => "db.list",
             Call::DbCreate(_) => "db.create",
             Call::DbDrop(_) => "db.drop",
+            Call::ScheduleRun(_) => "schedule.run",
         }
     }
 
@@ -547,6 +588,7 @@ impl Call {
             Call::ServiceSetRun(p) => serde_json::to_value(p),
             Call::DbList(p) => serde_json::to_value(p),
             Call::DbCreate(p) | Call::DbDrop(p) => serde_json::to_value(p),
+            Call::ScheduleRun(p) => serde_json::to_value(p),
             Call::StatusList
             | Call::ConfigReload
             | Call::AgentShutdown
@@ -604,6 +646,7 @@ impl Call {
             "db.list" => Call::DbList(typed(params)?),
             "db.create" => Call::DbCreate(typed(params)?),
             "db.drop" => Call::DbDrop(typed(params)?),
+            "schedule.run" => Call::ScheduleRun(typed(params)?),
             other => {
                 return Err(ErrorBody::new(ErrorCode::UnknownMethod).with("method", other));
             }
@@ -1217,6 +1260,10 @@ pub enum ErrorCode {
     XdebugNotAvailable,
     /// `name`: a project's process has no command.
     ProcessCmdEmpty,
+    /// `project`, `index`.
+    ScheduleNotFound,
+    /// `project`, `index`: its last run has not ended.
+    ScheduleRunning,
     InternalError,
     /// A code from a newer agent.
     #[serde(other)]
@@ -1686,6 +1733,8 @@ mod tests {
             (ErrorCode::SlotUpdateRolledBack, "slot_update_rolled_back"),
             (ErrorCode::ChecksumUnavailable, "checksum_unavailable"),
             (ErrorCode::XdebugNotAvailable, "xdebug_not_available"),
+            (ErrorCode::ScheduleNotFound, "schedule_not_found"),
+            (ErrorCode::ScheduleRunning, "schedule_running"),
             (ErrorCode::InternalError, "internal_error"),
         ];
         for (code, name) in codes {
@@ -1755,6 +1804,7 @@ mod tests {
                 proxy_port: None,
                 ejected: false,
                 processes: Vec::new(),
+                schedules: Vec::new(),
             }),
             r#"{"id":7,"method":"project.add","params":{"id":"shop","name":"Shop","path":"E:/www/shop","preset":"laravel","docroot":"public","php":"8.4","domains":["shop.test"],"tls":true,"enabled":true,"ejected":false}}"#,
         );
@@ -1878,6 +1928,48 @@ mod tests {
         assert_eq!(
             serde_json::to_value(WarningCode::DomainMayBePublic).unwrap(),
             "domain_may_be_public"
+        );
+    }
+
+    #[test]
+    fn schedules_travel_with_their_project_and_status() {
+        round_trip(
+            Call::ProjectUpdate(ProjectUpdate {
+                id: "shop".into(),
+                schedules: Some(vec![ScheduleRecord {
+                    cron: "* * * * *".into(),
+                    cmd: "php artisan schedule:run".into(),
+                }]),
+                ..ProjectUpdate::default()
+            }),
+            r#"{"id":7,"method":"project.update","params":{"id":"shop","schedules":[{"cron":"* * * * *","cmd":"php artisan schedule:run"}]}}"#,
+        );
+        round_trip(
+            Call::ScheduleRun(ScheduleRun {
+                project: "shop".into(),
+                index: 1,
+            }),
+            r#"{"id":7,"method":"schedule.run","params":{"project":"shop","index":1}}"#,
+        );
+        let statuses = vec![
+            ScheduleStatus::default(),
+            ScheduleStatus {
+                last_run: Some("2026-12-06T10:00:00.012Z".into()),
+                last_exit_code: Some(0),
+                running: false,
+            },
+            ScheduleStatus {
+                last_run: Some("2026-12-06T10:01:00.008Z".into()),
+                last_exit_code: None,
+                running: true,
+            },
+        ];
+        assert_eq!(
+            serde_json::to_value(&statuses).unwrap(),
+            serde_json::from_str::<Value>(
+                r#"[{},{"last_run":"2026-12-06T10:00:00.012Z","last_exit_code":0},{"last_run":"2026-12-06T10:01:00.008Z","running":true}]"#
+            )
+            .unwrap()
         );
     }
 

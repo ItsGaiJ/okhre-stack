@@ -7,6 +7,7 @@ mod backend;
 mod databases;
 mod form;
 mod notices;
+mod schedules;
 mod settings;
 mod single;
 mod sites;
@@ -472,6 +473,40 @@ fn connect_sites(window: &AppWindow, commands: &UnboundedSender<UiCommand>) {
             project: project.into(),
             name: name.into(),
         });
+    });
+    let to_backend = sender(commands);
+    window.on_save_schedule(move |panel| {
+        to_backend(UiCommand::SaveSchedule {
+            project: panel.slot.into(),
+            edited: panel
+                .original
+                .parse::<usize>()
+                .ok()
+                .and_then(|n| n.checked_sub(1)),
+            when: panel.when.into(),
+            time: panel.time.into(),
+            weekday: panel.weekday.into(),
+            cron: panel.cron.into(),
+            cmd: panel.cmd.into(),
+        });
+    });
+    let to_backend = sender(commands);
+    window.on_remove_schedule(move |project, index| {
+        if let Ok(index) = index.parse::<usize>() {
+            to_backend(UiCommand::RemoveSchedule {
+                project: project.into(),
+                index,
+            });
+        }
+    });
+    let to_backend = sender(commands);
+    window.on_run_schedule(move |project, index| {
+        if let Ok(index) = usize::try_from(index) {
+            to_backend(UiCommand::RunSchedule {
+                project: project.into(),
+                index,
+            });
+        }
     });
     let to_backend = sender(commands);
     window.on_update_hosts(move || to_backend(UiCommand::UpdateHosts));

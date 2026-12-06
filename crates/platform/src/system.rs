@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Where Windows keeps its own files, and how much room a drive has.
+//! Where Windows keeps its own files, how much room a drive has, and the
+//! local time.
 
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
 use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows::Win32::UI::Shell::{
     FOLDERID_System, FOLDERID_Windows, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
 };
@@ -65,6 +69,47 @@ pub fn free_space(path: &Path) -> Result<u64, PlatformError> {
     Ok(free)
 }
 
+/// A time on the wall clock as Windows shows it, daylight saving included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocalTime {
+    pub year: u16,
+    pub month: u8,
+    pub day: u8,
+    pub hour: u8,
+    pub minute: u8,
+    pub second: u8,
+}
+
+/// `at` on the local clock, with the daylight saving rule of its date.
+pub fn local_time(at: SystemTime) -> Option<LocalTime> {
+    // FILETIME counts 100 ns from 1601-01-01.
+    const TO_UNIX: u64 = 11_644_473_600;
+    let since = at.duration_since(UNIX_EPOCH).ok()?;
+    let ticks = (since.as_secs() + TO_UNIX) * 10_000_000 + u64::from(since.subsec_nanos() / 100);
+    let file = FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    let mut utc = SYSTEMTIME::default();
+    let mut local = SYSTEMTIME::default();
+    // SAFETY: both pointers are to locals that outlive the calls; the first
+    // call reads `file` and writes `utc`, the second reads `utc` and writes
+    // `local`, with the current time zone (None).
+    unsafe {
+        FileTimeToSystemTime(&file, &mut utc).ok()?;
+        SystemTimeToTzSpecificLocalTime(None, &utc, &mut local).ok()?;
+    }
+    let byte = |value: u16| u8::try_from(value).ok();
+    Some(LocalTime {
+        year: local.wYear,
+        month: byte(local.wMonth)?,
+        day: byte(local.wDay)?,
+        hour: byte(local.wHour)?,
+        minute: byte(local.wMinute)?,
+        second: byte(local.wSecond)?,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -73,5 +118,17 @@ mod tests {
     fn the_temp_drive_has_some_room() {
         assert!(free_space(&std::env::temp_dir()).unwrap() > 0);
         assert!(free_space(Path::new(r"Q:\no\such\folder")).is_err());
+    }
+
+    #[test]
+    fn a_plausible_local_time() {
+        let now = local_time(SystemTime::now()).unwrap();
+        assert!(now.year >= 2024);
+        assert!((1..=12).contains(&now.month) && (1..=31).contains(&now.day));
+        assert!(now.hour < 24 && now.minute < 60 && now.second < 61);
+        // Every time zone is within 14 hours of UTC.
+        let utc = local_time(UNIX_EPOCH + std::time::Duration::from_secs(1_796_000_000)).unwrap();
+        assert_eq!(utc.second, 20);
+        assert!(matches!((utc.month, utc.day), (11, 29 | 30)));
     }
 }

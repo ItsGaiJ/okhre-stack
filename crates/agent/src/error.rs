@@ -60,6 +60,10 @@ pub enum AgentError {
     /// A project whose file did not load: its error, as `project.list` shows it.
     #[error("project {id} is invalid: {:?}", error.code)]
     ProjectInvalid { id: String, error: ErrorBody },
+    #[error("schedule_not_found: {project} {index}")]
+    ScheduleNotFound { project: String, index: usize },
+    #[error("schedule_running: {project} {index}")]
+    ScheduleRunning { project: String, index: usize },
     #[error("mkcert_not_found: searched {searched:?}")]
     MkcertNotFound { searched: Vec<String> },
     #[error("ca_in_use: {projects:?}")]
@@ -174,6 +178,16 @@ impl AgentError {
                 ErrorBody::new(ErrorCode::CaInUse).with("projects", projects.clone())
             }
             AgentError::ProjectInvalid { error, .. } => error.clone(),
+            AgentError::ScheduleNotFound { project, index } => {
+                ErrorBody::new(ErrorCode::ScheduleNotFound)
+                    .with("project", project.as_str())
+                    .with("index", *index)
+            }
+            AgentError::ScheduleRunning { project, index } => {
+                ErrorBody::new(ErrorCode::ScheduleRunning)
+                    .with("project", project.as_str())
+                    .with("index", *index)
+            }
             AgentError::InvalidParams { reason } => {
                 ErrorBody::new(ErrorCode::InvalidParams).with("reason", *reason)
             }

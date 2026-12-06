@@ -2,7 +2,7 @@
 
 // The one place where agent codes become translated sentences.
 
-import { SvcState, Notice, Group, Member, Ask, Task, Panel, Proc } from "types.slint";
+import { SvcState, Notice, Group, Member, Ask, Task, Panel, Proc, Sched } from "types.slint";
 
 export global Texts {
     public pure function ports(group: Group) -> string {
@@ -126,7 +126,70 @@ export global Texts {
         return state-name(proc.state);
     }
 
+    // What a schedule's line means.
+    public pure function sched-when(sched: Sched) -> string {
+        if sched.when == "every-minute" {
+            return @tr("Every minute");
+        }
+        if sched.when == "hourly" {
+            return @tr("Every hour at :{}", sched.time);
+        }
+        if sched.when == "daily" {
+            return @tr("Every day at {}", sched.time);
+        }
+        if sched.when == "weekly" {
+            return @tr("Every {} at {}", weekday-name(sched.weekday), sched.time);
+        }
+        return @tr("Custom");
+    }
+
+    // A schedule's last run.
+    public pure function sched-state(sched: Sched, live: bool) -> string {
+        if sched.running {
+            return @tr("running since {}", sched.last-run);
+        }
+        if sched.last-run != "" && sched.exited {
+            return @tr("last run {}, exit code {}", sched.last-run, sched.exit-code);
+        }
+        if sched.last-run != "" {
+            return @tr("last run {}", sched.last-run);
+        }
+        if !live {
+            return @tr("off with the site");
+        }
+        return @tr("not run yet");
+    }
+
+    // 0 is Sunday.
+    public pure function weekday-name(day: string) -> string {
+        if day == "0" {
+            return @tr("Sunday");
+        }
+        if day == "1" {
+            return @tr("Monday");
+        }
+        if day == "2" {
+            return @tr("Tuesday");
+        }
+        if day == "3" {
+            return @tr("Wednesday");
+        }
+        if day == "4" {
+            return @tr("Thursday");
+        }
+        if day == "5" {
+            return @tr("Friday");
+        }
+        return @tr("Saturday");
+    }
+
     public pure function panel-title(panel: Panel) -> string {
+        if panel.kind == "schedule" && panel.original != "" {
+            return @tr("Edit a schedule of {}", panel.title);
+        }
+        if panel.kind == "schedule" {
+            return @tr("Add a schedule");
+        }
         if panel.kind == "process" && panel.original != "" {
             return @tr("Edit {} of {}", panel.original, panel.title);
         }
@@ -512,6 +575,24 @@ export global Texts {
         if notice.code == "process_name_taken" {
             return @tr("{} already has a process named {}.", notice.first, notice.second);
         }
+        if notice.code == "schedule_minute_invalid" {
+            return @tr("Give the minute past the hour, from 0 to 59.");
+        }
+        if notice.code == "schedule_time_invalid" {
+            return @tr("Give the time as hours and minutes, such as 02:30.");
+        }
+        if notice.code == "cron_invalid" {
+            return @tr("A cron line has five fields: minute, hour, day of month, month and day of week (0 or 7 is Sunday). Each is a number, a range such as 1-5, a step such as */10, a list such as 1,15, or *.");
+        }
+        if notice.code == "schedule_cmd_empty" {
+            return @tr("The schedule needs a command.");
+        }
+        if notice.code == "schedule_not_found" {
+            return @tr("{} has no schedule {}.", notice.first, notice.second);
+        }
+        if notice.code == "schedule_running" {
+            return @tr("Schedule {} of {} is still running from its last start.", notice.second, notice.first);
+        }
         if notice.code == "pool_number_invalid" {
             return @tr("The processes must be whole numbers: at least 1, and the most no fewer than the least.");
         }
@@ -589,6 +670,9 @@ export global Texts {
         }
         if ask.code == "remove_process" {
             return @tr("Stop {} and remove it from {}?", ask.target, ask.first);
+        }
+        if ask.code == "remove_schedule" {
+            return @tr("Remove this schedule from {}? A run in progress finishes.", ask.first);
         }
         if ask.code == "remove_slot" {
             return @tr("Remove {}? Its downloaded files are deleted.", ask.first);
@@ -702,6 +786,24 @@ export global Texts {
     public pure function option-name(kind: string, value: string) -> string {
         if kind == "php" {
             return value == "" ? @tr("None") : "PHP " + value;
+        }
+        if kind == "when" {
+            if value == "every-minute" {
+                return @tr("Every minute");
+            }
+            if value == "hourly" {
+                return @tr("Every hour");
+            }
+            if value == "daily" {
+                return @tr("Every day at…");
+            }
+            if value == "weekly" {
+                return @tr("Every week");
+            }
+            return @tr("Custom (cron line)");
+        }
+        if kind == "weekday" {
+            return weekday-name(value);
         }
         if kind == "restart" {
             if value == "always" {

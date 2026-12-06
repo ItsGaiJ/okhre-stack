@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Every site's processes (a queue worker, `npm run dev`), grouped by site. They
-// run only while their site is enabled. Not services: the Services page does
-// not list them.
+// Every site's processes (a queue worker, `npm run dev`) and schedules (cron
+// lines), grouped by site. They run only while their site is enabled. Not
+// services: the Services page does not list them.
 
 import { Theme } from "theme.slint";
 import { Texts } from "texts.slint";
-import { Site, SiteState, Proc, Panel, Ask, Conn } from "types.slint";
+import { Site, SiteState, Proc, Sched, Panel, Ask, Conn } from "types.slint";
 import { BaselineText, AgentBanner, Button, Dot, Icon, IconButton, Icons, MenuFrame, MenuItem, Scroller, Switch } from "controls.slint";
 
 // The name and state columns are as wide as the widest across every site, so
@@ -128,6 +128,118 @@ component CommandRow inherits Rectangle {
     }
 }
 
+// A schedule in the same columns: what its line means where a process has
+// its name, its last run where a process has its state.
+component ScheduleRow inherits Rectangle {
+    in property <Sched> sched;
+    in property <bool> live;
+    in property <length> name-width;
+    in property <length> state-width;
+    callback run();
+    callback logs();
+    callback edit();
+    callback remove();
+
+    height: Theme.row-height - 4px;
+    border-radius: Theme.radius-control;
+    background: touch.has-hover ? Theme.hover : transparent;
+    accessible-role: list-item;
+    accessible-label: Texts.sched-when(root.sched);
+
+    touch := TouchArea { }
+
+    HorizontalLayout {
+        padding-left: 54px;
+        padding-right: 4px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Dot {
+                tone: root.sched.tone;
+            }
+        }
+
+        BaselineText {
+            text: Texts.sched-when(root.sched);
+            color: Theme.text;
+            width: root.name-width;
+        }
+
+        BaselineText {
+            text: Texts.sched-state(root.sched, root.live);
+            color: Theme.text-2;
+            font-size: Theme.font-small;
+            width: root.state-width;
+        }
+
+        BaselineText {
+            text: root.sched.cron + "   " + root.sched.cmd;
+            color: Theme.muted;
+            font-family: Theme.font-mono;
+            font-size: Theme.font-small;
+            horizontal-stretch: 1;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            Button {
+                text: @tr("Run now");
+                enabled: !root.sched.running;
+                clicked => {
+                    root.run();
+                }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: Icons.logs;
+                label: @tr("Open log");
+                clicked => {
+                    root.logs();
+                }
+            }
+        }
+
+        // Where a process has its switch, so the buttons line up.
+        if root.live: Rectangle {
+            width: 30px;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: Icons.more;
+                label: @tr("More for {}", Texts.sched-when(root.sched));
+                clicked => {
+                    menu.show();
+                }
+            }
+        }
+    }
+
+    menu := PopupWindow {
+        x: parent.width - 170px;
+        y: parent.height;
+        width: 166px;
+        MenuFrame {
+            MenuItem {
+                text: @tr("Edit");
+                clicked => {
+                    root.edit();
+                }
+            }
+            MenuItem {
+                text: @tr("Remove");
+                clicked => {
+                    root.remove();
+                }
+            }
+        }
+    }
+}
+
 component SiteCommands inherits VerticalLayout {
     in property <Site> site;
     in property <bool> first;
@@ -138,6 +250,7 @@ component SiteCommands inherits VerticalLayout {
     callback panel(Panel);
     callback ask(Ask);
     callback toggle(string);
+    callback run-schedule(int);
 
     if !root.first: Rectangle {
         height: 9px;
@@ -206,7 +319,7 @@ component SiteCommands inherits VerticalLayout {
 
             // Folded: how many run, since the rows do not show.
             BaselineText {
-                text: root.site.collapsed && root.site.state == SiteState.enabled ? @tr("{}/{} processes running", root.site.processes-running, root.site.processes.length) : "";
+                text: !root.site.collapsed ? "" : root.site.processes.length > 0 && root.site.state == SiteState.enabled ? @tr("{}/{} processes running", root.site.processes-running, root.site.processes.length) : root.site.processes.length == 0 ? @tr("{n} schedule" | "{n} schedules" % root.site.schedules.length) : "";
                 color: Theme.text-2;
                 font-size: Theme.font-small;
                 horizontal-stretch: 1;
@@ -216,9 +329,29 @@ component SiteCommands inherits VerticalLayout {
                 alignment: center;
                 IconButton {
                     icon: Icons.plus;
-                    label: @tr("Add a process to {}", root.site.name);
+                    label: @tr("Add to {}", root.site.name);
+                    clicked => {
+                        add-menu.show();
+                    }
+                }
+            }
+        }
+
+        add-menu := PopupWindow {
+            x: parent.width - 170px;
+            y: parent.height;
+            width: 166px;
+            MenuFrame {
+                MenuItem {
+                    text: @tr("Add a process");
                     clicked => {
                         root.panel({ kind: "process", title: root.site.name, slot: root.site.id, autostart: true, restart: "on-failure" });
+                    }
+                }
+                MenuItem {
+                    text: @tr("Add a schedule");
+                    clicked => {
+                        root.panel({ kind: "schedule", title: root.site.name, slot: root.site.id, when: "every-minute", weekday: "1" });
                     }
                 }
             }
@@ -252,6 +385,25 @@ component SiteCommands inherits VerticalLayout {
                     root.ask({ code: "remove_process", first: root.site.name, tool: root.site.id, target: proc.name });
                 }
             }
+
+            for sched in root.site.schedules: ScheduleRow {
+                sched: sched;
+                live: root.site.state == SiteState.enabled;
+                name-width: root.name-width;
+                state-width: root.state-width;
+                run => {
+                    root.run-schedule(sched.index);
+                }
+                logs => {
+                    root.logs(root.site.id + "/schedule");
+                }
+                edit => {
+                    root.panel({ kind: "schedule", title: root.site.name, slot: root.site.id, cmd: sched.cmd, when: sched.when, time: sched.time, weekday: sched.weekday, cron: sched.cron, original: sched.index + 1 });
+                }
+                remove => {
+                    root.ask({ code: "remove_schedule", first: root.site.name, tool: root.site.id, target: sched.index });
+                }
+            }
         }
     }
 }
@@ -259,9 +411,9 @@ component SiteCommands inherits VerticalLayout {
 export component Commands inherits VerticalLayout {
     in property <[Site]> sites;
     in property <Conn> connection;
-    // Processes across every site, as their site files list them.
+    // Processes and schedules across every site, as their site files list them.
     in property <int> count;
-    // The first site with a process: no divider above it.
+    // The first site with a process or a schedule: no divider above it.
     in property <int> first;
     callback start-agent();
     callback open-sites();
@@ -270,6 +422,7 @@ export component Commands inherits VerticalLayout {
     callback panel(Panel);
     callback ask(Ask);
     callback toggle(string);
+    callback run-schedule(string, int);
 
     // Widest name and state across every site, folded ones too, so the
     // columns do not move when a site folds.
@@ -288,6 +441,23 @@ export component Commands inherits VerticalLayout {
             font-weight: 600;
             horizontal-stretch: 1;
             vertical-alignment: center;
+        }
+
+        if root.connection == Conn.connected && root.sites.length > 0: VerticalLayout {
+            alignment: center;
+            Button {
+                text: @tr("Add a schedule");
+                // The panel asks which site, unless there is only one.
+                clicked => {
+                    root.panel({
+                        kind: "schedule",
+                        title: root.sites.length == 1 ? root.sites[0].name : "",
+                        slot: root.sites.length == 1 ? root.sites[0].id : "",
+                        when: "every-minute",
+                        weekday: "1",
+                    });
+                }
+            }
         }
 
         if root.connection == Conn.connected && root.sites.length > 0: VerticalLayout {
@@ -319,7 +489,7 @@ export component Commands inherits VerticalLayout {
     if root.connection == Conn.connected && root.count == 0: HorizontalLayout {
         spacing: 10px;
         Text {
-            text: root.sites.length > 0 ? @tr("No command yet. A site's processes, such as a queue worker or npm run dev, start and stop with the site.") : @tr("No command yet. Add a site first: its processes, such as a queue worker or npm run dev, start and stop with it.");
+            text: root.sites.length > 0 ? @tr("No command yet. A site's processes, such as a queue worker or npm run dev, start and stop with the site; its schedules, such as php artisan schedule:run, run at set times while it is on.") : @tr("No command yet. Add a site first: its processes, such as a queue worker or npm run dev, start and stop with it.");
             color: Theme.muted;
             wrap: word-wrap;
             horizontal-stretch: 1;
@@ -353,6 +523,10 @@ export component Commands inherits VerticalLayout {
                             text: proc.name;
                             accessible-role: none;
                         }
+                        for sched in site.schedules: Text {
+                            text: Texts.sched-when(sched);
+                            accessible-role: none;
+                        }
                     }
                 }
 
@@ -363,12 +537,17 @@ export component Commands inherits VerticalLayout {
                             font-size: Theme.font-small;
                             accessible-role: none;
                         }
+                        for sched in site.schedules: Text {
+                            text: Texts.sched-state(sched, site.state == SiteState.enabled);
+                            font-size: Theme.font-small;
+                            accessible-role: none;
+                        }
                     }
                 }
             }
 
             for site[index] in root.sites: VerticalLayout {
-                if site.processes.length > 0: SiteCommands {
+                if site.processes.length > 0 || site.schedules.length > 0: SiteCommands {
                     site: site;
                     first: index == root.first;
                     name-width: root.name-width;
@@ -387,6 +566,9 @@ export component Commands inherits VerticalLayout {
                     }
                     ask(question) => {
                         root.ask(question);
+                    }
+                    run-schedule(index) => {
+                        root.run-schedule(site.id, index);
                     }
                 }
             }

@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use clap::{Subcommand, ValueEnum};
 use ochre_proto::{
     Call, PathParams, ProcessRecord, ProjectId, ProjectInfo, ProjectRecord, ProjectUpdate,
-    RestartPolicy, ServiceStatus, SlotList, Tool, ToolParams,
+    RestartPolicy, ScheduleRecord, ScheduleRun, ServiceStatus, SlotList, Tool, ToolParams,
 };
 use serde_json::Value;
 
@@ -76,6 +76,34 @@ pub enum ProjectCommand {
     /// A project's processes: a queue worker, `npm run dev`…
     #[command(subcommand)]
     Process(ProcessCommand),
+    /// A project's schedules: commands run at set times, like cron
+    #[command(subcommand)]
+    Schedule(ScheduleCommand),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ScheduleCommand {
+    /// Add a schedule: ochre project schedule add shop "* * * * *" --cmd "php artisan schedule:run"
+    Add {
+        project: String,
+        /// Five fields in local time: minute, hour, day of month, month, day
+        /// of week (0 or 7 is Sunday), with *, lists, ranges and steps
+        cron: String,
+        /// The command line, run by cmd.exe in the project folder
+        #[arg(long)]
+        cmd: String,
+    },
+    /// Remove a schedule by its number in `schedule list`
+    Remove { project: String, n: usize },
+    /// Show a project's schedules and their last run
+    List {
+        project: String,
+        /// Print the schedules and their status as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Run a schedule now, due or not; its output goes to the log <project>/schedule
+    Run { project: String, n: usize },
 }
 
 #[derive(Debug, Subcommand)]
@@ -276,7 +304,109 @@ pub async fn run(command: ProjectCommand) -> Result<ExitCode, Failure> {
             Ok(ExitCode::SUCCESS)
         }
         ProjectCommand::Process(command) => process(command).await,
+        ProjectCommand::Schedule(command) => schedule(command).await,
     }
+}
+
+async fn schedule(command: ScheduleCommand) -> Result<ExitCode, Failure> {
+    match command {
+        ScheduleCommand::Add { project, cron, cmd } => {
+            let (mut schedules, _) = schedules_of(&project).await?;
+            schedules.push(ScheduleRecord { cron, cmd });
+            let n = schedules.len();
+            set_schedules(&project, schedules).await?;
+            println!(
+                "Added schedule {n} to {project}. Its runs go to: ochre logs {project}/schedule"
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+        ScheduleCommand::Remove { project, n } => {
+            let (mut schedules, _) = schedules_of(&project).await?;
+            let index = schedule_index(&project, n, schedules.len())?;
+            let removed = schedules.remove(index);
+            set_schedules(&project, schedules).await?;
+            println!(
+                "Removed schedule {n} of {project}: {} {}",
+                removed.cron, removed.cmd
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+        ScheduleCommand::List { project, json } => {
+            let (schedules, status) = schedules_of(&project).await?;
+            if json {
+                let rows: Vec<Value> = schedules
+                    .iter()
+                    .zip(
+                        status
+                            .iter()
+                            .cloned()
+                            .chain(std::iter::repeat_with(Default::default)),
+                    )
+                    .map(|(schedule, status)| {
+                        let mut row = serde_json::to_value(schedule).unwrap_or(Value::Null);
+                        if let (Value::Object(row), Ok(Value::Object(status))) =
+                            (&mut row, serde_json::to_value(status))
+                        {
+                            row.extend(status);
+                        }
+                        row
+                    })
+                    .collect();
+                print_json(&Value::Array(rows));
+                return Ok(ExitCode::SUCCESS);
+            }
+            print!("{}", output::schedule_list(&project, &schedules, &status));
+            Ok(ExitCode::SUCCESS)
+        }
+        ScheduleCommand::Run { project, n } => {
+            let (schedules, _) = schedules_of(&project).await?;
+            let index = schedule_index(&project, n, schedules.len())?;
+            change(Call::ScheduleRun(ScheduleRun {
+                project: project.clone(),
+                index,
+            }))
+            .await?;
+            println!(
+                "Started schedule {n} of {project}: {}. Its output: ochre logs {project}/schedule",
+                schedules[index].cmd
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+    }
+}
+
+/// The place in the list of the schedule numbered `n` from 1.
+fn schedule_index(project: &str, n: usize, count: usize) -> Result<usize, Failure> {
+    if (1..=count).contains(&n) {
+        return Ok(n - 1);
+    }
+    Err(Failure::Local(match count {
+        0 => format!("{project} has no schedule"),
+        1 => format!("{project} has one schedule: use 1"),
+        _ => format!("{project} has {count} schedules: use 1 to {count}"),
+    }))
+}
+
+async fn schedules_of(
+    id: &str,
+) -> Result<(Vec<ScheduleRecord>, Vec<ochre_proto::ScheduleStatus>), Failure> {
+    let info = find(id).await?;
+    match info.project {
+        Some(project) => Ok((project.schedules, info.schedules)),
+        None => Err(info.error.map_or_else(
+            || Failure::Local(format!("{id} cannot be read")),
+            Failure::Agent,
+        )),
+    }
+}
+
+async fn set_schedules(id: &str, schedules: Vec<ScheduleRecord>) -> Result<ProjectInfo, Failure> {
+    change(Call::ProjectUpdate(ProjectUpdate {
+        id: id.to_owned(),
+        schedules: Some(schedules),
+        ..ProjectUpdate::default()
+    }))
+    .await
 }
 
 async fn process(command: ProcessCommand) -> Result<ExitCode, Failure> {

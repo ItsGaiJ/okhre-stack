@@ -785,9 +785,6 @@ msgstr "Après un échec"
 msgid "off with the site"
 msgstr "arrêté avec le site"
 
-msgid "Add a process to {}"
-msgstr "Ajouter un processus à {}"
-
 msgid "Add a process"
 msgstr "Ajouter un processus"
 
@@ -1031,8 +1028,8 @@ msgstr "Commandes"
 msgid "Commands running"
 msgstr "Commandes lancées"
 
-msgid "No command yet. A site's processes, such as a queue worker or npm run dev, start and stop with the site."
-msgstr "Aucune commande pour l'instant. Les processus d'un site, comme un worker de file d'attente ou npm run dev, démarrent et s'arrêtent avec le site."
+msgid "No command yet. A site's processes, such as a queue worker or npm run dev, start and stop with the site; its schedules, such as php artisan schedule:run, run at set times while it is on."
+msgstr "Aucune commande pour l'instant. Les processus d'un site, comme un worker de file d'attente ou npm run dev, démarrent et s'arrêtent avec le site ; ses tâches planifiées, comme php artisan schedule:run, s'exécutent à heures fixes tant qu'il est allumé."
 
 msgid "No command yet. Add a site first: its processes, such as a queue worker or npm run dev, start and stop with it."
 msgstr "Aucune commande pour l'instant. Ajoutez d'abord un site : ses processus, comme un worker de file d'attente ou npm run dev, démarrent et s'arrêtent avec lui."
@@ -1068,3 +1065,128 @@ msgstr "Site"
 
 msgid "Choose a site"
 msgstr "Choisir un site"
+
+msgid "Run now"
+msgstr "Lancer maintenant"
+
+msgid "Add to {}"
+msgstr "Ajouter à {}"
+
+msgid "Add a schedule"
+msgstr "Ajouter une tâche planifiée"
+
+msgid "Schedules"
+msgstr "Tâches planifiées"
+
+msgid "When"
+msgstr "Quand"
+
+msgid "Day"
+msgstr "Jour"
+
+msgid "Minute"
+msgstr "Minute"
+
+msgid "Minute past the hour"
+msgstr "Minute après l'heure"
+
+msgid "Time"
+msgstr "Heure"
+
+msgid "Cron line"
+msgstr "Ligne cron"
+
+msgid "Minute, hour, day of month, month, day of week (0 or 7 is Sunday)."
+msgstr "Minute, heure, jour du mois, mois, jour de la semaine (0 ou 7 pour dimanche)."
+
+msgid "php artisan schedule:run"
+msgstr "php artisan schedule:run"
+
+msgid "Runs in the site's folder with the site's PHP first on its Path, on this computer's clock, while the site is on. A run still going when the next is due is skipped. Its output goes to the site's schedule log."
+msgstr "S'exécute dans le dossier du site, avec le PHP du site en tête de son Path, à l'heure de cet ordinateur, tant que le site est allumé. Une exécution encore en cours à l'échéance suivante fait sauter celle-ci. Sa sortie va dans le journal des tâches planifiées du site."
+
+msgid "Every minute"
+msgstr "Chaque minute"
+
+msgid "Every hour at :{}"
+msgstr "Toutes les heures à :{}"
+
+msgid "Every day at {}"
+msgstr "Tous les jours à {}"
+
+msgid "Every {} at {}"
+msgstr "Chaque {} à {}"
+
+msgid "running since {}"
+msgstr "en cours depuis {}"
+
+msgid "last run {}, exit code {}"
+msgstr "dernière exécution {}, code de sortie {}"
+
+msgid "last run {}"
+msgstr "dernière exécution {}"
+
+msgid "not run yet"
+msgstr "pas encore exécutée"
+
+msgid "Sunday"
+msgstr "dimanche"
+
+msgid "Monday"
+msgstr "lundi"
+
+msgid "Tuesday"
+msgstr "mardi"
+
+msgid "Wednesday"
+msgstr "mercredi"
+
+msgid "Thursday"
+msgstr "jeudi"
+
+msgid "Friday"
+msgstr "vendredi"
+
+msgid "Saturday"
+msgstr "samedi"
+
+msgid "Edit a schedule of {}"
+msgstr "Modifier une tâche planifiée de {}"
+
+msgid "Give the minute past the hour, from 0 to 59."
+msgstr "Indiquez la minute après l'heure, de 0 à 59."
+
+msgid "Give the time as hours and minutes, such as 02:30."
+msgstr "Indiquez l'heure en heures et minutes, par exemple 02:30."
+
+msgid "A cron line has five fields: minute, hour, day of month, month and day of week (0 or 7 is Sunday). Each is a number, a range such as 1-5, a step such as */10, a list such as 1,15, or *."
+msgstr "Une ligne cron a cinq champs : minute, heure, jour du mois, mois et jour de la semaine (0 ou 7 pour dimanche). Chacun est un nombre, une plage comme 1-5, un pas comme */10, une liste comme 1,15, ou *."
+
+msgid "The schedule needs a command."
+msgstr "La tâche planifiée a besoin d'une commande."
+
+msgid "{} has no schedule {}."
+msgstr "{} n'a pas de tâche planifiée {}."
+
+msgid "Schedule {} of {} is still running from its last start."
+msgstr "La tâche planifiée {} de {} tourne encore depuis son dernier lancement."
+
+msgid "Remove this schedule from {}? A run in progress finishes."
+msgstr "Supprimer cette tâche planifiée de {} ? Une exécution en cours va jusqu'au bout."
+
+msgid "Every hour"
+msgstr "Toutes les heures"
+
+msgid "Every day at…"
+msgstr "Tous les jours à…"
+
+msgid "Every week"
+msgstr "Chaque semaine"
+
+msgid "Custom (cron line)"
+msgstr "Personnalisé (ligne cron)"
+
+msgid "{n} schedule"
+msgid_plural "{n} schedules"
+msgstr[0] "{n} tâche planifiée"
+msgstr[1] "{n} tâches planifiées"

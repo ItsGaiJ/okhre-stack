@@ -14,6 +14,7 @@ mod nginx_config;
 mod ports;
 mod process;
 mod projects;
+mod schedules;
 mod server;
 mod service;
 mod setup;
@@ -40,6 +41,7 @@ use crate::error::error_body;
 use crate::installer::{Installer, SlotStore};
 use crate::process::{Containment, Spawner};
 use crate::projects::Projects;
+use crate::schedules::Scheduler;
 use crate::server::Api;
 use crate::supervisor::{ALL, Desired, Preflight, Supervisor};
 
@@ -152,10 +154,17 @@ async fn run(layout: Layout) -> anyhow::Result<()> {
         supervisor.clone(),
         rescanned.unidentified,
     ));
+    let scheduler = Arc::new(Scheduler::new(
+        layout.clone(),
+        spawner,
+        store.clone(),
+        supervisor.events(),
+    ));
     let projects = Arc::new(Projects::new(
         layout.clone(),
         supervisor.clone(),
         store,
+        scheduler.clone(),
         entries,
     ));
     installer.assign_missing_ports().await;
@@ -174,6 +183,7 @@ async fn run(layout: Layout) -> anyhow::Result<()> {
         tracing::info!(service = %snapshot.service, state = ?snapshot.state, pid = ?snapshot.pid, port = snapshot.port, "status");
     }
     tokio::spawn(renew_certificates_daily(supervisor.clone()));
+    tokio::spawn(schedules::every_minute(supervisor.clone(), scheduler));
 
     tokio::select! {
         result = tokio::signal::ctrl_c() => {

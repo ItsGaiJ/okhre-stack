@@ -46,6 +46,8 @@ windows = { version = "0.62", features = [
     "Win32_Storage_FileSystem",
     # CreateToolhelp32Snapshot: the main thread of a process created suspended.
     "Win32_System_Diagnostics_ToolHelp",
+    # SystemTimeToTzSpecificLocalTime: schedules run on the local clock.
+    "Win32_System_Time",
 ] }
 # Software renderer only: it needs no GPU driver, so it runs on any machine,
 # including VMs and Remote Desktop.

@@ -9,8 +9,9 @@ use serde::Deserialize;
 use toml_edit::{ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value};
 
 use crate::config::{ConfigError, Locator, Step, key, parse_document};
+use crate::cron::Cron;
 use crate::ports::{self, DYNAMIC_RANGE_START};
-use crate::process::{self, ProcessDef, Restart};
+use crate::process::{self, ProcessDef, Restart, ScheduleDef};
 use crate::version::Slot;
 
 pub const BUILT_IN_PRESETS: [&str; 7] = [
@@ -60,6 +61,8 @@ pub struct Project {
     pub ejected: bool,
     /// `[[process]]`, in file order.
     pub processes: Vec<ProcessDef>,
+    /// `[[schedule]]`, in file order: what `schedule run` numbers from 1.
+    pub schedules: Vec<ScheduleDef>,
 }
 
 impl Project {
@@ -125,6 +128,7 @@ pub struct Fields {
     pub proxy_port: Option<u16>,
     pub ejected: bool,
     pub processes: Vec<ProcessDef>,
+    pub schedules: Vec<ScheduleDef>,
 }
 
 impl From<&Project> for Fields {
@@ -143,6 +147,7 @@ impl From<&Project> for Fields {
             proxy_port: project.proxy_port,
             ejected: project.ejected,
             processes: project.processes.clone(),
+            schedules: project.schedules.clone(),
         }
     }
 }
@@ -237,6 +242,15 @@ struct RawProject {
     nginx: Option<String>,
     #[serde(default)]
     process: Vec<RawProcess>,
+    #[serde(default)]
+    schedule: Vec<RawSchedule>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSchedule {
+    cron: String,
+    cmd: String,
 }
 
 #[derive(Deserialize)]
@@ -297,6 +311,14 @@ pub fn parse(id: &str, text: &str, checks: &Checks<'_>) -> Result<Validated, Pro
                 restart: raw.restart,
                 cwd: raw.cwd.unwrap_or_default(),
                 env: raw.env.into_iter().collect(),
+            })
+            .collect(),
+        schedules: raw
+            .schedule
+            .into_iter()
+            .map(|raw| ScheduleDef {
+                cron: raw.cron,
+                cmd: raw.cmd,
             })
             .collect(),
     };
@@ -399,6 +421,7 @@ fn validate_with(
         domains.push(domain);
     }
     let processes = validate_processes(fields.processes, invalid)?;
+    let schedules = validate_schedules(fields.schedules, invalid)?;
 
     let project = Project {
         id: id.to_owned(),
@@ -415,6 +438,7 @@ fn validate_with(
         proxy_port: fields.proxy_port,
         ejected: fields.ejected,
         processes,
+        schedules,
     };
     Ok((project, warnings))
 }
@@ -428,6 +452,13 @@ fn validate_processes(
         let at = |name: &str| [key("process"), Step::Index(index), key(name)];
         if !process::valid_name(&def.name) {
             return Err(invalid(&at("name"), PROCESS_NAME_RULE.to_owned()).into());
+        }
+        if def.name.eq_ignore_ascii_case(process::SCHEDULE) {
+            return Err(invalid(
+                &at("name"),
+                format!("{} is the name of the schedule log", process::SCHEDULE),
+            )
+            .into());
         }
         // Their log files are named after them, and Windows ignores case.
         if processes
@@ -465,6 +496,31 @@ fn validate_processes(
         });
     }
     Ok(processes)
+}
+
+fn validate_schedules(
+    defs: Vec<ScheduleDef>,
+    invalid: &Invalid<'_>,
+) -> Result<Vec<ScheduleDef>, ProjectError> {
+    let mut schedules = Vec::with_capacity(defs.len());
+    for (index, def) in defs.into_iter().enumerate() {
+        let at = |name: &str| [key("schedule"), Step::Index(index), key(name)];
+        if let Err(err) = Cron::parse(&def.cron) {
+            return Err(invalid(&at("cron"), err.to_string()).into());
+        }
+        let cmd = def.cmd.trim();
+        if cmd.is_empty() {
+            return Err(invalid(&at("cmd"), "the command is empty".to_owned()).into());
+        }
+        if cmd.chars().any(char::is_control) {
+            return Err(invalid(&at("cmd"), "the command is one line".to_owned()).into());
+        }
+        schedules.push(ScheduleDef {
+            cron: def.cron.split_whitespace().collect::<Vec<_>>().join(" "),
+            cmd: cmd.to_owned(),
+        });
+    }
+    Ok(schedules)
 }
 
 /// Refuses a domain or a local port that another project already has.
@@ -707,6 +763,20 @@ pub fn write(existing: Option<(&str, &Project)>, project: &Project) -> String {
             doc.insert("process", Item::ArrayOfTables(tables));
         }
     }
+    if before.is_none_or(|before| before.schedules != project.schedules) {
+        if project.schedules.is_empty() {
+            doc.remove("schedule");
+        } else {
+            let mut tables = ArrayOfTables::new();
+            for def in &project.schedules {
+                let mut table = Table::new();
+                table.insert("cron", toml_edit::value(def.cron.as_str()));
+                table.insert("cmd", toml_edit::value(def.cmd.as_str()));
+                tables.push(table);
+            }
+            doc.insert("schedule", Item::ArrayOfTables(tables));
+        }
+    }
     for (index, (name, value)) in entries(project).into_iter().enumerate() {
         if let Some(old) = &old
             && same(&old[index].1, &value)
@@ -809,6 +879,7 @@ pub fn suggest(
         proxy_port: None,
         ejected: false,
         processes: Vec::new(),
+        schedules: Vec::new(),
     };
     Suggestion { id, fields }
 }
@@ -894,6 +965,7 @@ local_port = 15112
             proxy_port: None,
             ejected: false,
             processes: Vec::new(),
+            schedules: Vec::new(),
         }
     }
 
@@ -918,6 +990,7 @@ local_port = 15112
                 proxy_port: None,
                 ejected: false,
                 processes: Vec::new(),
+                schedules: Vec::new(),
             }
         );
         assert_eq!(project.docroot_path(), "E:/clients/company1/shop/public");
@@ -1350,6 +1423,87 @@ cmd = \"y\""
             .as_deref(),
             Some("process[2].name")
         );
+    }
+
+    #[test]
+    fn schedules_are_read_checked_and_written() {
+        let text = format!(
+            "{SPEC_EXAMPLE}
+# Laravel's scheduler
+[[schedule]]
+cron = \"*   * * * *\"
+cmd  = \" php artisan schedule:run \"
+
+[[schedule]]
+cron = \"30 2 * * 0\"
+cmd = \"php artisan backup:run\"
+"
+        );
+        let project = parse("shop", &text, &checks()).unwrap().0;
+        let every = ScheduleDef {
+            cron: "* * * * *".to_owned(),
+            cmd: "php artisan schedule:run".to_owned(),
+        };
+        let backup = ScheduleDef {
+            cron: "30 2 * * 0".to_owned(),
+            cmd: "php artisan backup:run".to_owned(),
+        };
+        assert_eq!(project.schedules, [every.clone(), backup.clone()]);
+
+        let mut changed = project.clone();
+        changed.tls = false;
+        let written = write(Some((&text, &project)), &changed);
+        assert!(written.contains("# Laravel's scheduler\n[[schedule]]\n"));
+        changed.schedules.remove(0);
+        let written = write(Some((&text, &project)), &changed);
+        assert_eq!(parse("shop", &written, &checks()).unwrap().0, changed);
+        changed.schedules.clear();
+        assert!(!write(Some((&written, &project)), &changed).contains("[[schedule]]"));
+        let mut new = shop();
+        new.schedules = vec![backup];
+        assert_eq!(parse("shop", &write(None, &new), &checks()).unwrap().0, new);
+
+        let refused = |schedule: &str| match parse(
+            "shop",
+            &format!("{SPEC_EXAMPLE}[[schedule]]\n{schedule}\n"),
+            &checks(),
+        )
+        .unwrap_err()
+        {
+            ProjectError::Config(err) => (err.reason, err.key),
+            other => panic!("{other:?}"),
+        };
+        let invalid = |key: &str| (ConfigReason::InvalidValue, Some(key.to_owned()));
+        assert_eq!(
+            refused("cron = \"@daily\"\ncmd = \"x\""),
+            invalid("schedule[1].cron")
+        );
+        assert_eq!(
+            refused("cron = \"60 * * * *\"\ncmd = \"x\""),
+            invalid("schedule[1].cron")
+        );
+        assert_eq!(
+            refused("cron = \"* * * * *\"\ncmd = \" \""),
+            invalid("schedule[1].cmd")
+        );
+        assert_eq!(refused("cron = \"* * * * *\"").0, ConfigReason::MissingKey);
+        assert_eq!(
+            refused("cron = \"* * * * *\"\ncmd = \"x\"\nname = \"y\"").0,
+            ConfigReason::UnknownKey
+        );
+    }
+
+    #[test]
+    fn no_process_is_named_like_the_schedule_log() {
+        for name in ["schedule", "Schedule"] {
+            let text = format!("{SPEC_EXAMPLE}[[process]]\nname = \"{name}\"\ncmd = \"x\"\n");
+            match parse("shop", &text, &checks()).unwrap_err() {
+                ProjectError::Config(err) => {
+                    assert_eq!(err.key.as_deref(), Some("process[1].name"));
+                }
+                other => panic!("{other:?}"),
+            }
+        }
     }
 
     #[test]

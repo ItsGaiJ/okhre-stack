@@ -13,7 +13,7 @@ use anyhow::Context;
 use ochre_core::config::ConfigError;
 use ochre_core::layout::Layout;
 use ochre_core::nginx::{Ports, Snippets, UserPreset};
-use ochre_core::process::{ProcessDef, Restart};
+use ochre_core::process::{ProcessDef, Restart, ScheduleDef};
 use ochre_core::project::{
     self, BUILT_IN_PRESETS, Checks, DomainWarning, DomainWarningKind, Fields, PathReason, Project,
     ProjectError,
@@ -22,12 +22,13 @@ use ochre_core::slots::{SlotError, SlotKey, Slots, Tool};
 use ochre_core::version::Slot;
 use ochre_proto::{
     ErrorBody, Event, ProcessRecord, ProjectInfo, ProjectRecord, ProjectState, ProjectUpdate,
-    RestartPolicy, Warning, WarningCode,
+    RestartPolicy, ScheduleRecord, Warning, WarningCode,
 };
 use tokio::sync::Mutex;
 
 use crate::error::{AgentError, error_body};
 use crate::installer::SlotStore;
+use crate::schedules::Scheduler;
 use crate::supervisor::Supervisor;
 use crate::tls::Certs;
 use crate::{ports, setup};
@@ -216,6 +217,7 @@ pub struct Projects {
     layout: Layout,
     supervisor: Arc<Supervisor>,
     store: SlotStore,
+    scheduler: Arc<Scheduler>,
     /// Held for the whole of a change and its apply, so changes never interleave.
     entries: Mutex<Vec<Entry>>,
 }
@@ -225,12 +227,14 @@ impl Projects {
         layout: Layout,
         supervisor: Arc<Supervisor>,
         store: SlotStore,
+        scheduler: Arc<Scheduler>,
         entries: Vec<Entry>,
     ) -> Self {
         Projects {
             layout,
             supervisor,
             store,
+            scheduler,
             entries: Mutex::new(entries),
         }
     }
@@ -346,6 +350,9 @@ impl Projects {
         if let Some(processes) = update.processes {
             fields.processes = processes.into_iter().map(process_def).collect();
         }
+        if let Some(schedules) = update.schedules {
+            fields.schedules = schedules.into_iter().map(schedule_def).collect();
+        }
         let (mut project, warnings) = self.validate(&before.id, fields)?;
         self.check(&project, &entries)?;
         if project.local_port.is_none() {
@@ -363,6 +370,22 @@ impl Projects {
             Some((text, project, warnings)),
         )
         .await
+    }
+
+    /// `<project>/schedule`: the log of a project's schedules.
+    pub fn schedule_log(&self, service: &str) -> Option<std::path::PathBuf> {
+        self.scheduler.log_file(service)
+    }
+
+    /// `schedule.run`: runs one of the project's schedules now.
+    pub async fn run_schedule(&self, id: &str, index: usize) -> anyhow::Result<ProjectInfo> {
+        let entries = self.entries.lock().await;
+        let (_, project) = find_valid(&entries, id)?;
+        self.scheduler.run_now(&project, index).await?;
+        let slots = self.store.snapshot();
+        let view = self.view().await;
+        let entry = entries.iter().find(|entry| entry.id == id);
+        Ok(entry.map_or_else(|| removed_info(id), |entry| info(entry, &slots, &view)))
     }
 
     /// Deletes the project's file and certificate: its folder, snippets and
@@ -542,6 +565,7 @@ impl Projects {
             ports: self.supervisor.ports().await,
             in_hosts: crate::hosts::present().unwrap_or_default(),
             blocked: self.supervisor.blocked_local_ports().await,
+            scheduler: self.scheduler.clone(),
         }
     }
 
@@ -563,6 +587,7 @@ fn removed_info(id: &str) -> ProjectInfo {
         urls: Vec::new(),
         error: None,
         warnings: Vec::new(),
+        schedules: Vec::new(),
     }
 }
 
@@ -638,6 +663,7 @@ struct View {
     in_hosts: Vec<String>,
     /// `local_port_in_use` per project id.
     blocked: BTreeMap<String, Warning>,
+    scheduler: Arc<Scheduler>,
 }
 
 fn info(entry: &Entry, slots: &Slots, view: &View) -> ProjectInfo {
@@ -650,6 +676,7 @@ fn info(entry: &Entry, slots: &Slots, view: &View) -> ProjectInfo {
             urls: Vec::new(),
             error: Some(error.clone()),
             warnings: Vec::new(),
+            schedules: Vec::new(),
         },
         Ok((project, warnings)) => {
             let blocked = view.blocked.get(&project.id);
@@ -683,6 +710,7 @@ fn info(entry: &Entry, slots: &Slots, view: &View) -> ProjectInfo {
                     .chain(hosts_warning(project, &view.in_hosts))
                     .chain(blocked.cloned())
                     .collect(),
+                schedules: view.scheduler.status(project),
             }
         }
     }
@@ -725,6 +753,7 @@ fn record(project: &Project) -> ProjectRecord {
         proxy_port: project.proxy_port,
         ejected: project.ejected,
         processes: project.processes.iter().map(process_record).collect(),
+        schedules: project.schedules.iter().map(schedule_record).collect(),
     }
 }
 
@@ -774,6 +803,7 @@ fn record_from_fields(id: String, fields: Fields) -> ProjectRecord {
         proxy_port: fields.proxy_port,
         ejected: fields.ejected,
         processes: fields.processes.iter().map(process_record).collect(),
+        schedules: fields.schedules.iter().map(schedule_record).collect(),
     }
 }
 
@@ -792,5 +822,20 @@ fn fields_from_record(record: ProjectRecord) -> Fields {
         proxy_port: record.proxy_port,
         ejected: record.ejected,
         processes: record.processes.into_iter().map(process_def).collect(),
+        schedules: record.schedules.into_iter().map(schedule_def).collect(),
+    }
+}
+
+fn schedule_record(def: &ScheduleDef) -> ScheduleRecord {
+    ScheduleRecord {
+        cron: def.cron.clone(),
+        cmd: def.cmd.clone(),
+    }
+}
+
+fn schedule_def(record: ScheduleRecord) -> ScheduleDef {
+    ScheduleDef {
+        cron: record.cron,
+        cmd: record.cmd,
     }
 }

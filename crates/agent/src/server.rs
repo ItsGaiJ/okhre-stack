@@ -229,7 +229,10 @@ impl Api {
                 serde_json::to_value(Empty {})
             }
             Call::LogsTail(tail) => {
-                let path = supervisor.log_file(&tail.service)?;
+                let path = match supervisor.log_file(&tail.service) {
+                    Ok(path) => path,
+                    Err(err) => self.projects.schedule_log(&tail.service).ok_or(err)?,
+                };
                 let lines = logs::tail(&path, tail.lines as usize)
                     .with_context(|| format!("cannot read {}", path.display()))?;
                 serde_json::to_value(LogLines { lines })
@@ -267,6 +270,11 @@ impl Api {
             Call::DbList(params) => serde_json::to_value(self.installer.db_list(params).await?),
             Call::DbCreate(params) => serde_json::to_value(self.installer.db_create(params).await?),
             Call::DbDrop(params) => serde_json::to_value(self.installer.db_drop(params).await?),
+            Call::ScheduleRun(params) => serde_json::to_value(
+                self.projects
+                    .run_schedule(&params.project, params.index)
+                    .await?,
+            ),
             Call::ProjectList => serde_json::to_value(self.projects.list().await),
             Call::ProjectSuggest(params) => {
                 serde_json::to_value(self.projects.suggest(&params.path).await?)
