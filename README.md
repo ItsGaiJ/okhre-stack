@@ -395,7 +395,8 @@ The Commands page lists each site's processes with their state (and exit code),
 folds to one line that says how many of its processes run. *Add a process* (at the top,
 by a site, or in the site's … menu on the Sites page) asks for the site, name, command,
 folder, when to restart it and whether it starts with the site. The Sites
-page shows how many of a site's processes run and opens the Commands page; the overview
+page shows how many of a site's processes run and how many schedules it has, and opens
+the Commands page; the overview
 counts them, and a failing one shows under *Need attention*. Processes are not services:
 the Services page does not list them. The Logs page follows them together or one at a
 time.
@@ -403,7 +404,7 @@ time.
 A site's schedules are listed under its processes: what the line means (*Every minute*,
 *Every day at 02:30*, *Custom*), the last run with its exit code, the line and the
 command, *Run now*, the log and a … menu with *Edit* and *Remove*. *Add a schedule* (at
-the top, or in the + menu by a site) asks for the site, when (every minute, every hour
+the top, in the + menu by a site, or in the site's … menu on the Sites page) asks for the site, when (every minute, every hour
 at a minute, every day at a time, every week on a day at a time, or a custom cron line)
 and the command. The schedule log shows on the Logs page under *Schedules*, beside the
 site's processes.
