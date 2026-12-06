@@ -48,15 +48,17 @@ What works today:
 - A small Slint window (`ochre-gui`, one per Windows user) with its own title bar:
   - an overview of what runs and which sites answer;
   - a Sites page to add, edit, switch on and off, open and remove projects;
+  - a Commands page to add, edit, start, stop and remove each site's processes (a queue
+    worker, `npm run dev`);
   - a Services page to switch services on and off and restart them, as a list or as
-    cards, with a log panel under the list. It also holds how to connect to each service,
-    MySQL's databases, and Mailpit's and RustFS's web pages. Installed versions that no
-    enabled site needs show as idle;
-  - a Logs page that follows nginx or a whole PHP pool, with each line tagged by its
-    process;
+    cards, split into *Running* and *Off*, with a log panel under the list. It also holds
+    how to connect to each service, MySQL's databases, and Mailpit's and RustFS's web
+    pages;
+  - a Logs page that follows nginx, a whole PHP pool or a project's processes, with each
+    line tagged by its process;
   - a Versions page to install, update, roll back and remove PHP, nginx, MySQL, Redis,
-    Mailpit and RustFS. It also sets a PHP version's processes, *Keep running* and
-    Xdebug, and chooses the nginx that serves every site;
+    Mailpit and RustFS. It also sets a PHP version's processes, *Allow without a site*
+    and Xdebug, and chooses the nginx that serves every site;
   - a button to start the agent.
 
   Sidebar or top bar, English and French, light and dark.
@@ -155,6 +157,32 @@ preset's `location /`) or `php.conf` (inside the PHP location). The result goes 
 `nginx -t` first: a broken snippet leaves the running config alone and the error names
 the file and line. `ochre project eject <id>` writes the whole generated config to
 `etc\projects\<id>.nginx.conf`, which is then used as it is; `uneject` goes back.
+
+### Processes
+
+A project can run its own processes, such as a queue worker or `npm run dev`. Each one
+is a service named `<project>/<name>`, kept in the project file:
+
+```toml
+[[process]]
+name = "queue"
+cmd = "php artisan queue:work"
+autostart = true           # starts and stops with the project
+restart = "on-failure"     # or "always", "never"
+cwd = "frontend"           # optional, a folder inside the project
+env = { QUEUE = "high" }   # optional
+```
+
+`cmd` runs through `cmd.exe`, without a window, in the project folder (or `cwd`), with
+the project's PHP version first on the Path. It counts as running after 2 s. With
+`on-failure` a non-zero exit restarts it after a pause and 0 leaves it stopped; `always`
+restarts it after any exit; `never` leaves it stopped. Its exit code shows in `ochre
+status`. Its log is `logs\projects\<id>\<name>.log`.
+
+Stopping a process ends everything it started (`npm run dev` and its node and esbuild).
+Windows has no gentle stop, so a queue worker stopped in the middle of a job loses that
+attempt. Disabling or removing the project stops its processes, and enabling it starts
+those with `autostart`.
 
 ## Domains and HTTPS
 
@@ -267,7 +295,7 @@ cargo build --workspace
 | `ochre agent start [--root DIR]` | Starts the agent in the background. |
 | `ochre agent stop` | Stops every service, then the agent. |
 | `ochre status [--json]` | Service, state (`running, busy` for a PHP process serving a request), PID, port, restarts, uptime; then requests waiting for a PHP process, and what keeps a service from running or from its port. |
-| `ochre start \| stop \| restart <name>` | A service (`php84-2`), a group (`php84`) or `all`. |
+| `ochre start \| stop \| restart <name>` | A service (`php84-2`, `shop/queue`), a group (`php84`) or `all`. |
 | `ochre reload` | Re-reads `etc\app.toml` and the project files and applies them without a full restart. |
 | `ochre project add <folder> [--id] [--preset] [--php] [--domain]...` | Adds a folder as a project and prints its addresses; whatever is not given is guessed. |
 | `ochre project list \| show <id> [--json]` | Projects with their state, preset, PHP version, address and folder. |
@@ -275,6 +303,9 @@ cargo build --workspace
 | `ochre project remove <id>` | Forgets a project; its folder, snippets and ejected config stay on disk. |
 | `ochre project eject \| uneject <id>` | Switches between the preset and a hand-edited `<id>.nginx.conf`. |
 | `ochre project open <id>` | Opens the project's first address in the default browser. |
+| `ochre project process add <id> <name> --cmd "…" [--autostart] [--restart on-failure\|always\|never] [--cwd DIR] [--env NAME=VALUE]...` | Adds a process to a project; see [Processes](#processes). |
+| `ochre project process remove <id> <name>` | Stops a process and removes it from the project. |
+| `ochre project process list <id> [--json]` | A project's processes with their state, autostart, restart and command. |
 | `ochre hosts status [--json]` | Which projects' domains are missing from the hosts file, and which entries are left over. |
 | `ochre hosts sync \| clear` | Writes the domains into the hosts file, or removes Ochre's block; asks for admin rights. |
 | `ochre tls status [--json]` | Where the CA is and whether Windows trusts it. |
@@ -326,6 +357,16 @@ tls trust`), a setting that needs a restart (*Restart*), or an update rolled bac
 goes to the site's first domain once the hosts file has it, else to
 `http://localhost:<port>`.
 
+The Commands page lists each site's processes with their state (and exit code),
+*Restart*, their log and an on/off switch; their … menu has *Edit* and *Remove*. A site
+folds to one line that says how many of its processes run. *Add a process* (at the top,
+by a site, or in the site's … menu on the Sites page) asks for the site, name, command,
+folder, when to restart it and whether it starts with the site. The Sites
+page shows how many of a site's processes run and opens the Commands page; the overview
+counts them, and a failing one shows under *Need attention*. Processes are not services:
+the Services page does not list them. The Logs page follows them together or one at a
+time.
+
 The Versions page has a section per tool:
 
 - It checks for new versions only when asked (*Check for new versions*).
@@ -336,7 +377,10 @@ The Versions page has a section per tool:
 - The nginx that serves every site is marked *in use*; *Use this version* on another one
   does what `ochre nginx use` does.
 - A PHP version shows its processes (*Change* edits min, max and idle, like
-  `ochre php set`), and has switches for *Keep running* and *Xdebug*.
+  `ochre php set`), and has switches for *Allow without a site* and *Xdebug*. A version
+  allowed without a site shows on the Services page even when no enabled site needs it,
+  with a switch that keeps it running (`ochre php set --run`); turning *Allow* off also
+  turns that off. The window keeps this setting; the agent knows only `run`.
 - Removing MySQL, Redis, Mailpit or RustFS keeps its data unless you choose to delete
   it and type its name.
 
