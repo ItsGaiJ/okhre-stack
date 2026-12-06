@@ -52,7 +52,8 @@ export component LogView inherits Rectangle {
                 spacing: 8px;
                 if row.tag != "": Text {
                     text: row.tag;
-                    width: 14px;
+                    min-width: 14px;
+                    horizontal-stretch: 0;
                     color: Theme.muted;
                     font-family: Theme.font-mono;
                     font-size: Theme.font-log;
@@ -74,6 +75,7 @@ export component LogView inherits Rectangle {
                     font-size: Theme.font-log;
                     font-italic: row.status;
                     wrap: no-wrap;
+                    horizontal-stretch: 1;
                 }
             }
         }
