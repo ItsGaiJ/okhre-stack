@@ -3,11 +3,14 @@
 //! Projects: one file each, `etc/projects/<id>.toml`. Every value that reaches
 //! the nginx config is checked here first.
 
+use std::collections::BTreeMap;
+
 use serde::Deserialize;
-use toml_edit::{DocumentMut, Value};
+use toml_edit::{ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value};
 
 use crate::config::{ConfigError, Locator, Step, key, parse_document};
 use crate::ports::{self, DYNAMIC_RANGE_START};
+use crate::process::{self, ProcessDef, Restart};
 use crate::version::Slot;
 
 pub const BUILT_IN_PRESETS: [&str; 7] = [
@@ -31,6 +34,7 @@ const PATH_FORBIDDEN: [char; 7] = ['$', ';', '{', '}', '"', '\'', '#'];
 const PRIVATE_TLDS: [&str; 5] = ["test", "localhost", "internal", "example", "invalid"];
 
 const ID_RULE: &str = "use 1-64 characters a-z, 0-9 and '-', starting with a letter or digit";
+const PROCESS_NAME_RULE: &str = "use 1-64 letters, digits, '-' and '_'";
 
 /// A validated project. Paths use forward slashes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +58,8 @@ pub struct Project {
     pub proxy_port: Option<u16>,
     /// `nginx = "ejected"`: `etc/projects/<id>.nginx.conf` is used as is.
     pub ejected: bool,
+    /// `[[process]]`, in file order.
+    pub processes: Vec<ProcessDef>,
 }
 
 impl Project {
@@ -118,6 +124,7 @@ pub struct Fields {
     pub local_port: Option<u16>,
     pub proxy_port: Option<u16>,
     pub ejected: bool,
+    pub processes: Vec<ProcessDef>,
 }
 
 impl From<&Project> for Fields {
@@ -135,6 +142,7 @@ impl From<&Project> for Fields {
             local_port: project.local_port,
             proxy_port: project.proxy_port,
             ejected: project.ejected,
+            processes: project.processes.clone(),
         }
     }
 }
@@ -179,6 +187,8 @@ pub enum ProjectError {
     DomainInvalid { domain: String },
     #[error("{domain} is already used by project {project}")]
     DomainInUse { domain: String, project: String },
+    #[error("process {name} has no command")]
+    ProcessCmdEmpty { name: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -225,6 +235,22 @@ struct RawProject {
     local_port: Option<u16>,
     proxy_port: Option<u16>,
     nginx: Option<String>,
+    #[serde(default)]
+    process: Vec<RawProcess>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawProcess {
+    name: String,
+    cmd: String,
+    #[serde(default)]
+    autostart: bool,
+    #[serde(default)]
+    restart: Restart,
+    cwd: Option<String>,
+    #[serde(default)]
+    env: BTreeMap<String, String>,
 }
 
 fn yes() -> bool {
@@ -261,6 +287,18 @@ pub fn parse(id: &str, text: &str, checks: &Checks<'_>) -> Result<Validated, Pro
         local_port: raw.local_port,
         proxy_port: raw.proxy_port,
         ejected,
+        processes: raw
+            .process
+            .into_iter()
+            .map(|raw| ProcessDef {
+                name: raw.name,
+                cmd: raw.cmd,
+                autostart: raw.autostart,
+                restart: raw.restart,
+                cwd: raw.cwd.unwrap_or_default(),
+                env: raw.env.into_iter().collect(),
+            })
+            .collect(),
     };
     validate_with(id, fields, checks, &|path, explanation| {
         at.invalid(path, explanation)
@@ -301,7 +339,7 @@ fn validate_with(
         return Err(refuse("preset", format!("no preset named {preset:?}")));
     }
     let docroot = match fields.docroot {
-        Some(docroot) => clean_docroot(&docroot)?,
+        Some(docroot) => clean_relative("docroot", &docroot)?,
         None => default_docroot(&preset).to_owned(),
     };
 
@@ -360,6 +398,7 @@ fn validate_with(
         }
         domains.push(domain);
     }
+    let processes = validate_processes(fields.processes, invalid)?;
 
     let project = Project {
         id: id.to_owned(),
@@ -375,8 +414,57 @@ fn validate_with(
         local_port: fields.local_port,
         proxy_port: fields.proxy_port,
         ejected: fields.ejected,
+        processes,
     };
     Ok((project, warnings))
+}
+
+fn validate_processes(
+    defs: Vec<ProcessDef>,
+    invalid: &Invalid<'_>,
+) -> Result<Vec<ProcessDef>, ProjectError> {
+    let mut processes: Vec<ProcessDef> = Vec::with_capacity(defs.len());
+    for (index, def) in defs.into_iter().enumerate() {
+        let at = |name: &str| [key("process"), Step::Index(index), key(name)];
+        if !process::valid_name(&def.name) {
+            return Err(invalid(&at("name"), PROCESS_NAME_RULE.to_owned()).into());
+        }
+        // Their log files are named after them, and Windows ignores case.
+        if processes
+            .iter()
+            .any(|other| other.name.eq_ignore_ascii_case(&def.name))
+        {
+            return Err(invalid(
+                &at("name"),
+                format!("another process is named {}", def.name),
+            )
+            .into());
+        }
+        let cmd = def.cmd.trim();
+        if cmd.is_empty() {
+            return Err(ProjectError::ProcessCmdEmpty { name: def.name });
+        }
+        if cmd.chars().any(char::is_control) {
+            return Err(invalid(&at("cmd"), "the command is one line".to_owned()).into());
+        }
+        let cwd = clean_relative("cwd", &def.cwd)?;
+        for (name, value) in &def.env {
+            if name.is_empty() || name.contains('=') || name.contains('\0') || value.contains('\0')
+            {
+                return Err(invalid(
+                    &[key("process"), Step::Index(index), key("env"), key(name)],
+                    "not an environment variable".to_owned(),
+                )
+                .into());
+            }
+        }
+        processes.push(ProcessDef {
+            cmd: cmd.to_owned(),
+            cwd,
+            ..def
+        });
+    }
+    Ok(processes)
 }
 
 /// Refuses a domain or a local port that another project already has.
@@ -507,11 +595,12 @@ fn clean_path(raw: &str) -> Result<String, ProjectError> {
     Ok(clean)
 }
 
-/// `docroot`: relative, forward slashes, no `..`; "" is the project folder.
-fn clean_docroot(raw: &str) -> Result<String, ProjectError> {
+/// `docroot` and a process's `cwd`: relative, forward slashes, no `..`; ""
+/// is the project folder.
+fn clean_relative(field: &'static str, raw: &str) -> Result<String, ProjectError> {
     let value = raw.replace('\\', "/");
     let refuse = |reason| ProjectError::PathNotAllowed {
-        field: "docroot",
+        field,
         value: value.clone(),
         reason,
     };
@@ -607,6 +696,17 @@ pub fn write(existing: Option<(&str, &Project)>, project: &Project) -> String {
         ]
     };
     let old = before.map(entries);
+    if before.is_none_or(|before| before.processes != project.processes) {
+        if project.processes.is_empty() {
+            doc.remove("process");
+        } else {
+            let mut tables = ArrayOfTables::new();
+            for def in &project.processes {
+                tables.push(process_table(def));
+            }
+            doc.insert("process", Item::ArrayOfTables(tables));
+        }
+    }
     for (index, (name, value)) in entries(project).into_iter().enumerate() {
         if let Some(old) = &old
             && same(&old[index].1, &value)
@@ -630,6 +730,25 @@ pub fn write(existing: Option<(&str, &Project)>, project: &Project) -> String {
         }
     }
     doc.to_string()
+}
+
+fn process_table(def: &ProcessDef) -> Table {
+    let mut table = Table::new();
+    table.insert("name", toml_edit::value(def.name.as_str()));
+    table.insert("cmd", toml_edit::value(def.cmd.as_str()));
+    table.insert("autostart", toml_edit::value(def.autostart));
+    table.insert("restart", toml_edit::value(def.restart.code()));
+    if !def.cwd.is_empty() {
+        table.insert("cwd", toml_edit::value(def.cwd.as_str()));
+    }
+    if !def.env.is_empty() {
+        let mut env = InlineTable::new();
+        for (name, value) in &def.env {
+            env.insert(name, Value::from(value.as_str()));
+        }
+        table.insert("env", toml_edit::value(env));
+    }
+    table
 }
 
 fn same(a: &Option<Value>, b: &Option<Value>) -> bool {
@@ -689,6 +808,7 @@ pub fn suggest(
         local_port: None,
         proxy_port: None,
         ejected: false,
+        processes: Vec::new(),
     };
     Suggestion { id, fields }
 }
@@ -773,6 +893,7 @@ local_port = 15112
             local_port: None,
             proxy_port: None,
             ejected: false,
+            processes: Vec::new(),
         }
     }
 
@@ -796,6 +917,7 @@ local_port = 15112
                 local_port: Some(15112),
                 proxy_port: None,
                 ejected: false,
+                processes: Vec::new(),
             }
         );
         assert_eq!(project.docroot_path(), "E:/clients/company1/shop/public");
@@ -1110,6 +1232,124 @@ local_port = 15112
         let mut back = ejected.clone();
         back.ejected = false;
         assert!(!write(Some((&text, &ejected)), &back).contains("nginx"));
+    }
+
+    #[test]
+    fn processes_are_read_checked_and_written() {
+        let text = format!(
+            "{SPEC_EXAMPLE}
+# the worker
+[[process]]
+name = \"queue\"
+             cmd = \" php artisan queue:work --tries=3 \"
+autostart = true
+
+             [[process]]
+name = \"vite\"
+cmd = \"npm run dev\"
+restart = \"always\"
+             cwd = \"frontend/\"
+env = {{ NODE_ENV = \"development\" }}
+"
+        );
+        let project = parse("shop", &text, &checks()).unwrap().0;
+        let queue = ProcessDef {
+            name: "queue".to_owned(),
+            cmd: "php artisan queue:work --tries=3".to_owned(),
+            autostart: true,
+            restart: Restart::OnFailure,
+            cwd: String::new(),
+            env: Vec::new(),
+        };
+        let vite = ProcessDef {
+            name: "vite".to_owned(),
+            cmd: "npm run dev".to_owned(),
+            autostart: false,
+            restart: Restart::Always,
+            cwd: "frontend".to_owned(),
+            env: vec![("NODE_ENV".to_owned(), "development".to_owned())],
+        };
+        assert_eq!(project.processes, [queue.clone(), vite.clone()]);
+
+        let mut changed = project.clone();
+        changed.tls = false;
+        let written = write(Some((&text, &project)), &changed);
+        assert!(written.contains(
+            "# the worker
+[[process]]
+name = \"queue\"
+"
+        ));
+        changed.processes.remove(0);
+        let written = write(Some((&text, &project)), &changed);
+        assert_eq!(parse("shop", &written, &checks()).unwrap().0, changed);
+        changed.processes.clear();
+        assert!(!write(Some((&written, &project)), &changed).contains("[[process]]"));
+        let mut new = shop();
+        new.processes = vec![vite];
+        assert_eq!(parse("shop", &write(None, &new), &checks()).unwrap().0, new);
+
+        let refused = |process: &str| {
+            parse(
+                "shop",
+                &format!(
+                    "{SPEC_EXAMPLE}[[process]]
+{process}
+"
+                ),
+                &checks(),
+            )
+            .unwrap_err()
+        };
+        let key_of = |err: ProjectError| match err {
+            ProjectError::Config(err) => err.key,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            key_of(refused(
+                "name = \"a b\"
+cmd = \"x\""
+            ))
+            .as_deref(),
+            Some("process[1].name")
+        );
+        assert_eq!(
+            key_of(refused(
+                "name = \"a\"
+cmd = \"x\"
+restart = \"sometimes\""
+            ))
+            .as_deref(),
+            Some("process[1].restart")
+        );
+        assert!(matches!(
+            refused(
+                "name = \"a\"
+cmd = \"x\"
+cwd = \"../up\""
+            ),
+            ProjectError::PathNotAllowed { field: "cwd", .. }
+        ));
+        assert_eq!(
+            refused(
+                "name = \"a\"
+cmd = \"  \""
+            ),
+            ProjectError::ProcessCmdEmpty {
+                name: "a".to_owned()
+            }
+        );
+        assert_eq!(
+            key_of(refused(
+                "name = \"a\"
+cmd = \"x\"
+[[process]]
+name = \"A\"
+cmd = \"y\""
+            ))
+            .as_deref(),
+            Some("process[2].name")
+        );
     }
 
     #[test]

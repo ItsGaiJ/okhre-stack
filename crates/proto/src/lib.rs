@@ -6,6 +6,7 @@
 #[cfg(all(feature = "client", windows))]
 pub mod client;
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -13,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 /// Bumped by any breaking change to a message.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// `\\.\pipe\ochre-agent-<SID>`: one agent per Windows user, so two users on
 /// one PC neither clash nor see each other's pipe.
@@ -71,7 +72,8 @@ pub struct Hello {
     pub version: String,
 }
 
-/// A service (`php84-2`), a group (`php84`) or `all`.
+/// A service (`php84-2`, a project's process `shop/queue`), a group
+/// (`php84`) or `all`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Target {
     pub name: String,
@@ -302,10 +304,45 @@ pub struct ProjectRecord {
     pub proxy_port: Option<u16>,
     #[serde(default)]
     pub ejected: bool,
+    /// `[[process]]`, in file order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub processes: Vec<ProcessRecord>,
 }
 
 fn yes() -> bool {
     true
+}
+
+/// A project's process: run by the agent as the service `<project>/<name>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessRecord {
+    /// Letters, digits, `-` and `_`.
+    pub name: String,
+    /// Run by `cmd.exe` as typed.
+    pub cmd: String,
+    /// Starts and stops with the project.
+    #[serde(default)]
+    pub autostart: bool,
+    #[serde(default)]
+    pub restart: RestartPolicy,
+    /// Relative to the project folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
+}
+
+/// What a process's exit leads to.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RestartPolicy {
+    /// Restarted after any exit; after a non-zero one, with a pause.
+    Always,
+    /// Restarted with a pause after a non-zero exit; stopped after 0.
+    #[default]
+    OnFailure,
+    /// Stopped after any exit.
+    Never,
 }
 
 /// `project.update`: the fields to change. For the optional ones, `null`
@@ -353,6 +390,9 @@ pub struct ProjectUpdate {
         skip_serializing_if = "Option::is_none"
     )]
     pub proxy_port: Option<Option<u16>>,
+    /// The whole list, replacing the one saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub processes: Option<Vec<ProcessRecord>>,
 }
 
 /// A key that is there, even as `null`: `Some(None)`. With `default`, a
@@ -741,6 +781,12 @@ pub struct ServiceStatus {
     /// Mailpit's web UI, RustFS's console.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub second_port: Option<u16>,
+    /// A project's process: its project's id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// A project's process: the code of its last exit, while it is not running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
 }
 
 fn is_zero(value: &u32) -> bool {
@@ -809,6 +855,8 @@ pub enum WarningCode {
     MysqlInnovation,
     /// `slot`: a MySQL line that gets no more patches.
     MysqlEndOfLife,
+    /// `name`, `exit_code`: a project's process exited by itself.
+    ProcessExited,
     /// A code from a newer agent.
     #[serde(other)]
     Unknown,
@@ -974,6 +1022,11 @@ pub enum Event {
         service: String,
         restarts: u32,
     },
+    /// A notice in a service's log stream, such as `process_exited`.
+    LogWarning {
+        service: String,
+        warning: Warning,
+    },
     /// This client read too slowly and `count` events were skipped.
     EventsDropped {
         count: u64,
@@ -1033,7 +1086,7 @@ impl Event {
             Event::StatusChanged(_)
             | Event::PortReassigned { .. }
             | Event::ServiceFailed { .. } => Some(Topic::Status),
-            Event::LogLine { .. } => Some(Topic::Logs),
+            Event::LogLine { .. } | Event::LogWarning { .. } => Some(Topic::Logs),
             Event::SlotChanged { .. }
             | Event::DownloadProgress { .. }
             | Event::BuildCheck { .. }
@@ -1162,6 +1215,8 @@ pub enum ErrorCode {
     /// `slot`, and `compiler` when known: php.net has no Xdebug built for
     /// that PHP version (NTS, x64, its compiler).
     XdebugNotAvailable,
+    /// `name`: a project's process has no command.
+    ProcessCmdEmpty,
     InternalError,
     /// A code from a newer agent.
     #[serde(other)]
@@ -1539,6 +1594,8 @@ mod tests {
             queued: 1,
             run: false,
             second_port: None,
+            project: None,
+            exit_code: None,
         }
     }
 
@@ -1697,6 +1754,7 @@ mod tests {
                 local_port: None,
                 proxy_port: None,
                 ejected: false,
+                processes: Vec::new(),
             }),
             r#"{"id":7,"method":"project.add","params":{"id":"shop","name":"Shop","path":"E:/www/shop","preset":"laravel","docroot":"public","php":"8.4","domains":["shop.test"],"tls":true,"enabled":true,"ejected":false}}"#,
         );
@@ -1820,6 +1878,65 @@ mod tests {
         assert_eq!(
             serde_json::to_value(WarningCode::DomainMayBePublic).unwrap(),
             "domain_may_be_public"
+        );
+    }
+
+    #[test]
+    fn processes_travel_with_their_project_and_status() {
+        let queue = ProcessRecord {
+            name: "queue".into(),
+            cmd: "php artisan queue:work".into(),
+            autostart: true,
+            restart: RestartPolicy::OnFailure,
+            cwd: None,
+            env: BTreeMap::new(),
+        };
+        round_trip(
+            Call::ProjectUpdate(ProjectUpdate {
+                id: "shop".into(),
+                processes: Some(vec![queue.clone()]),
+                ..ProjectUpdate::default()
+            }),
+            r#"{"id":7,"method":"project.update","params":{"id":"shop","processes":[{"name":"queue","cmd":"php artisan queue:work","autostart":true,"restart":"on-failure"}]}}"#,
+        );
+        let minimal: ProcessRecord =
+            serde_json::from_str(r#"{"name":"vite","cmd":"npm run dev"}"#).unwrap();
+        assert!(!minimal.autostart);
+        assert_eq!(minimal.restart, RestartPolicy::OnFailure);
+        let always: RestartPolicy = serde_json::from_str(r#""always""#).unwrap();
+        assert_eq!(always, RestartPolicy::Always);
+
+        let stopped = ServiceStatus {
+            service: "shop/queue".into(),
+            group: None,
+            state: ServiceState::Stopped,
+            pid: None,
+            port: 0,
+            busy: false,
+            queued: 0,
+            project: Some("shop".into()),
+            exit_code: Some(1),
+            ..status()
+        };
+        let wire = r#"{"service":"shop/queue","group":null,"state":"stopped","pid":null,"port":0,"restarts":0,"since":"2026-11-30T00:00:00.000Z","project":"shop","exit_code":1}"#;
+        assert_eq!(
+            serde_json::to_value(&stopped).unwrap(),
+            serde_json::from_str::<Value>(wire).unwrap()
+        );
+        let event = Event::LogWarning {
+            service: "shop/queue".into(),
+            warning: Warning::new(WarningCode::ProcessExited)
+                .with("name", "shop/queue")
+                .with("exit_code", 1),
+        };
+        assert_eq!(event.topic(), Some(Topic::Logs));
+        assert_eq!(
+            serde_json::to_value(&event).unwrap(),
+            json!({"event": "log_warning", "params": {"service": "shop/queue", "warning": {"code": "process_exited", "params": {"name": "shop/queue", "exit_code": 1}}}})
+        );
+        assert_eq!(
+            serde_json::to_value(ErrorCode::ProcessCmdEmpty).unwrap(),
+            "process_cmd_empty"
         );
     }
 

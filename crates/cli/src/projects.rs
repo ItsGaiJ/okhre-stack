@@ -5,9 +5,10 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::Subcommand;
+use clap::{Subcommand, ValueEnum};
 use ochre_proto::{
-    Call, PathParams, ProjectId, ProjectInfo, ProjectRecord, SlotList, Tool, ToolParams,
+    Call, PathParams, ProcessRecord, ProjectId, ProjectInfo, ProjectRecord, ProjectUpdate,
+    RestartPolicy, ServiceStatus, SlotList, Tool, ToolParams,
 };
 use serde_json::Value;
 
@@ -72,6 +73,70 @@ pub enum ProjectCommand {
     Uneject { id: String },
     /// Open the project in the default browser
     Open { id: String },
+    /// A project's processes: a queue worker, `npm run dev`…
+    #[command(subcommand)]
+    Process(ProcessCommand),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ProcessCommand {
+    /// Add a process to a project; it runs as the service <project>/<name>
+    Add {
+        project: String,
+        /// Letters, digits, - and _
+        name: String,
+        /// The command line, run by cmd.exe in the project folder
+        #[arg(long)]
+        cmd: String,
+        /// Start and stop it with the project
+        #[arg(long)]
+        autostart: bool,
+        /// What an exit leads to
+        #[arg(long, value_enum, default_value_t = RestartArg::OnFailure)]
+        restart: RestartArg,
+        /// A folder of the project to run it in, such as frontend
+        #[arg(long)]
+        cwd: Option<String>,
+        /// An environment variable, NAME=VALUE; repeat for more
+        #[arg(long = "env", value_name = "NAME=VALUE", value_parser = env_pair)]
+        env: Vec<(String, String)>,
+    },
+    /// Stop a process and remove it from the project
+    Remove { project: String, name: String },
+    /// Show a project's processes and their state
+    List {
+        project: String,
+        /// Print the processes as JSON
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum RestartArg {
+    /// After any exit; after a failure, with a pause
+    Always,
+    /// After a non-zero exit, with a pause
+    OnFailure,
+    /// Never: it stays stopped
+    Never,
+}
+
+impl From<RestartArg> for RestartPolicy {
+    fn from(arg: RestartArg) -> Self {
+        match arg {
+            RestartArg::Always => RestartPolicy::Always,
+            RestartArg::OnFailure => RestartPolicy::OnFailure,
+            RestartArg::Never => RestartPolicy::Never,
+        }
+    }
+}
+
+fn env_pair(text: &str) -> Result<(String, String), String> {
+    match text.split_once('=') {
+        Some((name, value)) if !name.is_empty() => Ok((name.to_owned(), value.to_owned())),
+        _ => Err("use NAME=VALUE".to_owned()),
+    }
 }
 
 pub async fn run(command: ProjectCommand) -> Result<ExitCode, Failure> {
@@ -210,7 +275,91 @@ pub async fn run(command: ProjectCommand) -> Result<ExitCode, Failure> {
             println!("Opening {url}");
             Ok(ExitCode::SUCCESS)
         }
+        ProjectCommand::Process(command) => process(command).await,
     }
+}
+
+async fn process(command: ProcessCommand) -> Result<ExitCode, Failure> {
+    match command {
+        ProcessCommand::Add {
+            project,
+            name,
+            cmd,
+            autostart,
+            restart,
+            cwd,
+            env,
+        } => {
+            let mut processes = processes_of(&project).await?;
+            if processes.iter().any(|p| p.name.eq_ignore_ascii_case(&name)) {
+                return Err(Failure::Local(format!(
+                    "{project} already has a process named {name}"
+                )));
+            }
+            processes.push(ProcessRecord {
+                name: name.clone(),
+                cmd,
+                autostart,
+                restart: restart.into(),
+                cwd,
+                env: env.into_iter().collect(),
+            });
+            let info = set_processes(&project, processes).await?;
+            let service = format!("{project}/{name}");
+            let enabled = info.state == ochre_proto::ProjectState::Enabled;
+            if autostart && enabled {
+                println!("Added {service}; it runs now and starts with the project.");
+            } else {
+                println!("Added {service}. Start it with: ochre start {service}");
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        ProcessCommand::Remove { project, name } => {
+            let mut processes = processes_of(&project).await?;
+            let before = processes.len();
+            processes.retain(|p| p.name != name);
+            if processes.len() == before {
+                return Err(Failure::Agent(
+                    ochre_proto::ErrorBody::new(ochre_proto::ErrorCode::ServiceNotFound)
+                        .with("name", format!("{project}/{name}")),
+                ));
+            }
+            set_processes(&project, processes).await?;
+            println!("Removed {project}/{name}; it is stopped.");
+            Ok(ExitCode::SUCCESS)
+        }
+        ProcessCommand::List { project, json } => {
+            let processes = processes_of(&project).await?;
+            if json {
+                print_json(&serde_json::to_value(&processes).unwrap_or(Value::Null));
+                return Ok(ExitCode::SUCCESS);
+            }
+            let value = client::connect().await?.call(Call::StatusList).await?;
+            let status: Vec<ServiceStatus> = parse(value)?;
+            print!("{}", output::process_list(&project, &processes, &status));
+            Ok(ExitCode::SUCCESS)
+        }
+    }
+}
+
+async fn processes_of(id: &str) -> Result<Vec<ProcessRecord>, Failure> {
+    let info = find(id).await?;
+    match info.project {
+        Some(project) => Ok(project.processes),
+        None => Err(info.error.map_or_else(
+            || Failure::Local(format!("{id} cannot be read")),
+            Failure::Agent,
+        )),
+    }
+}
+
+async fn set_processes(id: &str, processes: Vec<ProcessRecord>) -> Result<ProjectInfo, Failure> {
+    change(Call::ProjectUpdate(ProjectUpdate {
+        id: id.to_owned(),
+        processes: Some(processes),
+        ..ProjectUpdate::default()
+    }))
+    .await
 }
 
 async fn change(call: Call) -> Result<ProjectInfo, Failure> {

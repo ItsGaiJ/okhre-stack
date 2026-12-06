@@ -96,6 +96,7 @@ pub fn service_spec(
                 held_ports: vec![smtp, web],
                 ready_timeout: None,
                 init: None,
+                restart: None,
                 group: None,
                 kind: ServiceKind::Mailpit,
                 name,
@@ -130,6 +131,7 @@ pub fn service_spec(
                     creates: data,
                     staging,
                 }),
+                restart: None,
                 group: None,
                 kind: ServiceKind::Mysql,
                 name,
@@ -149,6 +151,7 @@ pub fn service_spec(
                 held_ports: vec![port],
                 ready_timeout: None,
                 init: None,
+                restart: None,
                 group: None,
                 kind: ServiceKind::Redis,
                 name,
@@ -195,6 +198,7 @@ pub fn service_spec(
                 held_ports: vec![s3, console],
                 ready_timeout: Some(RUSTFS_READY_TIMEOUT),
                 init: None,
+                restart: None,
                 group: None,
                 kind: ServiceKind::Rustfs,
                 name,
@@ -430,6 +434,7 @@ pub fn php_member_spec(layout: &Layout, pool: &PhpPool, instance: u8, port: u16)
         held_ports: Vec::new(),
         ready_timeout: None,
         init: None,
+        restart: None,
     }
 }
 
@@ -502,6 +507,7 @@ pub fn nginx_spec(layout: &Layout, nginx_dir: &Path, port: u16) -> ServiceSpec {
         held_ports: Vec::new(),
         ready_timeout: None,
         init: None,
+        restart: None,
     }
 }
 
@@ -598,6 +604,7 @@ mod tests {
             local_port: None,
             proxy_port: None,
             ejected: false,
+            processes: Vec::new(),
         }
     }
 

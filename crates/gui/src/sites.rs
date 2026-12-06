@@ -160,6 +160,7 @@ mod tests {
                 local_port: Some(15101),
                 proxy_port: None,
                 ejected: false,
+                processes: Vec::new(),
             }),
             group_name: Some(group.to_owned()),
             urls: vec![

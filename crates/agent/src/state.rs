@@ -114,6 +114,8 @@ mod tests {
             queued: 0,
             run: false,
             second_port: None,
+            project: None,
+            exit_code: None,
         }
     }
 

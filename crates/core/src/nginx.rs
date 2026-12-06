@@ -349,6 +349,7 @@ mod tests {
             local_port: Some(15100),
             proxy_port: None,
             ejected: false,
+            processes: Vec::new(),
         }
     }
 

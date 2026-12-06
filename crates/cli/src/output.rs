@@ -9,9 +9,9 @@ use ochre_core::database::DbClient;
 use ochre_core::hosts::exit;
 use ochre_proto::{
     Available, Databases, DbChanged, ErrorBody, ErrorCode, HostsStatus, NginxSelected,
-    PoolSettings, ProjectInfo, ProjectState, Rescanned, ServiceState, ServiceStatus, SlotInstalled,
-    SlotList, SlotRemoved, SlotRolledBack, SlotUpdated, TlsImported, TlsStatus, Tool, Warning,
-    WarningCode, XdebugSet,
+    PoolSettings, ProcessRecord, ProjectInfo, ProjectState, Rescanned, RestartPolicy, ServiceState,
+    ServiceStatus, SlotInstalled, SlotList, SlotRemoved, SlotRolledBack, SlotUpdated, TlsImported,
+    TlsStatus, Tool, Warning, WarningCode, XdebugSet,
 };
 use serde_json::{Map, Value};
 
@@ -321,6 +321,9 @@ pub fn describe(error: &ErrorBody) -> String {
             "php.net has no Xdebug for PHP {}: the build does not say which compiler made it",
             param("slot")
         ),
+        ErrorCode::ProcessCmdEmpty => {
+            format!("the process '{}' needs a command to run", param("name"))
+        }
         ErrorCode::Unknown => {
             "the agent sent an error this version of ochre does not know; update ochre".to_owned()
         }
@@ -527,13 +530,20 @@ pub fn status_table(services: &[ServiceStatus], now: SystemTime) -> String {
         if status.busy {
             state.push_str(", busy");
         }
+        if let Some(code) = status.exit_code {
+            state.push_str(&format!(", exit {code}"));
+        }
         rows.push(vec![
             status.service.clone(),
             state,
             status
                 .pid
                 .map_or_else(|| "-".to_owned(), |pid| pid.to_string()),
-            status.port.to_string(),
+            if status.port == 0 {
+                "-".to_owned()
+            } else {
+                status.port.to_string()
+            },
             status.restarts.to_string(),
             uptime(status, now),
         ]);
@@ -652,6 +662,12 @@ pub fn describe_warning(warning: &Warning) -> String {
             param("slot")
         ),
         WarningCode::MysqlEndOfLife => format!("MySQL {} gets no fixes any more", param("slot")),
+        WarningCode::ProcessExited => match warning.params.get("exit_code") {
+            Some(serde_json::Value::Number(_)) => {
+                format!("{} exited with code {}", param("name"), param("exit_code"))
+            }
+            _ => format!("{} exited", param("name")),
+        },
         WarningCode::DataKept => format!(
             "its data stays in {}; add --delete-data to delete it",
             param("path")
@@ -841,6 +857,9 @@ pub fn project_details(info: &ProjectInfo) -> String {
                 format!("ejected: etc\\projects\\{}.nginx.conf", info.id),
             );
         }
+        for process in &project.processes {
+            line(&format!("process {}", process.name), process.cmd.clone());
+        }
     }
     let mut out = table(&rows);
     if !info.urls.is_empty() {
@@ -852,6 +871,53 @@ pub fn project_details(info: &ProjectInfo) -> String {
     }
     out.push_str(&warning_lines(&info.warnings));
     out
+}
+
+/// `ochre project process list`: each process with its state.
+pub fn process_list(id: &str, processes: &[ProcessRecord], status: &[ServiceStatus]) -> String {
+    if processes.is_empty() {
+        return format!(
+            "{id} has no process. Add one with: ochre project process add {id} <name> --cmd \"...\"\n"
+        );
+    }
+    let mut rows = vec![header(&[
+        "NAME",
+        "STATE",
+        "AUTOSTART",
+        "RESTART",
+        "FOLDER",
+        "COMMAND",
+    ])];
+    for process in processes {
+        let service = format!("{id}/{}", process.name);
+        let state = match status.iter().find(|status| status.service == service) {
+            Some(status) => {
+                let mut state = state_name(status.state).to_owned();
+                if let Some(code) = status.exit_code {
+                    state.push_str(&format!(", exit {code}"));
+                }
+                state
+            }
+            None => "stopped".to_owned(),
+        };
+        rows.push(vec![
+            process.name.clone(),
+            state,
+            if process.autostart { "yes" } else { "no" }.to_owned(),
+            restart_name(process.restart).to_owned(),
+            process.cwd.clone().unwrap_or_else(|| "-".to_owned()),
+            process.cmd.clone(),
+        ]);
+    }
+    table(&rows)
+}
+
+pub fn restart_name(restart: RestartPolicy) -> &'static str {
+    match restart {
+        RestartPolicy::Always => "always",
+        RestartPolicy::OnFailure => "on-failure",
+        RestartPolicy::Never => "never",
+    }
 }
 
 pub fn warning_lines(warnings: &[Warning]) -> String {
@@ -1268,6 +1334,8 @@ mod tests {
             queued: 0,
             run: false,
             second_port: None,
+            project: None,
+            exit_code: None,
         }
     }
 

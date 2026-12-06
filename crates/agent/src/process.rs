@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::SystemTime;
 
-use ochre_core::service::ServiceSpec;
+use ochre_core::service::{ServiceKind, ServiceSpec};
 use ochre_core::time::rfc3339;
-use ochre_platform::Platform;
+use ochre_platform::{ChildJob, Platform};
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::mpsc;
@@ -43,28 +43,74 @@ impl Spawner {
         cmd
     }
 
+    /// A project's process: its command line run by the shell, created
+    /// suspended so it is in its own job before it runs.
+    fn shell_command(&self, spec: &ServiceSpec) -> Command {
+        let mut cmd = std::process::Command::new(&spec.exe);
+        cmd.current_dir(&spec.cwd).stdin(Stdio::null());
+        self.platform
+            .prepare_shell(&mut cmd, spec.args.first().map_or("", String::as_str));
+        let mut cmd = Command::from(cmd);
+        cmd.kill_on_drop(true);
+        cmd
+    }
+
     /// Starts the service with stdout and stderr copied to `log`.
-    pub fn spawn(&self, spec: &ServiceSpec, log: &mpsc::Sender<String>) -> std::io::Result<Child> {
-        let mut cmd = self.command(&spec.exe, &spec.args, &spec.cwd);
+    pub fn spawn(
+        &self,
+        spec: &ServiceSpec,
+        log: &mpsc::Sender<String>,
+    ) -> std::io::Result<Spawned> {
+        let own_job = spec.kind == ServiceKind::Process;
+        let mut cmd = if own_job {
+            self.shell_command(spec)
+        } else {
+            self.command(&spec.exe, &spec.args, &spec.cwd)
+        };
         cmd.envs(spec.env.iter().map(|(k, v)| (k, v)))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let mut child = cmd.spawn()?;
 
-        if self.containment == Containment::PerChild
-            && let Some(pid) = child.id()
-            && let Err(err) = self.platform.contain_child(pid)
-        {
-            tracing::error!(service = %spec.name, %err, "child is not in the job object");
-        }
+        let job = if own_job {
+            let joined = child
+                .id()
+                .ok_or_else(|| std::io::Error::other("the process has already exited"))
+                .and_then(|pid| {
+                    self.platform
+                        .own_job(pid)
+                        .map_err(|err| std::io::Error::other(err.to_string()))
+                });
+            match joined {
+                Ok(job) => Some(job),
+                Err(err) => {
+                    let _ = child.start_kill();
+                    return Err(err);
+                }
+            }
+        } else {
+            if self.containment == Containment::PerChild
+                && let Some(pid) = child.id()
+                && let Err(err) = self.platform.contain_child(pid)
+            {
+                tracing::error!(service = %spec.name, %err, "child is not in the job object");
+            }
+            None
+        };
         if let Some(out) = child.stdout.take() {
             tokio::spawn(pump_lines(out, log.clone()));
         }
         if let Some(err) = child.stderr.take() {
             tokio::spawn(pump_lines(err, log.clone()));
         }
-        Ok(child)
+        Ok(Spawned { child, job })
     }
+}
+
+/// A started service; a project's process comes with its own job.
+pub struct Spawned {
+    pub child: Child,
+    pub job: Option<Box<dyn ChildJob>>,
 }
 
 async fn pump_lines(stream: impl AsyncRead + Unpin, log: mpsc::Sender<String>) {

@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::lifecycle::{HTTP_READY_POLL_INTERVAL, READY_POLL_INTERVAL};
+use crate::lifecycle::{HTTP_READY_POLL_INTERVAL, PROCESS_READY_AFTER, READY_POLL_INTERVAL};
+use crate::process::Restart;
 use crate::version::Slot;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,6 +18,9 @@ pub enum ServiceKind {
     Redis,
     Mailpit,
     Rustfs,
+    /// A project's process: `exe` is the shell and `args` holds the one
+    /// command line it runs.
+    Process,
 }
 
 /// How the agent tells that a service answers. Whatever the check, the
@@ -31,6 +35,9 @@ pub enum Health {
     RedisPing,
     /// `GET path` on `port` answers 2xx.
     Http { port: u16, path: String },
+    /// A project's process: still running [`PROCESS_READY_AFTER`] after its
+    /// start. It has no port and no later check.
+    Alive,
 }
 
 impl Health {
@@ -38,7 +45,16 @@ impl Health {
     pub fn ready_poll(&self) -> Duration {
         match self {
             Health::Http { .. } => HTTP_READY_POLL_INTERVAL,
+            Health::Alive => PROCESS_READY_AFTER,
             _ => READY_POLL_INTERVAL,
+        }
+    }
+
+    /// How long after a spawn the first probe comes.
+    pub fn first_probe(&self) -> Duration {
+        match self {
+            Health::Alive => PROCESS_READY_AFTER,
+            _ => Duration::ZERO,
         }
     }
 }
@@ -68,6 +84,8 @@ pub struct ServiceSpec {
     /// default. MySQL upgrades its data at the first start of a new build.
     pub ready_timeout: Option<Duration>,
     pub init: Option<Init>,
+    /// A project's process: what an exit leads to. None: every exit is a crash.
+    pub restart: Option<Restart>,
 }
 
 /// A command run with the service's exe before a start, while `creates` is

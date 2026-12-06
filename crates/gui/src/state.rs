@@ -514,6 +514,8 @@ mod tests {
             queued: 0,
             run: false,
             second_port: None,
+            exit_code: None,
+            project: None,
         }
     }
 

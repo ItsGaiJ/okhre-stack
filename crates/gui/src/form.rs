@@ -85,6 +85,7 @@ impl FormData {
             local_port: None,
             proxy_port: self.proxy_port()?,
             ejected: false,
+            processes: Vec::new(),
         })
     }
 
@@ -193,6 +194,7 @@ mod tests {
             local_port: Some(15101),
             proxy_port: None,
             ejected: false,
+            processes: Vec::new(),
         }
     }
 

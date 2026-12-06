@@ -170,6 +170,16 @@ impl Layout {
         self.root.join("logs").join(format!("{service}.log"))
     }
 
+    /// The logs of a project's processes and schedules.
+    pub fn project_log_dir(&self, id: &str) -> PathBuf {
+        self.root.join("logs").join("projects").join(id)
+    }
+
+    /// `logs/projects/shop/queue.log`.
+    pub fn process_log(&self, id: &str, process: &str) -> PathBuf {
+        self.project_log_dir(id).join(format!("{process}.log"))
+    }
+
     /// Download cache, safe to delete.
     pub fn downloads_dir(&self) -> PathBuf {
         self.root.join("downloads")

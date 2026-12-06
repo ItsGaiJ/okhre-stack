@@ -370,6 +370,23 @@ async fn logs(service: String, lines: u32, follow: bool, json: bool) -> Result<E
                     println!("{line}");
                 }
             }
+            Some(Event::LogWarning {
+                service: from,
+                warning,
+            }) if from == service => {
+                if json {
+                    println!(
+                        "{}",
+                        Event::LogWarning {
+                            service: from,
+                            warning
+                        }
+                        .to_line()
+                    );
+                } else {
+                    println!("[ochre] {}", output::describe_warning(&warning));
+                }
+            }
             Some(Event::EventsDropped { count }) => {
                 eprintln!("[ochre] {count} log events were skipped: this console reads too slowly");
             }

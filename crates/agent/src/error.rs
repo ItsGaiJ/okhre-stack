@@ -157,6 +157,9 @@ impl AgentError {
                         .with("domain", domain.as_str())
                         .with("project", project.as_str())
                 }
+                ProjectError::ProcessCmdEmpty { name } => {
+                    ErrorBody::new(ErrorCode::ProcessCmdEmpty).with("name", name.as_str())
+                }
             },
             AgentError::ProjectNotFound { id } => {
                 ErrorBody::new(ErrorCode::ProjectNotFound).with("id", id.as_str())

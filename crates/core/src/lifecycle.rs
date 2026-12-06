@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 pub const READY_POLL_INTERVAL: Duration = Duration::from_millis(250);
 /// Mailpit and RustFS log every refused probe while they start.
 pub const HTTP_READY_POLL_INTERVAL: Duration = Duration::from_secs(1);
+/// A project's process counts as started once it ran this long.
+pub const PROCESS_READY_AFTER: Duration = Duration::from_secs(2);
 pub const READY_TIMEOUT: Duration = Duration::from_secs(10);
 /// The first start of an executable since the agent started: after a reboot
 /// or an update, Windows Defender scans it before it runs.
@@ -45,6 +47,11 @@ pub enum Input {
     StartTimedOut,
     /// The process exited, for any reason.
     Exited,
+    /// A project's process exited and is not to be restarted.
+    Finished,
+    /// A project's process with `restart = "always"` exited with 0: it
+    /// starts again at once, unless it had not yet started.
+    Rerun,
     /// Not spawned: something it needs is missing or taken (a port another
     /// program holds). Not a crash: no retry until the next start.
     CannotStart,
@@ -143,6 +150,18 @@ impl Lifecycle {
                 Effect::None
             }
             (Starting | Running, Exited) => self.crash(now, false),
+            (Starting | Running, Finished) => {
+                self.state = Stopped;
+                self.running_since = None;
+                Effect::None
+            }
+            // An exit before it counted as started would otherwise restart
+            // without a pause, as often as it can.
+            (Starting, Rerun) => self.crash(now, false),
+            (Running, Rerun) => {
+                self.restarts += 1;
+                self.start()
+            }
 
             (Running, HealthPassed) => {
                 self.health_failures = 0;
@@ -396,6 +415,25 @@ mod tests {
         let mut f = Fake::new();
         f.send(StartRequested);
         assert_eq!(f.send(Exited), Effect::Backoff(Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn a_process_that_finishes_stops_and_one_that_reruns_starts_at_once() {
+        let mut f = Fake::new();
+        f.running();
+        assert_eq!(f.send(Finished), Effect::None);
+        assert_eq!(f.life.state(), Stopped);
+
+        f.running();
+        assert_eq!(f.send(Rerun), Effect::Spawn);
+        assert_eq!(f.life.state(), Starting);
+        assert_eq!(f.life.restarts(), 1);
+        assert_eq!(f.send(Rerun), Effect::Backoff(Duration::from_secs(1)));
+
+        let mut f = Fake::new();
+        f.send(StartRequested);
+        assert_eq!(f.send(Finished), Effect::None);
+        assert_eq!(f.life.state(), Stopped);
     }
 
     #[test]

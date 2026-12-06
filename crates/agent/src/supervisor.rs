@@ -15,6 +15,7 @@ use ochre_core::plan;
 use ochre_core::ports::{
     band_candidates, http_candidates, https_candidates, php_dispatcher_port, php_pool_port,
 };
+use ochre_core::process::process_spec;
 use ochre_core::project::Project;
 use ochre_core::service::{ServiceKind, ServiceSpec};
 use ochre_core::slots::{SlotKey, Slots, Tool};
@@ -58,6 +59,8 @@ pub struct Supervisor {
     pools: Mutex<BTreeMap<Slot, Pool>>,
     /// MySQL, Redis, Mailpit and RustFS.
     tools: Mutex<BTreeMap<SlotKey, ToolRun>>,
+    /// The processes of the enabled projects, by service name (`shop/queue`).
+    processes: Mutex<BTreeMap<String, ProcessRun>>,
     /// Held for the whole of a reload, so reloads never interleave.
     current: tokio::sync::Mutex<Current>,
     preflight: Preflight,
@@ -88,6 +91,13 @@ struct ToolRun {
     handle: ServiceHandle,
     spec: ServiceSpec,
     run: bool,
+}
+
+/// A project's process, the spec it was made from and its `autostart`.
+struct ProcessRun {
+    handle: ServiceHandle,
+    spec: ServiceSpec,
+    autostart: bool,
 }
 
 struct NginxRun {
@@ -187,6 +197,7 @@ impl Supervisor {
             services: Mutex::new(Vec::new()),
             pools: Mutex::new(BTreeMap::new()),
             tools: Mutex::new(BTreeMap::new()),
+            processes: Mutex::new(BTreeMap::new()),
             current: tokio::sync::Mutex::new(Current {
                 config,
                 projects,
@@ -233,6 +244,7 @@ impl Supervisor {
             current.blocked = blocked;
             supervisor.record_hosts(&current.projects);
             supervisor.apply_tools(&current.config, false).await?;
+            supervisor.apply_processes(&current.projects, false).await;
         }
         supervisor.publish_used_by(&desired.used_by).await;
         Ok(supervisor)
@@ -254,6 +266,19 @@ impl Supervisor {
         self.tools()
             .values()
             .map(|tool| tool.handle.clone())
+            .collect()
+    }
+
+    fn processes(&self) -> MutexGuard<'_, BTreeMap<String, ProcessRun>> {
+        self.processes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn process_handles(&self) -> Vec<ServiceHandle> {
+        self.processes()
+            .values()
+            .map(|process| process.handle.clone())
             .collect()
     }
 
@@ -376,12 +401,14 @@ impl Supervisor {
             .map(|(_, s)| s.clone())
     }
 
-    /// The PHP versions' members first, then nginx, then the other tools.
+    /// The PHP versions' members first, then nginx, the other tools, and the
+    /// projects' processes.
     pub fn status(&self) -> Vec<Snapshot> {
         let mut status: Vec<Snapshot> = self.pool_list().iter().flat_map(Pool::status).collect();
         status.extend(self.services().iter().map(|(_, s)| s.snapshot()));
         status.extend(self.missing_nginx().clone());
         status.extend(self.tool_handles().iter().map(ServiceHandle::snapshot));
+        status.extend(self.process_handles().iter().map(ServiceHandle::snapshot));
         status
     }
 
@@ -516,9 +543,9 @@ impl Supervisor {
             .map(|s| s.service)
     }
 
-    /// `name` is a service (`php84-2`, `nginx`, `mysql-8.4`), a PHP version
-    /// (`php84`) or `all`. With `starting`, `all` leaves out the tools whose
-    /// `run` is off.
+    /// `name` is a service (`php84-2`, `nginx`, `mysql-8.4`, `shop/queue`), a
+    /// PHP version (`php84`) or `all`. With `starting`, `all` leaves out the
+    /// tools whose `run` is off and the processes without `autostart`.
     fn resolve(&self, name: &str, starting: bool) -> Result<Vec<Target>, AgentError> {
         let found: Vec<Target> = if name == ALL {
             let tools: Vec<ServiceHandle> = self
@@ -526,6 +553,12 @@ impl Supervisor {
                 .values()
                 .filter(|tool| tool.run || !starting)
                 .map(|tool| tool.handle.clone())
+                .collect();
+            let processes: Vec<ServiceHandle> = self
+                .processes()
+                .values()
+                .filter(|process| process.autostart || !starting)
+                .map(|process| process.handle.clone())
                 .collect();
             self.pool_list()
                 .into_iter()
@@ -536,6 +569,7 @@ impl Supervisor {
                         .map(|(_, s)| Target::Service(s.clone())),
                 )
                 .chain(tools.into_iter().map(Target::Service))
+                .chain(processes.into_iter().map(Target::Service))
                 .collect()
         } else if let Some(pool) = self.pool_of_group(name) {
             vec![Target::Pool(pool)]
@@ -546,6 +580,7 @@ impl Supervisor {
                 .iter()
                 .map(|(_, s)| s.clone())
                 .chain(self.tool_handles())
+                .chain(self.process_handles())
                 .filter(|s| s.name == name)
                 .map(Target::Service)
                 .collect()
@@ -572,6 +607,7 @@ impl Supervisor {
                     .iter()
                     .map(|(_, s)| s.clone())
                     .chain(self.tool_handles())
+                    .chain(self.process_handles())
                     .find(|s| s.name == service)
                     .map(|s| s.log_file.clone())
             })
@@ -618,11 +654,12 @@ impl Supervisor {
         Ok(started)
     }
 
-    /// Stops nginx first, then the PHP versions.
+    /// Stops the projects' processes first, then the tools, nginx, and the
+    /// PHP versions.
     pub async fn stop(&self, name: &str) -> anyhow::Result<Vec<String>> {
         let targets = self.resolve(name, false)?;
         let mut stopped = Vec::new();
-        for target in &targets {
+        for target in targets.iter().rev() {
             if let Target::Service(service) = target {
                 service.stop().await;
                 stopped.push(service.name.clone());
@@ -949,6 +986,7 @@ impl Supervisor {
         current.served = served;
         current.blocked = blocked;
         self.apply_tools(&config, true).await?;
+        self.apply_processes(&projects, true).await;
         current.config = config;
         self.record_hosts(&projects);
         current.projects = projects;
@@ -1083,6 +1121,8 @@ impl Supervisor {
                     queued: 0,
                     run: false,
                     second_port: None,
+                    project: None,
+                    exit_code: None,
                 });
             }
             return Err(AgentError::ServiceNotInstalled {
@@ -1118,6 +1158,103 @@ impl Supervisor {
             .ctx
             .state
             .send(StateUpdate::Removed(tool.handle.name.clone()));
+    }
+
+    /// Creates, replaces and removes the processes of the enabled projects.
+    /// Once created (`started`), a new process starts when it has
+    /// `autostart`: its project was just enabled or it was just added. One
+    /// replaced by a new spec (its command, the project's PHP) keeps running
+    /// if it ran; a disabled or removed project's processes stop.
+    async fn apply_processes(&self, projects: &[Project], started: bool) {
+        let slots = self.slots.snapshot();
+        let shell = self.ctx.spawner.platform.shell();
+        let path = std::env::var("PATH").ok();
+        let desired: Vec<(ServiceSpec, bool)> = projects
+            .iter()
+            .filter(|project| project.enabled)
+            .flat_map(|project| {
+                project.processes.iter().map(|def| {
+                    let spec =
+                        process_spec(&self.layout, &slots, project, def, &shell, path.as_deref());
+                    (spec, def.autostart)
+                })
+            })
+            .collect();
+        let gone: Vec<ProcessRun> = {
+            let mut processes = self.processes();
+            let names: Vec<String> = processes
+                .keys()
+                .filter(|name| !desired.iter().any(|(spec, _)| spec.name == **name))
+                .cloned()
+                .collect();
+            names
+                .iter()
+                .filter_map(|name| processes.remove(name))
+                .collect()
+        };
+        for process in gone {
+            self.forget_process(process).await;
+        }
+        for (spec, autostart) in desired {
+            let existing = self
+                .processes()
+                .get(&spec.name)
+                .map(|process| (process.handle.clone(), process.spec.clone()));
+            let start = match existing {
+                Some((_, old)) if old == spec => {
+                    if let Some(process) = self.processes().get_mut(&spec.name) {
+                        process.autostart = autostart;
+                    }
+                    false
+                }
+                Some((handle, _)) => {
+                    let was_up =
+                        !matches!(handle.state(), ServiceState::Stopped | ServiceState::Failed);
+                    let replaced = self.processes().remove(&spec.name);
+                    if let Some(process) = replaced {
+                        self.forget_process(process).await;
+                    }
+                    self.add_process(spec.clone(), autostart);
+                    was_up
+                }
+                None => {
+                    self.add_process(spec.clone(), autostart);
+                    started && autostart
+                }
+            };
+            let handle = self.processes().get(&spec.name).map(|p| p.handle.clone());
+            if start
+                && let Some(handle) = handle
+                && let Err(err) = handle.start().await
+            {
+                tracing::warn!(service = %spec.name, %err, "process not started");
+            }
+        }
+    }
+
+    fn add_process(&self, spec: ServiceSpec, autostart: bool) {
+        if let Some(dir) = spec.log_file.parent()
+            && let Err(err) = std::fs::create_dir_all(dir)
+        {
+            tracing::warn!(service = %spec.name, dir = %dir.display(), %err, "cannot create the log folder");
+        }
+        let handle = spawn_service(spec.clone(), GracefulStop::Kill, Vec::new(), &self.ctx);
+        self.processes().insert(
+            spec.name.clone(),
+            ProcessRun {
+                handle,
+                spec,
+                autostart,
+            },
+        );
+    }
+
+    async fn forget_process(&self, process: ProcessRun) {
+        process.handle.stop().await;
+        let _ = self
+            .ctx
+            .state
+            .send(StateUpdate::Removed(process.handle.name.clone()));
     }
 }
 
@@ -1458,6 +1595,8 @@ fn missing_nginx_row(http_port: u16) -> Snapshot {
         queued: 0,
         run: false,
         second_port: None,
+        project: None,
+        exit_code: None,
     }
 }
 

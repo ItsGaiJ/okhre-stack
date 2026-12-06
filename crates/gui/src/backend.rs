@@ -390,7 +390,9 @@ impl Backend {
                     self.ui.task(Some(task.clone()));
                 }
             }
-            Event::PortReassigned { .. } | Event::ServiceFailed { .. } => {}
+            Event::PortReassigned { .. }
+            | Event::ServiceFailed { .. }
+            | Event::LogWarning { .. } => {}
         }
     }
 
@@ -1636,6 +1638,7 @@ pub fn warning_notice(warning: &Warning) -> NoticeView {
             param("port"),
             param("process"),
         ),
+        WarningCode::ProcessExited => (code_name(warning.code), param("name"), param("exit_code")),
         WarningCode::LocalPortInUse => (
             if param("process").is_empty() {
                 "local_port_in_use_unknown"
@@ -1760,6 +1763,7 @@ pub fn agent_notice(body: &ErrorBody) -> NoticeView {
         }
         ErrorCode::FileNotRecognized => (param("file"), String::new()),
         ErrorCode::XdebugNotAvailable => (param("slot"), param("compiler")),
+        ErrorCode::ProcessCmdEmpty => (param("name"), String::new()),
         ErrorCode::ServiceNotInstalled => (titled("slot"), String::new()),
         ErrorCode::SignatureInvalid | ErrorCode::SignatureUnavailable => {
             (titled("version"), String::new())

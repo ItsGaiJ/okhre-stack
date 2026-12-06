@@ -42,6 +42,8 @@ pub async fn check(
 ) -> Result<(), HealthError> {
     let port = match &spec.health {
         Health::Http { port, .. } => *port,
+        // Its exit is seen as it happens; it has no port to ask.
+        Health::Alive => return Ok(()),
         _ => spec.port,
     };
     tokio::time::timeout(timeout, answers(&spec.health, port))
@@ -60,7 +62,7 @@ pub async fn check(
 async fn answers(health: &Health, port: u16) -> Result<(), HealthError> {
     let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await?;
     match health {
-        Health::Tcp => Ok(()),
+        Health::Tcp | Health::Alive => Ok(()),
         Health::MysqlHandshake { slot } => {
             let packet = read_mysql_packet(&mut stream).await?;
             match mysql_handshake_version(&packet) {
@@ -180,6 +182,7 @@ mod tests {
             held_ports: Vec::new(),
             ready_timeout: None,
             init: None,
+            restart: None,
         }
     }
 

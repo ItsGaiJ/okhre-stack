@@ -13,6 +13,7 @@ use anyhow::Context;
 use ochre_core::config::ConfigError;
 use ochre_core::layout::Layout;
 use ochre_core::nginx::{Ports, Snippets, UserPreset};
+use ochre_core::process::{ProcessDef, Restart};
 use ochre_core::project::{
     self, BUILT_IN_PRESETS, Checks, DomainWarning, DomainWarningKind, Fields, PathReason, Project,
     ProjectError,
@@ -20,7 +21,8 @@ use ochre_core::project::{
 use ochre_core::slots::{SlotError, SlotKey, Slots, Tool};
 use ochre_core::version::Slot;
 use ochre_proto::{
-    ErrorBody, Event, ProjectInfo, ProjectRecord, ProjectState, ProjectUpdate, Warning, WarningCode,
+    ErrorBody, Event, ProcessRecord, ProjectInfo, ProjectRecord, ProjectState, ProjectUpdate,
+    RestartPolicy, Warning, WarningCode,
 };
 use tokio::sync::Mutex;
 
@@ -340,6 +342,9 @@ impl Projects {
         }
         if let Some(proxy_port) = update.proxy_port {
             fields.proxy_port = proxy_port;
+        }
+        if let Some(processes) = update.processes {
+            fields.processes = processes.into_iter().map(process_def).collect();
         }
         let (mut project, warnings) = self.validate(&before.id, fields)?;
         self.check(&project, &entries)?;
@@ -719,6 +724,37 @@ fn record(project: &Project) -> ProjectRecord {
         local_port: project.local_port,
         proxy_port: project.proxy_port,
         ejected: project.ejected,
+        processes: project.processes.iter().map(process_record).collect(),
+    }
+}
+
+fn process_record(def: &ProcessDef) -> ProcessRecord {
+    ProcessRecord {
+        name: def.name.clone(),
+        cmd: def.cmd.clone(),
+        autostart: def.autostart,
+        restart: match def.restart {
+            Restart::Always => RestartPolicy::Always,
+            Restart::OnFailure => RestartPolicy::OnFailure,
+            Restart::Never => RestartPolicy::Never,
+        },
+        cwd: (!def.cwd.is_empty()).then(|| def.cwd.clone()),
+        env: def.env.iter().cloned().collect(),
+    }
+}
+
+fn process_def(record: ProcessRecord) -> ProcessDef {
+    ProcessDef {
+        name: record.name,
+        cmd: record.cmd,
+        autostart: record.autostart,
+        restart: match record.restart {
+            RestartPolicy::Always => Restart::Always,
+            RestartPolicy::OnFailure => Restart::OnFailure,
+            RestartPolicy::Never => Restart::Never,
+        },
+        cwd: record.cwd.unwrap_or_default(),
+        env: record.env.into_iter().collect(),
     }
 }
 
@@ -737,6 +773,7 @@ fn record_from_fields(id: String, fields: Fields) -> ProjectRecord {
         local_port: fields.local_port,
         proxy_port: fields.proxy_port,
         ejected: fields.ejected,
+        processes: fields.processes.iter().map(process_record).collect(),
     }
 }
 
@@ -754,5 +791,6 @@ fn fields_from_record(record: ProjectRecord) -> Fields {
         local_port: record.local_port,
         proxy_port: record.proxy_port,
         ejected: record.ejected,
+        processes: record.processes.into_iter().map(process_def).collect(),
     }
 }

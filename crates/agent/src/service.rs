@@ -10,9 +10,11 @@ use ochre_core::lifecycle::{
     Effect, HEALTH_INTERVAL, Input, Lifecycle, READY_POLL_INTERVAL, Rejected, STOP_TIMEOUT,
     ServiceState as LifeState, ready_timeout,
 };
-use ochre_core::service::ServiceSpec;
+use ochre_core::process::{exit_input, project_of};
+use ochre_core::service::{Health, ServiceKind, ServiceSpec};
 use ochre_core::time::rfc3339;
-use ochre_proto::{ErrorBody, ErrorCode};
+use ochre_platform::ChildJob;
+use ochre_proto::{ErrorBody, ErrorCode, Warning, WarningCode};
 use tokio::process::Child;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -179,6 +181,10 @@ pub fn spawn_service(
         queued: 0,
         run: false,
         second_port: spec.held_ports.get(1).copied(),
+        project: (spec.kind == ServiceKind::Process)
+            .then(|| project_of(&spec.name).map(str::to_owned))
+            .flatten(),
+        exit_code: None,
     };
     let (status_tx, status_rx) = watch::channel(initial.clone());
     let _ = ctx.state.send(StateUpdate::Service(initial.clone()));
@@ -203,6 +209,7 @@ pub fn spawn_service(
         graceful,
         life: Lifecycle::new(),
         child: None,
+        job: None,
         timer: None,
         ready_deadline: None,
         answered: None,
@@ -275,6 +282,8 @@ struct Actor {
     graceful: GracefulStop,
     life: Lifecycle,
     child: Option<Child>,
+    /// A project's process: its own job, holding what it started.
+    job: Option<Box<dyn ChildJob>>,
     timer: Option<(Instant, Timer)>,
     ready_deadline: Option<Instant>,
     /// The executable that has answered since the agent started.
@@ -304,8 +313,24 @@ impl Actor {
                 Wake::Command(Some(cmd)) => self.on_command(cmd).await,
                 Wake::Exited(status) => {
                     self.child = None;
+                    // What the process left running goes with it.
+                    if let Some(job) = self.job.take() {
+                        job.terminate();
+                    }
+                    let code = status
+                        .as_ref()
+                        .ok()
+                        .and_then(std::process::ExitStatus::code);
+                    let stopping = self.life.state() == LifeState::Stopping;
                     self.log_exit(status);
-                    self.apply(Input::Exited).await;
+                    let input = match self.spec.restart {
+                        Some(restart) if !stopping => {
+                            self.process_exited(code);
+                            exit_input(restart, code)
+                        }
+                        _ => Input::Exited,
+                    };
+                    self.apply(input).await;
                 }
                 Wake::Timer(kind) => {
                     self.timer = None;
@@ -407,9 +432,7 @@ impl Actor {
             Timer::Backoff => self.apply(Input::BackoffElapsed).await,
             Timer::StopDeadline => {
                 tracing::warn!(service = %self.spec.name, "graceful stop timed out; killing");
-                if let Some(child) = self.child.as_mut() {
-                    let _ = child.start_kill();
-                }
+                self.kill();
             }
         }
     }
@@ -464,17 +487,23 @@ impl Actor {
                     return Some(Input::CannotStart);
                 }
                 match self.spawner.spawn(&self.spec, &self.log) {
-                    Ok(child) => {
-                        tracing::info!(service = %self.spec.name, pid = child.id(), port = self.spec.port, "spawned");
-                        self.child = Some(child);
-                        self.modify(|snapshot| snapshot.error.take().is_some());
+                    Ok(spawned) => {
+                        tracing::info!(service = %self.spec.name, pid = spawned.child.id(), port = self.spec.port, "spawned");
+                        self.child = Some(spawned.child);
+                        self.job = spawned.job;
+                        self.modify(|snapshot| {
+                            let cleared = snapshot.error.is_some() || snapshot.exit_code.is_some();
+                            snapshot.error = None;
+                            snapshot.exit_code = None;
+                            cleared
+                        });
                         let ready = ready_timeout(
                             self.spec.ready_timeout,
                             self.answered.as_ref() == Some(&self.spec.exe),
                         );
                         self.ready_deadline = Some(Instant::now() + ready);
                         self.publish();
-                        self.schedule(Duration::ZERO, Timer::ReadyPoll);
+                        self.schedule(self.spec.health.first_probe(), Timer::ReadyPoll);
                     }
                     Err(err) => {
                         tracing::error!(service = %self.spec.name, exe = %self.spec.exe.display(), %err, "spawn failed");
@@ -488,11 +517,10 @@ impl Actor {
             }
             Effect::Kill => {
                 self.timer = None;
-                if let Some(child) = self.child.as_mut() {
-                    let _ = child.start_kill();
-                } else {
+                if self.child.is_none() {
                     return Some(Input::Exited);
                 }
+                self.kill();
             }
             Effect::KillThenBackoff(delay) => {
                 self.kill_and_reap().await;
@@ -595,7 +623,9 @@ impl Actor {
     fn after_transition(&mut self) {
         match self.life.state() {
             LifeState::Running => {
-                if !matches!(self.timer, Some((_, Timer::HealthCheck))) {
+                if self.spec.health != Health::Alive
+                    && !matches!(self.timer, Some((_, Timer::HealthCheck)))
+                {
                     self.schedule(HEALTH_INTERVAL, Timer::HealthCheck);
                 }
             }
@@ -635,9 +665,34 @@ impl Actor {
                 true
             }
         };
-        if kill && let Some(child) = self.child.as_mut() {
+        if kill {
+            self.kill();
+        }
+    }
+
+    /// Ends the child and, for a project's process, everything it started.
+    fn kill(&mut self) {
+        if let Some(job) = &self.job {
+            job.terminate();
+        }
+        if let Some(child) = self.child.as_mut() {
             let _ = child.start_kill();
         }
+    }
+
+    /// A project's process exited by itself: its code goes in its status
+    /// and its log stream.
+    fn process_exited(&mut self, code: Option<i32>) {
+        self.modify(|snapshot| {
+            snapshot.exit_code = code;
+            true
+        });
+        let _ = self.events.send(Event::LogWarning {
+            service: self.spec.name.clone(),
+            warning: Warning::new(WarningCode::ProcessExited)
+                .with("name", self.spec.name.as_str())
+                .with("exit_code", code),
+        });
     }
 
     fn pid(&self) -> Option<u32> {
@@ -645,8 +700,9 @@ impl Actor {
     }
 
     async fn kill_and_reap(&mut self) {
+        self.kill();
+        self.job = None;
         if let Some(mut child) = self.child.take() {
-            let _ = child.start_kill();
             let _ = child.wait().await;
         }
     }
