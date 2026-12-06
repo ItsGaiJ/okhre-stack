@@ -20,8 +20,12 @@ component SiteRow inherits VerticalLayout {
     callback eject(string, bool);
     callback remove(Site);
     callback add-process(Site);
-    // Its processes are on the Commands page.
+    callback add-schedule(Site);
+    // Its processes and schedules are on the Commands page.
     callback open-commands();
+
+    property <string> processes-text: root.site.processes.length == 0 ? "" : root.site.state == SiteState.enabled ? @tr("{}/{} processes running", root.site.processes-running, root.site.processes.length) : @tr("{n} process, off with the site" | "{n} processes, off with the site" % root.site.processes.length);
+    property <string> schedules-text: root.site.schedules.length == 0 ? "" : root.site.state != SiteState.enabled && root.site.processes.length == 0 ? @tr("{n} schedule, off with the site" | "{n} schedules, off with the site" % root.site.schedules.length) : @tr("{n} schedule" | "{n} schedules" % root.site.schedules.length);
 
     if root.site.group-start: GroupTitle {
         text: root.site.group;
@@ -131,6 +135,12 @@ component SiteRow inherits VerticalLayout {
                     }
                 }
                 if root.site.state != SiteState.invalid: MenuItem {
+                    text: @tr("Add a schedule");
+                    clicked => {
+                        root.add-schedule(root.site);
+                    }
+                }
+                if root.site.state != SiteState.invalid: MenuItem {
                     text: root.site.ejected ? @tr("Uneject") : @tr("Eject");
                     clicked => {
                         root.eject(root.site.id, !root.site.ejected);
@@ -165,12 +175,12 @@ component SiteRow inherits VerticalLayout {
         }
     }
 
-    if root.site.processes.length > 0: HorizontalLayout {
+    if root.processes-text != "" || root.schedules-text != "": HorizontalLayout {
         padding-left: 22px;
         padding-bottom: 4px;
         alignment: start;
         Text {
-            text: root.site.state == SiteState.enabled ? @tr("{}/{} processes running", root.site.processes-running, root.site.processes.length) : @tr("{n} process, off with the site" | "{n} processes, off with the site" % root.site.processes.length);
+            text: root.processes-text == "" ? root.schedules-text : root.schedules-text == "" ? root.processes-text : @tr("{} · {}", root.processes-text, root.schedules-text);
             color: commands-link.has-hover ? Theme.text : Theme.text-2;
             font-size: Theme.font-small;
             accessible-role: button;
@@ -591,6 +601,9 @@ export component Sites inherits VerticalLayout {
                 }
                 add-process(site) => {
                     root.panel({ kind: "process", title: site.name, slot: site.id, autostart: true, restart: "on-failure" });
+                }
+                add-schedule(site) => {
+                    root.panel({ kind: "schedule", title: site.name, slot: site.id, when: "every-minute", weekday: "1" });
                 }
                 open-commands => {
                     root.open-commands();

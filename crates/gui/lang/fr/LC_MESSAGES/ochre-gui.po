@@ -1190,3 +1190,11 @@ msgid "{n} schedule"
 msgid_plural "{n} schedules"
 msgstr[0] "{n} tâche planifiée"
 msgstr[1] "{n} tâches planifiées"
+
+msgid "{} · {}"
+msgstr "{} · {}"
+
+msgid "{n} schedule, off with the site"
+msgid_plural "{n} schedules, off with the site"
+msgstr[0] "{n} tâche planifiée, arrêtée avec le site"
+msgstr[1] "{n} tâches planifiées, arrêtées avec le site"
