@@ -358,8 +358,8 @@ component ProcessBody inherits VerticalLayout {
     callback closed();
 
     spacing: 8px;
-    // Editing keeps the process in its site.
-    if root.panel.original == "": PanelRow {
+    // Editing keeps the process in its site; opened from a site, the title names it.
+    if root.panel.original == "" && !root.panel.fixed-site: PanelRow {
         label: @tr("Site");
         SiteChoice {
             horizontal-stretch: 1;
@@ -483,8 +483,8 @@ component ScheduleBody inherits VerticalLayout {
     callback closed();
 
     spacing: 8px;
-    // Editing keeps the schedule in its site.
-    if root.panel.original == "": PanelRow {
+    // Editing keeps the schedule in its site; opened from a site, the title names it.
+    if root.panel.original == "" && !root.panel.fixed-site: PanelRow {
         label: @tr("Site");
         SiteChoice {
             horizontal-stretch: 1;

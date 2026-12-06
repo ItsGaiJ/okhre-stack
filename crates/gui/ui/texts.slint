@@ -187,11 +187,17 @@ export global Texts {
         if panel.kind == "schedule" && panel.original != "" {
             return @tr("Edit a schedule of {}", panel.title);
         }
+        if panel.kind == "schedule" && panel.fixed-site {
+            return @tr("Add a schedule to {}", panel.title);
+        }
         if panel.kind == "schedule" {
             return @tr("Add a schedule");
         }
         if panel.kind == "process" && panel.original != "" {
             return @tr("Edit {} of {}", panel.original, panel.title);
+        }
+        if panel.kind == "process" && panel.fixed-site {
+            return @tr("Add a process to {}", panel.title);
         }
         if panel.kind == "process" {
             return @tr("Add a process");

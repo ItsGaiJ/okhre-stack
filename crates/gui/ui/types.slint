@@ -279,8 +279,10 @@ export struct Panel {
     idle: string,
     // remove_data: where the data is and what to type to delete it.
     // process: the folder it runs in and its name; slot is the site's id,
-    // title its name.
+    // title its name; fixed-site when the panel opened from that site (or
+    // the only one), so it does not ask which.
     folder: string,
+    fixed-site: bool,
     name: string,
     // process: as typed; restart is always, on-failure or never. original:
     // the name of the process edited, empty when adding one.

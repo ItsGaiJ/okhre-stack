@@ -600,10 +600,10 @@ export component Sites inherits VerticalLayout {
                     root.ask({ code: "remove_site", first: site.name, tool: "", target: site.id });
                 }
                 add-process(site) => {
-                    root.panel({ kind: "process", title: site.name, slot: site.id, autostart: true, restart: "on-failure" });
+                    root.panel({ kind: "process", title: site.name, slot: site.id, fixed-site: true, autostart: true, restart: "on-failure" });
                 }
                 add-schedule(site) => {
-                    root.panel({ kind: "schedule", title: site.name, slot: site.id, when: "every-minute", weekday: "1" });
+                    root.panel({ kind: "schedule", title: site.name, slot: site.id, fixed-site: true, when: "every-minute", weekday: "1" });
                 }
                 open-commands => {
                     root.open-commands();

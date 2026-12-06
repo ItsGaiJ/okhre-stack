@@ -345,13 +345,13 @@ component SiteCommands inherits VerticalLayout {
                 MenuItem {
                     text: @tr("Add a process");
                     clicked => {
-                        root.panel({ kind: "process", title: root.site.name, slot: root.site.id, autostart: true, restart: "on-failure" });
+                        root.panel({ kind: "process", title: root.site.name, slot: root.site.id, fixed-site: true, autostart: true, restart: "on-failure" });
                     }
                 }
                 MenuItem {
                     text: @tr("Add a schedule");
                     clicked => {
-                        root.panel({ kind: "schedule", title: root.site.name, slot: root.site.id, when: "every-minute", weekday: "1" });
+                        root.panel({ kind: "schedule", title: root.site.name, slot: root.site.id, fixed-site: true, when: "every-minute", weekday: "1" });
                     }
                 }
             }
@@ -453,6 +453,7 @@ export component Commands inherits VerticalLayout {
                         kind: "schedule",
                         title: root.sites.length == 1 ? root.sites[0].name : "",
                         slot: root.sites.length == 1 ? root.sites[0].id : "",
+                        fixed-site: root.sites.length == 1,
                         when: "every-minute",
                         weekday: "1",
                     });
@@ -471,6 +472,7 @@ export component Commands inherits VerticalLayout {
                         kind: "process",
                         title: root.sites.length == 1 ? root.sites[0].name : "",
                         slot: root.sites.length == 1 ? root.sites[0].id : "",
+                        fixed-site: root.sites.length == 1,
                         autostart: true,
                         restart: "on-failure",
                     });

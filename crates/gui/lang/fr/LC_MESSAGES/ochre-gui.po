@@ -1198,3 +1198,9 @@ msgid "{n} schedule, off with the site"
 msgid_plural "{n} schedules, off with the site"
 msgstr[0] "{n} tâche planifiée, arrêtée avec le site"
 msgstr[1] "{n} tâches planifiées, arrêtées avec le site"
+
+msgid "Add a process to {}"
+msgstr "Ajouter un processus à {}"
+
+msgid "Add a schedule to {}"
+msgstr "Ajouter une tâche planifiée à {}"
