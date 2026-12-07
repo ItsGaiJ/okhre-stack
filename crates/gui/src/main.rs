@@ -428,9 +428,44 @@ fn connect_sites(window: &AppWindow, commands: &UnboundedSender<UiCommand>) {
                 .collect(),
             tls: form.tls,
             proxy_port: form.proxy_port.into(),
+            approve: (!form.editing && form.approve && !form.shared_hash.is_empty())
+                .then(|| form.shared_hash.into()),
         };
         window.set_form_errors(ui::FormErrors::default());
         to_backend(UiCommand::SaveSite(data));
+    });
+
+    let to_backend = sender(commands);
+    window.on_install_need(move |need| {
+        to_backend(UiCommand::Install {
+            tool: tool(&need.tool),
+            version: need.slot.into(),
+            unverified: false,
+        });
+    });
+    let to_backend = sender(commands);
+    window.on_turn_on_need(move |need| {
+        to_backend(UiCommand::SetRun {
+            tool: tool(&need.tool),
+            slot: need.slot.into(),
+            on: true,
+        });
+    });
+    let to_backend = sender(commands);
+    window.on_share_site(move |id| to_backend(UiCommand::ShareSite(id.into())));
+    let to_backend = sender(commands);
+    window.on_write_shared(move |id, replace| {
+        to_backend(UiCommand::WriteShared {
+            id: id.into(),
+            force: replace,
+        });
+    });
+    let to_backend = sender(commands);
+    window.on_approve_shared(move |id, hash| {
+        to_backend(UiCommand::ApproveShared {
+            id: id.into(),
+            hash: hash.into(),
+        });
     });
 
     let weak = window.as_weak();

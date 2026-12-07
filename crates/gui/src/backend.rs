@@ -13,12 +13,12 @@ use ochre_core::layout::{Layout, agent_root};
 use ochre_proto::client::{Caller, Client, ClientError};
 use ochre_proto::{
     Available, Call, Databases, DbName, DbSlot, ErrorBody, ErrorCode, Event, Hello, HostsStatus,
-    LogLines, LogsTail, NginxSelected, NginxUse, PROTOCOL_VERSION, PhpSetDefault, PhpSetPool,
-    PhpXdebug, PoolSettings, ProcessRecord, ProjectId, ProjectInfo, ProjectRecord, ProjectUpdate,
-    Rescanned, RestartPolicy, ScheduleRecord, ScheduleRun, ServiceSetRun, ServiceStatus, ShimInfo,
-    ShimSet, SlotInstall, SlotInstalled, SlotList, SlotParams, SlotRemoved, SlotRolledBack,
-    SlotUpdated, Subscribe, Target, TlsStatus, Tool, ToolParams, Topic, Warning, WarningCode,
-    XdebugSet,
+    InitResult, LogLines, LogsTail, NginxSelected, NginxUse, PROTOCOL_VERSION, PhpSetDefault,
+    PhpSetPool, PhpXdebug, PoolSettings, ProcessRecord, ProjectApprove, ProjectId, ProjectInfo,
+    ProjectInit, ProjectRecord, ProjectUpdate, Rescanned, RestartPolicy, ScheduleRecord,
+    ScheduleRun, ServiceSetRun, ServiceStatus, ShimInfo, ShimSet, SlotInstall, SlotInstalled,
+    SlotList, SlotParams, SlotRemoved, SlotRolledBack, SlotUpdated, Subscribe, Suggestion, Target,
+    TlsStatus, Tool, ToolParams, Topic, Warning, WarningCode, XdebugSet,
 };
 use serde_json::{Map, Value};
 use tokio::sync::mpsc;
@@ -195,6 +195,18 @@ pub enum UiCommand {
     SetShim(bool),
     /// Settings › PHP outside sites; "" for the newest.
     SetPhpDefault(String),
+    /// A site's id: show the `.ochre.toml` it would write.
+    ShareSite(String),
+    /// Write it; `force` replaces the one there.
+    WriteShared {
+        id: String,
+        force: bool,
+    },
+    /// Let a site's `.ochre.toml` commands run, as read (`hash`).
+    ApproveShared {
+        id: String,
+        hash: String,
+    },
     /// Work that ran off the loop and came back.
     Done(Done),
 }
@@ -266,6 +278,9 @@ struct AgentView {
     dismissed: Vec<NoticeView>,
     /// The saved record of the site being edited.
     editing: Option<ProjectRecord>,
+    /// The folder of the Add site form, while its `.ochre.toml` asks for
+    /// something: read again after each install or switch.
+    suggested: Option<String>,
     task: Option<TaskView>,
     offers: Option<Tool>,
     /// Run switches the agent has not answered yet: they show as flipped,
@@ -491,6 +506,7 @@ impl Backend {
             UiCommand::PickFolder { title, for_form } => self.pick_folder(title, for_form),
             UiCommand::NewSite => {
                 self.agent.editing = None;
+                self.agent.suggested = None;
                 let blank = FormData {
                     tls: true,
                     ..FormData::default()
@@ -628,11 +644,16 @@ impl Backend {
                 version,
                 unverified,
             } => {
-                let title = tool_title(tool, &version);
+                // Empty: the newest, from the Add site form.
+                let title = if version.is_empty() {
+                    crate::view::tool_label(tool).to_owned()
+                } else {
+                    tool_title(tool, &version)
+                };
                 self.start_task("installing", title.clone());
                 let call = Call::SlotInstall(SlotInstall {
                     tool,
-                    version: Some(version.clone()),
+                    version: (!version.is_empty()).then(|| version.clone()),
                     file: None,
                     unverified,
                 });
@@ -769,6 +790,60 @@ impl Backend {
                 let slot = (!slot.is_empty()).then_some(slot);
                 self.change_shim(caller, Call::PhpSetDefault(PhpSetDefault { slot }));
             }
+            UiCommand::ShareSite(id) => {
+                let call = Call::ProjectInit(ProjectInit {
+                    id: id.clone(),
+                    ..ProjectInit::default()
+                });
+                match caller.call(call).await.and_then(parse::<InitResult>) {
+                    Ok(init) => {
+                        let title = self
+                            .agent
+                            .projects
+                            .iter()
+                            .find(|info| info.id == id)
+                            .and_then(|info| info.project.as_ref())
+                            .and_then(|record| record.name.clone())
+                            .unwrap_or_else(|| id.clone());
+                        self.ui.open_share(id, title, init);
+                    }
+                    Err(err) => self.ui.notice(notice(&err)),
+                }
+            }
+            UiCommand::WriteShared { id, force } => {
+                let call = Call::ProjectInit(ProjectInit {
+                    id,
+                    write: true,
+                    force,
+                });
+                let caller = caller.clone();
+                let ui = self.ui.clone();
+                let back = self.back.clone();
+                tokio::spawn(async move {
+                    match caller.call(call).await {
+                        Ok(_) => {
+                            ui.close_panel();
+                            let _ = back.send(UiCommand::Done(Done::SystemChanged));
+                        }
+                        Err(err) => ui.panel_notice(notice(&err)),
+                    }
+                });
+            }
+            UiCommand::ApproveShared { id, hash } => {
+                let call = Call::ProjectApprove(ProjectApprove { id, hash });
+                let caller = caller.clone();
+                let ui = self.ui.clone();
+                let back = self.back.clone();
+                tokio::spawn(async move {
+                    match caller.call(call).await {
+                        Ok(_) => {
+                            ui.close_panel();
+                            let _ = back.send(UiCommand::Done(Done::SystemChanged));
+                        }
+                        Err(err) => ui.panel_notice(notice(&err)),
+                    }
+                });
+            }
             UiCommand::OpenDatabases(slot) => {
                 self.ui
                     .open_databases(tool_title(Tool::Mysql, &slot), slot.clone());
@@ -812,14 +887,22 @@ impl Backend {
                     return;
                 }
                 let call = Call::ProjectSuggest(ochre_proto::PathParams { path: path.clone() });
-                match caller.call(call).await.and_then(parse::<ProjectRecord>) {
-                    Ok(record) => {
+                match caller.call(call).await.and_then(parse::<Suggestion>) {
+                    Ok(suggestion) => {
+                        let record = &suggestion.project;
                         self.agent.editing = None;
                         self.ui.open_form(
-                            FormData::from_record(&record, false),
+                            FormData::from_record(record, false),
                             presets(&record.preset),
                             self.php_slots(),
                         );
+                        self.agent.suggested = None;
+                        if let Some(shared) = suggestion.shared {
+                            if !suggestion.needs.is_empty() {
+                                self.agent.suggested = Some(path);
+                            }
+                            self.ui.form_shared(shared, suggestion.needs);
+                        }
                     }
                     Err(err) => {
                         self.ui.set_form_path(path);
@@ -830,6 +913,7 @@ impl Backend {
             Done::Saved(info) => {
                 self.ui.close_form();
                 self.agent.editing = None;
+                self.agent.suggested = None;
                 if let Some(warning) = info
                     .warnings
                     .iter()
@@ -874,6 +958,7 @@ impl Backend {
                 self.end_task();
                 self.refresh_slots(caller).await;
                 self.refresh_projects(caller).await;
+                self.refresh_needs(caller, result.clone()).await;
                 self.ui.versions_result(result);
             }
             Done::SystemChanged => self.refresh_projects(caller).await,
@@ -905,6 +990,7 @@ impl Backend {
             Done::RunSet(tool, slot) => {
                 self.agent.switching.remove(&(tool, slot));
                 self.push_services();
+                self.refresh_needs(caller, None).await;
             }
             Done::Shim(info) => {
                 if let Some(info) = info {
@@ -913,6 +999,20 @@ impl Backend {
                 self.agent.shim_busy = false;
                 self.push_terminals();
             }
+        }
+    }
+
+    /// What the Add site form's `.ochre.toml` still asks for.
+    async fn refresh_needs(&mut self, caller: &Caller, note: Option<NoticeView>) {
+        let Some(path) = self.agent.suggested.clone() else {
+            return;
+        };
+        let call = Call::ProjectSuggest(ochre_proto::PathParams { path });
+        if let Ok(suggestion) = caller.call(call).await.and_then(parse::<Suggestion>) {
+            if suggestion.needs.is_empty() {
+                self.agent.suggested = None;
+            }
+            self.ui.form_needs(suggestion.needs, note);
         }
     }
 
@@ -1396,6 +1496,8 @@ impl Backend {
         self.agent.editing = Some(record);
     }
 
+    /// Adds or updates the site; an added one's `.ochre.toml` commands are
+    /// then approved when the form says so.
     fn save_site(&mut self, caller: &Caller, data: &FormData) {
         let call = match (&self.agent.editing, data.editing) {
             (Some(saved), true) => data.update(saved).map(Call::ProjectUpdate),
@@ -1410,12 +1512,28 @@ impl Backend {
             }
         };
         self.ui.saving(true);
+        let approve = data.approve.clone();
         let caller = caller.clone();
         let ui = self.ui.clone();
         let back = self.back.clone();
         tokio::spawn(async move {
             let done = match caller.call(call).await.and_then(parse::<ProjectInfo>) {
-                Ok(info) => Done::Saved(Box::new(info)),
+                Ok(info) => match approve {
+                    Some(hash) => {
+                        let call = Call::ProjectApprove(ProjectApprove {
+                            id: info.id.clone(),
+                            hash,
+                        });
+                        match caller.call(call).await.and_then(parse::<ProjectInfo>) {
+                            Ok(approved) => Done::Saved(Box::new(approved)),
+                            Err(err) => {
+                                ui.notice(notice(&err));
+                                Done::Saved(Box::new(info))
+                            }
+                        }
+                    }
+                    None => Done::Saved(Box::new(info)),
+                },
                 Err(ClientError::Agent(body)) => Done::SaveFailed(body),
                 Err(err) => {
                     ui.saving(false);

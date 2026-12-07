@@ -4,7 +4,8 @@
 //! dot taken from the services that serve it. No Slint types here.
 
 use ochre_proto::{
-    ErrorBody, ProjectInfo, ProjectState, RestartPolicy, ServiceState, Warning, WarningCode,
+    ErrorBody, ProcessRecord, ProjectInfo, ProjectState, RestartPolicy, ServiceState, SharedInfo,
+    Warning, WarningCode,
 };
 
 use crate::schedules::When;
@@ -24,12 +25,16 @@ pub struct ProcView {
     pub restart: &'static str,
     pub state: ServiceState,
     pub exit_code: Option<i32>,
+    /// From the site's `.ochre.toml`; waiting: not approved, so not run.
+    pub shared: bool,
+    pub waiting: bool,
 }
 
 /// A schedule of a site, with its last run since the agent started.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SchedView {
-    /// From 0, in file order.
+    /// What `schedule.run` takes: the site's own in file order, then the
+    /// shared ones not already its own.
     pub index: usize,
     pub cron: String,
     pub cmd: String,
@@ -38,6 +43,8 @@ pub struct SchedView {
     pub last_run: Option<String>,
     pub exit_code: Option<i32>,
     pub running: bool,
+    pub shared: bool,
+    pub waiting: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,6 +71,15 @@ pub struct SiteView {
     pub schedules: Vec<SchedView>,
     /// Its processes are folded away on the Commands page.
     pub collapsed: bool,
+    /// Its folder's `.ochre.toml`; empty without one.
+    pub shared_path: String,
+    /// Why the file is not used.
+    pub shared_error: Option<ErrorBody>,
+    /// Its commands wait for approval: listed in `shared_commands`, approved
+    /// with `shared_hash`.
+    pub shared_waiting: bool,
+    pub shared_commands: String,
+    pub shared_hash: String,
 }
 
 /// `8.4` → `php84`, the name of its pool's group.
@@ -90,6 +106,9 @@ fn site(info: &ProjectInfo, groups: &[GroupView]) -> SiteView {
     let record = info.project.as_ref();
     let domains = record.map(|p| p.domains.as_slice()).unwrap_or_default();
     let php = record.and_then(|p| p.php.clone()).unwrap_or_default();
+    let shared = info.shared.as_ref();
+    let usable = shared.filter(|shared| shared.error.is_none());
+    let waiting = usable.is_some_and(|shared| !shared.approved);
     SiteView {
         id: info.id.clone(),
         name: record
@@ -110,14 +129,55 @@ fn site(info: &ProjectInfo, groups: &[GroupView]) -> SiteView {
         processes: processes(info, groups),
         schedules: schedules(info),
         collapsed: false,
+        shared_path: shared.map_or_else(String::new, |shared| shared.path.replace('/', "\\")),
+        shared_error: shared.and_then(|shared| shared.error.clone()),
+        shared_waiting: waiting,
+        shared_commands: usable
+            .filter(|_| waiting)
+            .map(shared_commands)
+            .unwrap_or_default(),
+        shared_hash: usable
+            .and_then(|shared| shared.hash.clone())
+            .unwrap_or_default(),
     }
+}
+
+/// The commands of a `.ochre.toml`, as the file writes them: what approving
+/// lets run.
+pub fn shared_commands(shared: &SharedInfo) -> String {
+    let mut blocks = Vec::new();
+    for process in &shared.processes {
+        let mut block = format!(
+            "[[process]]\nname = {:?}\ncmd = {:?}",
+            process.name, process.cmd
+        );
+        if let Some(cwd) = &process.cwd {
+            block.push_str(&format!("\ncwd = {cwd:?}"));
+        }
+        for (name, value) in &process.env {
+            block.push_str(&format!("\nenv.{name} = {value:?}"));
+        }
+        blocks.push(block);
+    }
+    for schedule in &shared.schedules {
+        blocks.push(format!(
+            "[[schedule]]\ncron = {:?}\ncmd = {:?}",
+            schedule.cron, schedule.cmd
+        ));
+    }
+    blocks.join("\n\n")
+}
+
+/// The `.ochre.toml` of the site, when it can be used.
+fn usable(info: &ProjectInfo) -> Option<&SharedInfo> {
+    info.shared.as_ref().filter(|shared| shared.error.is_none())
 }
 
 fn schedules(info: &ProjectInfo) -> Vec<SchedView> {
     let Some(record) = info.project.as_ref() else {
         return Vec::new();
     };
-    record
+    let mut rows: Vec<SchedView> = record
         .schedules
         .iter()
         .enumerate()
@@ -131,9 +191,44 @@ fn schedules(info: &ProjectInfo) -> Vec<SchedView> {
                 last_run: status.last_run,
                 exit_code: status.last_exit_code,
                 running: status.running,
+                shared: false,
+                waiting: false,
             }
         })
-        .collect()
+        .collect();
+    let Some(shared) = usable(info) else {
+        return rows;
+    };
+    // An identical line runs once, as the site's own.
+    let mut seen: Vec<(&str, &str)> = record
+        .schedules
+        .iter()
+        .map(|schedule| (schedule.cron.as_str(), schedule.cmd.as_str()))
+        .collect();
+    for (position, schedule) in shared.schedules.iter().enumerate() {
+        let line = (schedule.cron.as_str(), schedule.cmd.as_str());
+        if seen.contains(&line) {
+            continue;
+        }
+        seen.push(line);
+        let status = shared
+            .schedule_status
+            .get(position)
+            .cloned()
+            .unwrap_or_default();
+        rows.push(SchedView {
+            index: rows.len(),
+            cron: schedule.cron.clone(),
+            cmd: schedule.cmd.clone(),
+            when: crate::schedules::when(&schedule.cron),
+            last_run: status.last_run,
+            exit_code: status.last_exit_code,
+            running: status.running,
+            shared: true,
+            waiting: !shared.approved,
+        });
+    }
+    rows
 }
 
 /// A process the agent does not run, as for a disabled site, is stopped.
@@ -147,10 +242,21 @@ fn processes(info: &ProjectInfo, groups: &[GroupView]) -> Vec<ProcView> {
         .find(|group| group.project && group.name == key)
         .map(|group| group.members.as_slice())
         .unwrap_or_default();
+    let shared = usable(info);
+    let waiting = shared.is_some_and(|shared| !shared.approved);
+    // The site's own replace the shared ones of the same name.
+    let from_file = shared.into_iter().flat_map(|shared| {
+        shared
+            .processes
+            .iter()
+            .filter(|process| !shared.replaced.contains(&process.name))
+    });
     record
         .processes
         .iter()
-        .map(|process| {
+        .map(|process| (process, false))
+        .chain(from_file.map(|process| (process, true)))
+        .map(|(process, from_file): (&ProcessRecord, bool)| {
             let service = format!("{}/{}", info.id, process.name);
             let member = members.iter().find(|member| member.name == service);
             ProcView {
@@ -166,6 +272,8 @@ fn processes(info: &ProjectInfo, groups: &[GroupView]) -> Vec<ProcView> {
                 state: member.map_or(ServiceState::Stopped, |member| member.state),
                 exit_code: member.and_then(|member| member.exit_code),
                 service,
+                shared: from_file,
+                waiting: from_file && waiting,
             }
         })
         .collect()
@@ -352,6 +460,90 @@ mod tests {
         assert_eq!(procs[1].cmd, "php cron.php");
         assert_eq!(procs[1].state, ServiceState::Stopped);
         assert_eq!(procs[1].exit_code, None);
+    }
+
+    #[test]
+    fn shared_commands_follow_the_sites_own() {
+        let process = |name: &str, cmd: &str| ochre_proto::ProcessRecord {
+            name: name.to_owned(),
+            cmd: cmd.to_owned(),
+            autostart: true,
+            restart: RestartPolicy::OnFailure,
+            cwd: None,
+            env: std::collections::BTreeMap::new(),
+        };
+        let schedule = |cmd: &str| ochre_proto::ScheduleRecord {
+            cron: "* * * * *".to_owned(),
+            cmd: cmd.to_owned(),
+        };
+        let mut shop = info("shop", "w", Some("8.4"), ProjectState::Enabled);
+        if let Some(record) = shop.project.as_mut() {
+            record.processes = vec![process("queue", "php own.php")];
+            record.schedules = vec![schedule("php artisan schedule:run")];
+        }
+        shop.shared = Some(SharedInfo {
+            path: "D:/www/shop/.ochre.toml".to_owned(),
+            processes: vec![
+                process("queue", "php artisan queue:work"),
+                process("vite", "npm run dev"),
+            ],
+            schedules: vec![
+                schedule("php artisan schedule:run"),
+                schedule("php backup.php"),
+            ],
+            schedule_status: vec![
+                ochre_proto::ScheduleStatus::default(),
+                ochre_proto::ScheduleStatus {
+                    running: true,
+                    ..ochre_proto::ScheduleStatus::default()
+                },
+            ],
+            replaced: vec!["queue".to_owned()],
+            hash: Some("sha256:ab".to_owned()),
+            ..SharedInfo::default()
+        });
+
+        let row = &sites(&[shop.clone()], &[])[0];
+        let procs: Vec<(&str, bool, bool)> = row
+            .processes
+            .iter()
+            .map(|p| (p.cmd.as_str(), p.shared, p.waiting))
+            .collect();
+        assert_eq!(
+            procs,
+            [("php own.php", false, false), ("npm run dev", true, true)]
+        );
+        let scheds: Vec<(usize, &str, bool, bool)> = row
+            .schedules
+            .iter()
+            .map(|s| (s.index, s.cmd.as_str(), s.shared, s.running))
+            .collect();
+        assert_eq!(
+            scheds,
+            [
+                (0, "php artisan schedule:run", false, false),
+                (1, "php backup.php", true, true)
+            ]
+        );
+        assert!(row.shared_waiting);
+        assert_eq!(row.shared_path, "D:\\www\\shop\\.ochre.toml");
+        assert_eq!(row.shared_hash, "sha256:ab");
+        assert!(
+            row.shared_commands
+                .contains("name = \"vite\"\ncmd = \"npm run dev\"")
+        );
+        assert!(
+            row.shared_commands
+                .contains("[[schedule]]\ncron = \"* * * * *\"")
+        );
+
+        if let Some(shared) = shop.shared.as_mut() {
+            shared.approved = true;
+        }
+        let row = &sites(&[shop], &[])[0];
+        assert!(!row.shared_waiting);
+        assert!(row.shared_commands.is_empty());
+        assert!(!row.processes[1].waiting);
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 // The one place where agent codes become translated sentences.
 
-import { SvcState, Notice, Group, Member, Ask, Task, Panel, Proc, Sched, Terminals } from "types.slint";
+import { SvcState, Notice, Group, Member, Ask, Task, Panel, Proc, Sched, Terminals, NeedRow } from "types.slint";
 
 export global Texts {
     public pure function ports(group: Group) -> string {
@@ -137,6 +137,9 @@ export global Texts {
 
     // A process's state on the Sites page.
     public pure function proc-state(proc: Proc, live: bool) -> string {
+        if proc.waiting {
+            return @tr("waits for approval");
+        }
         if !live {
             return @tr("off with the site");
         }
@@ -165,6 +168,9 @@ export global Texts {
 
     // A schedule's last run.
     public pure function sched-state(sched: Sched, live: bool) -> string {
+        if sched.waiting {
+            return @tr("waits for approval");
+        }
         if sched.running {
             return @tr("running since {}", sched.last-run);
         }
@@ -231,7 +237,21 @@ export global Texts {
         if panel.kind == "remove_data" {
             return @tr("Remove {}?", panel.title);
         }
+        if panel.kind == "approve" {
+            return @tr("Commands shared with {}", panel.title);
+        }
+        if panel.kind == "share" {
+            return @tr("Share the settings of {}", panel.title);
+        }
         return "";
+    }
+
+    // A need of a folder's .ochre.toml, in the Add site form.
+    public pure function need-text(need: NeedRow) -> string {
+        if need.kind == "turn_on" {
+            return @tr("{} is off.", need.title);
+        }
+        return @tr("{} is not installed.", need.title);
     }
 
     public pure function open-name(tool: string) -> string {
@@ -367,6 +387,15 @@ export global Texts {
     pure function site-notice-text(notice: Notice) -> string {
         if notice.code == "hosts_out_of_sync" {
             return @tr("Not in the hosts file yet: {}.", notice.first);
+        }
+        if notice.code == "commands_not_approved" {
+            return @tr("The commands in its .ochre.toml wait for your approval.");
+        }
+        if notice.code == "commands_changed" {
+            return @tr("The commands in the .ochre.toml of {} changed since you read them. Read them again.", notice.first);
+        }
+        if notice.code == "file_exists" {
+            return @tr("{} is already there.", notice.first);
         }
         if notice.code == "folder_in_use" {
             return @tr("Added. {} already serves this folder too.", notice.first);

@@ -654,6 +654,77 @@ component PoolBody inherits VerticalLayout {
     }
 }
 
+// approve: a site's .ochre.toml commands, to run them; share: the
+// .ochre.toml the site would write into its folder.
+component SharedBody inherits VerticalLayout {
+    in property <Panel> panel;
+    callback confirm(Panel);
+    callback closed();
+
+    spacing: 8px;
+    Text {
+        text: root.panel.kind == "approve" ? @tr("From {}. They run only once you approve them, and stop when the file changes them, until you approve them again.", root.panel.folder) : root.panel.exists ? @tr("{} is already there. Replace it with:", root.panel.folder) : @tr("Writes {}:", root.panel.folder);
+        color: Theme.text-2;
+        font-size: Theme.font-small;
+        wrap: word-wrap;
+    }
+
+    Rectangle {
+        height: Math.min(240px, code.preferred-height + 12px);
+        border-radius: Theme.radius-control;
+        background: Theme.log-bg;
+        Scroller {
+            x: 8px;
+            y: 6px;
+            width: parent.width - 16px;
+            height: parent.height - 12px;
+            content-height: code.preferred-height;
+            bar-x: self.width;
+            code := Text {
+                width: parent.width;
+                text: root.panel.text;
+                color: Theme.text;
+                font-family: Theme.font-mono;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    if root.panel.note != "": Text {
+        text: @tr("The env of {} is left out: .ochre.toml never holds it.", root.panel.note);
+        color: Theme.warn;
+        font-size: Theme.font-small;
+        wrap: word-wrap;
+    }
+
+    if root.panel.kind == "share": Text {
+        text: @tr("Commit it with the site. Adding the folder on another computer reads it, and runs its commands there only once approved.");
+        color: Theme.muted;
+        font-size: Theme.font-small;
+        wrap: word-wrap;
+    }
+
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: end;
+        Button {
+            text: @tr("Cancel");
+            clicked => {
+                root.closed();
+            }
+        }
+
+        Button {
+            text: root.panel.kind == "approve" ? @tr("Approve") : root.panel.exists ? @tr("Replace") : @tr("Write .ochre.toml");
+            primary: true;
+            clicked => {
+                root.confirm(root.panel);
+            }
+        }
+    }
+}
+
 component DataChoice inherits Rectangle {
     in property <string> text;
     in property <bool> active;
@@ -780,6 +851,10 @@ export component Panels inherits Rectangle {
     callback save-process(Panel);
     callback save-schedule(Panel);
     callback ask(Ask);
+    // A site's id and the hash of the commands read.
+    callback approve-shared(string, string);
+    // A site's id; replace an existing file.
+    callback write-shared(string, bool);
 
     background: #00000059;
     TouchArea { }
@@ -877,6 +952,20 @@ export component Panels inherits Rectangle {
                 save(panel) => {
                     root.notice = { code: "", first: "", second: "", action: "", target: "" };
                     root.save-schedule(panel);
+                }
+                closed => {
+                    root.close();
+                }
+            }
+            if root.panel.kind == "approve" || root.panel.kind == "share": SharedBody {
+                panel: root.panel;
+                confirm(panel) => {
+                    root.notice = { code: "", first: "", second: "", action: "", target: "" };
+                    if panel.kind == "approve" {
+                        root.approve-shared(panel.slot, panel.original);
+                    } else {
+                        root.write-shared(panel.slot, panel.exists);
+                    }
                 }
                 closed => {
                     root.close();

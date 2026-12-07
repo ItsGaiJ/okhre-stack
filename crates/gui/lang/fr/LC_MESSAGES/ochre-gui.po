@@ -1232,3 +1232,72 @@ msgstr "Dans les terminaux ouverts désormais, php et composer suivent la versio
 
 msgid "Puts {} first in your Windows Path, so php and composer follow each site's PHP version. Off takes out only that entry."
 msgstr "Place {} en premier dans votre Path Windows, pour que php et composer suivent la version de PHP de chaque site. Désactiver retire seulement cette entrée."
+
+msgid "Shared"
+msgstr "Partagé"
+
+msgid "The commands in its .ochre.toml wait for your approval."
+msgstr "Les commandes de son .ochre.toml attendent votre approbation."
+
+msgid "Review"
+msgstr "Vérifier"
+
+msgid "From {}. They run only once you approve them, and stop when the file changes them, until you approve them again."
+msgstr "Depuis {}. Elles ne tournent qu'une fois approuvées, et s'arrêtent quand le fichier les modifie, jusqu'à une nouvelle approbation."
+
+msgid "{} is already there. Replace it with:"
+msgstr "{} existe déjà. Le remplacer par :"
+
+msgid "Writes {}:"
+msgstr "Écrit {} :"
+
+msgid "The env of {} is left out: .ochre.toml never holds it."
+msgstr "L'env de {} est laissé de côté : .ochre.toml ne le contient jamais."
+
+msgid "Commit it with the site. Adding the folder on another computer reads it, and runs its commands there only once approved."
+msgstr "Committez-le avec le site. Ajouter le dossier sur un autre ordinateur le lit, et n'y lance ses commandes qu'une fois approuvées."
+
+msgid "Approve"
+msgstr "Approuver"
+
+msgid "Replace"
+msgstr "Remplacer"
+
+msgid "Write .ochre.toml"
+msgstr "Écrire .ochre.toml"
+
+msgid "Review shared commands"
+msgstr "Vérifier les commandes partagées"
+
+msgid "Share settings (.ochre.toml)"
+msgstr "Partager les réglages (.ochre.toml)"
+
+msgid "Filled in from {}."
+msgstr "Rempli depuis {}."
+
+msgid "Turn on"
+msgstr "Activer"
+
+msgid "Nothing is installed or turned on until you click it."
+msgstr "Rien n'est installé ni activé tant que vous ne cliquez pas."
+
+msgid "Run these commands: I have read them"
+msgstr "Lancer ces commandes : je les ai lues"
+
+msgid "waits for approval"
+msgstr "attend l'approbation"
+
+msgid "Commands shared with {}"
+msgstr "Commandes partagées avec {}"
+
+msgid "Share the settings of {}"
+msgstr "Partager les réglages de {}"
+
+msgid "{} is off."
+msgstr "{} est arrêté."
+
+msgid "The commands in the .ochre.toml of {} changed since you read them. Read them again."
+msgstr "Les commandes du .ochre.toml de {} ont changé depuis votre lecture. Relisez-les."
+
+msgid "{} is already there."
+msgstr "{} existe déjà."

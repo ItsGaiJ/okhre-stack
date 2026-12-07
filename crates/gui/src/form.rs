@@ -20,6 +20,8 @@ pub struct FormData {
     pub domains: Vec<String>,
     pub tls: bool,
     pub proxy_port: String,
+    /// Approve the folder's `.ochre.toml` commands with this hash once added.
+    pub approve: Option<String>,
 }
 
 /// The fields an error can sit under; `General` shows above the buttons.
@@ -50,6 +52,7 @@ impl FormData {
             domains: record.domains.clone(),
             tls: record.tls,
             proxy_port: record.proxy_port.map(|p| p.to_string()).unwrap_or_default(),
+            approve: None,
         }
     }
 

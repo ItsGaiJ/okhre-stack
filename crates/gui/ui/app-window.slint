@@ -2,7 +2,7 @@
 
 import { Theme, Appearance } from "theme.slint";
 import { Texts } from "texts.slint";
-import { Group, Conn, Notice, Tone, SvcState, Member, Summary, LogRow, Site, SiteState, SiteForm, DomainRow, FormErrors, SlotRow, SlotSection, Offer, Task, Ask, Panel, Idle, Terminals } from "types.slint";
+import { Group, Conn, Notice, Tone, SvcState, Member, Summary, LogRow, Site, SiteState, SiteForm, DomainRow, FormErrors, SlotRow, SlotSection, Offer, Task, Ask, Panel, Idle, Terminals, NeedRow } from "types.slint";
 import { Button, Dot, Icons, IconButton, NavItem, TopTab, WindowButtons } from "controls.slint";
 import { Overview } from "overview.slint";
 import { Sites } from "sites.slint";
@@ -50,6 +50,9 @@ export component AppWindow inherits Window {
     in property <[Site]> site-chips;
     in-out property <SiteForm> form;
     in property <[DomainRow]> form-domains;
+    // What the folder's .ochre.toml asks for that is not here yet.
+    in property <[NeedRow]> form-needs;
+    in-out property <Notice> form-needs-note;
     in property <FormErrors> form-errors;
     in property <[string]> presets;
     in property <[string]> php-slots;
@@ -83,6 +86,12 @@ export component AppWindow inherits Window {
     callback add-domain(string);
     callback remove-domain(int);
     callback save-site();
+    callback install-need(NeedRow);
+    callback turn-on-need(NeedRow);
+    // A site's id: preview its .ochre.toml.
+    callback share-site(string);
+    callback approve-shared(string, string);
+    callback write-shared(string, bool);
     callback open-url(string);
     callback open-folder(string);
     callback site-enabled(string, bool);
@@ -604,11 +613,23 @@ export component AppWindow inherits Window {
                 presets: root.presets;
                 php-slots: root.php-slots;
                 saving: root.saving;
+                form-needs: root.form-needs;
+                form-needs-note: root.form-needs-note;
+                task: root.task;
                 start-agent => {
                     root.start-agent();
                 }
                 new-site => {
                     root.new-site();
+                }
+                install-need(need) => {
+                    root.install-need(need);
+                }
+                turn-on-need(need) => {
+                    root.turn-on-need(need);
+                }
+                share-site(id) => {
+                    root.share-site(id);
                 }
                 pick-folder(title) => {
                     root.pick-folder(title);
@@ -896,6 +917,12 @@ export component AppWindow inherits Window {
         }
         ask(question) => {
             root.ask = question;
+        }
+        approve-shared(id, hash) => {
+            root.approve-shared(id, hash);
+        }
+        write-shared(id, replace) => {
+            root.write-shared(id, replace);
         }
     }
 

@@ -116,11 +116,14 @@ export struct Proc {
     // It ended on its own, with this code.
     exited: bool,
     exit-code: int,
+    // From the site's .ochre.toml; waiting: not approved, so it does not run.
+    shared: bool,
+    waiting: bool,
 }
 
 // A schedule of a site: a command run at set times.
 export struct Sched {
-    // From 0, in the site's file.
+    // From 0: the site's own in its file, then the shared ones it runs.
     index: int,
     cron: string,
     cmd: string,
@@ -136,6 +139,8 @@ export struct Sched {
     exit-code: int,
     running: bool,
     tone: Tone,
+    shared: bool,
+    waiting: bool,
 }
 
 // One row of the Sites page.
@@ -163,6 +168,22 @@ export struct Site {
     schedules: [Sched],
     // Its processes are folded away on the Commands page.
     collapsed: bool,
+    // Its folder's .ochre.toml; empty without one.
+    shared-path: string,
+    // The file's commands wait for approval: shared-commands lists them,
+    // shared-hash is what approving takes.
+    shared-waiting: bool,
+    shared-commands: string,
+    shared-hash: string,
+}
+
+// Something a folder's .ochre.toml asks for: install (slot empty for the
+// newest) or turn_on. title: the tool's name, with the slot when there is one.
+export struct NeedRow {
+    tool: string,
+    slot: string,
+    kind: string,
+    title: string,
 }
 
 // The Add / Edit site form. Domains are a separate list (form-domains).
@@ -180,6 +201,14 @@ export struct SiteForm {
     php-allowed: bool,
     tls: bool,
     proxy-port: string,
+    // The folder has a .ochre.toml: its needs are in form-needs.
+    shared: bool,
+    shared-path: string,
+    shared-error: Notice,
+    // Its commands, and approve them once the site is added.
+    shared-commands: string,
+    shared-hash: string,
+    approve: bool,
 }
 
 export struct DomainRow {
@@ -316,6 +345,12 @@ export struct Panel {
     time: string,
     weekday: string,
     cron: string,
+    // approve: a site's .ochre.toml commands, folder the file, original the
+    // hash. share: the .ochre.toml it would write, exists when one is there,
+    // note the processes whose env is left out.
+    text: string,
+    exists: bool,
+    note: string,
 }
 
 // A question before an action that cannot be undone, or that needs consent:

@@ -9,6 +9,21 @@ import { Texts } from "texts.slint";
 import { Site, SiteState, Proc, Sched, Panel, Ask, Conn } from "types.slint";
 import { BaselineText, AgentBanner, Button, Dot, Icon, IconButton, Icons, MenuFrame, MenuItem, Scroller, Switch } from "controls.slint";
 
+// A process or schedule from the site's .ochre.toml: edited there, not here.
+component SharedChip inherits Rectangle {
+    height: label.preferred-height + 4px;
+    min-width: label.preferred-width + 12px;
+    max-width: label.preferred-width + 12px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: Theme.border;
+    label := Text {
+        text: @tr("Shared");
+        color: Theme.text-2;
+        font-size: Theme.font-small;
+    }
+}
+
 // The name and state columns are as wide as the widest across every site, so
 // all rows line up; the menu stays at the right edge whether the other buttons
 // show or not.
@@ -67,6 +82,11 @@ component CommandRow inherits Rectangle {
             min-width: 120px;
         }
 
+        if root.proc.shared: VerticalLayout {
+            alignment: center;
+            SharedChip { }
+        }
+
         if root.live && root.proc.on: VerticalLayout {
             alignment: center;
             Button {
@@ -88,7 +108,7 @@ component CommandRow inherits Rectangle {
             }
         }
 
-        if root.live: VerticalLayout {
+        if root.live && !root.proc.waiting: VerticalLayout {
             alignment: center;
             Switch {
                 checked: root.proc.on;
@@ -98,8 +118,12 @@ component CommandRow inherits Rectangle {
                 }
             }
         }
+        if root.live && root.proc.waiting: Rectangle {
+            min-width: 30px;
+            max-width: 30px;
+        }
 
-        VerticalLayout {
+        if !root.proc.shared: VerticalLayout {
             alignment: center;
             IconButton {
                 icon: Icons.more;
@@ -108,6 +132,11 @@ component CommandRow inherits Rectangle {
                     menu.show();
                 }
             }
+        }
+        // Where the menu is, so the rows line up.
+        if root.proc.shared: Rectangle {
+            min-width: Theme.control-height;
+            max-width: Theme.control-height;
         }
     }
 
@@ -187,11 +216,16 @@ component ScheduleRow inherits Rectangle {
             horizontal-stretch: 1;
         }
 
+        if root.sched.shared: VerticalLayout {
+            alignment: center;
+            SharedChip { }
+        }
+
         VerticalLayout {
             alignment: center;
             Button {
                 text: @tr("Run now");
-                enabled: !root.sched.running;
+                enabled: !root.sched.running && !root.sched.waiting;
                 clicked => {
                     root.run();
                 }
@@ -215,7 +249,7 @@ component ScheduleRow inherits Rectangle {
             max-width: 30px;
         }
 
-        VerticalLayout {
+        if !root.sched.shared: VerticalLayout {
             alignment: center;
             IconButton {
                 icon: Icons.more;
@@ -224,6 +258,10 @@ component ScheduleRow inherits Rectangle {
                     menu.show();
                 }
             }
+        }
+        if root.sched.shared: Rectangle {
+            min-width: Theme.control-height;
+            max-width: Theme.control-height;
         }
     }
 
@@ -362,6 +400,28 @@ component SiteCommands inherits VerticalLayout {
                         root.panel({ kind: "schedule", title: root.site.name, slot: root.site.id, fixed-site: true, when: "every-minute", weekday: "1" });
                     }
                 }
+            }
+        }
+    }
+
+    if !root.site.collapsed && root.site.shared-waiting: HorizontalLayout {
+        padding-left: 54px;
+        padding-right: 4px;
+        padding-bottom: 2px;
+        spacing: 8px;
+        Text {
+            text: @tr("The commands in its .ochre.toml wait for your approval.");
+            color: Theme.warn;
+            font-size: Theme.font-small;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+
+        Button {
+            text: @tr("Review");
+            clicked => {
+                root.panel({ kind: "approve", title: root.site.name, slot: root.site.id, folder: root.site.shared-path, text: root.site.shared-commands, original: root.site.shared-hash });
             }
         }
     }

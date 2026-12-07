@@ -6,7 +6,9 @@
 use std::rc::Rc;
 
 use ochre_core::connection::Detail;
-use ochre_proto::{ProjectState, ServiceState, ShimInfo, Tool};
+use ochre_proto::{
+    InitResult, Need, NeedKind, ProjectState, ServiceState, SharedInfo, ShimInfo, Tool,
+};
 use slint::{Model, ModelRc, SharedString, VecModel};
 
 use crate::backend::{agent_notice, warning_notice};
@@ -289,8 +291,63 @@ impl Ui {
                 php: data.php.into(),
                 tls: data.tls,
                 proxy_port: data.proxy_port.into(),
+                ..ui::SiteForm::default()
             });
+            window.set_form_needs(ModelRc::default());
+            window.set_form_needs_note(ui::Notice::default());
             window.set_page(1);
+        });
+    }
+
+    /// The folder's `.ochre.toml`, under the Add site form.
+    pub fn form_shared(&self, shared: SharedInfo, needs: Vec<Need>) {
+        self.apply(move |window| {
+            let mut form = window.get_form();
+            let usable = shared.error.is_none();
+            form.shared = true;
+            form.shared_path = shared.path.replace('/', "\\").into();
+            form.shared_error = shared
+                .error
+                .as_ref()
+                .map(|error| ui_notice(agent_notice(error)))
+                .unwrap_or_default();
+            form.shared_commands = if usable && !shared.approved {
+                crate::sites::shared_commands(&shared)
+            } else {
+                String::new()
+            }
+            .into();
+            form.shared_hash = shared.hash.unwrap_or_default().into();
+            form.approve = false;
+            window.set_form(form);
+            window.set_form_needs(need_rows(&needs));
+        });
+    }
+
+    /// What the `.ochre.toml` still asks for, after an install or a switch.
+    pub fn form_needs(&self, needs: Vec<Need>, note: Option<NoticeView>) {
+        self.apply(move |window| {
+            window.set_form_needs(need_rows(&needs));
+            if let Some(note) = note {
+                window.set_form_needs_note(ui_notice(note));
+            }
+        });
+    }
+
+    /// The `.ochre.toml` a site would write, to read before writing it.
+    pub fn open_share(&self, id: String, title: String, init: InitResult) {
+        self.apply(move |window| {
+            window.set_panel_notice(ui::Notice::default());
+            window.set_panel(ui::Panel {
+                kind: "share".into(),
+                title: title.into(),
+                slot: id.into(),
+                folder: init.path.replace('/', "\\").into(),
+                text: init.text.into(),
+                exists: init.exists,
+                note: init.left_out_env.join(", ").into(),
+                ..ui::Panel::default()
+            });
         });
     }
 
@@ -526,6 +583,19 @@ fn notices(warnings: &[ochre_proto::Warning]) -> ModelRc<ui::Notice> {
     )))
 }
 
+/// Its warnings, and why its `.ochre.toml` is not used.
+fn site_notices(view: &SiteView) -> ModelRc<ui::Notice> {
+    let mut rows: Vec<ui::Notice> = view
+        .warnings
+        .iter()
+        .map(|warning| ui_notice(warning_notice(warning)))
+        .collect();
+    if let Some(error) = &view.shared_error {
+        rows.push(ui_notice(agent_notice(error)));
+    }
+    ModelRc::from(Rc::new(VecModel::from(rows)))
+}
+
 fn site(view: &SiteView) -> ui::Site {
     ui::Site {
         id: view.id.as_str().into(),
@@ -549,7 +619,7 @@ fn site(view: &SiteView) -> ui::Site {
             .as_ref()
             .map(|error| ui_notice(agent_notice(error)))
             .unwrap_or_default(),
-        warnings: notices(&view.warnings),
+        warnings: site_notices(view),
         processes: ModelRc::from(Rc::new(VecModel::from(
             view.processes.iter().map(proc).collect::<Vec<_>>(),
         ))),
@@ -563,7 +633,36 @@ fn site(view: &SiteView) -> ui::Site {
             view.schedules.iter().map(sched).collect::<Vec<_>>(),
         ))),
         collapsed: view.collapsed,
+        shared_path: view.shared_path.as_str().into(),
+        shared_waiting: view.shared_waiting,
+        shared_commands: view.shared_commands.as_str().into(),
+        shared_hash: view.shared_hash.as_str().into(),
     }
+}
+
+fn need_rows(needs: &[Need]) -> ModelRc<ui::NeedRow> {
+    ModelRc::from(Rc::new(VecModel::from(
+        needs
+            .iter()
+            .map(|need| ui::NeedRow {
+                tool: tool_name(need.tool).into(),
+                slot: need.slot.clone().unwrap_or_default().into(),
+                kind: match need.kind {
+                    NeedKind::Install => "install",
+                    NeedKind::TurnOn => "turn_on",
+                }
+                .into(),
+                title: need
+                    .slot
+                    .as_deref()
+                    .map_or_else(
+                        || tool_label(need.tool).to_owned(),
+                        |slot| tool_title(need.tool, slot),
+                    )
+                    .into(),
+            })
+            .collect::<Vec<_>>(),
+    )))
 }
 
 fn sched(view: &SchedView) -> ui::Sched {
@@ -583,6 +682,8 @@ fn sched(view: &SchedView) -> ui::Sched {
         exited: view.exit_code.is_some(),
         exit_code: view.exit_code.unwrap_or(0),
         running: view.running,
+        shared: view.shared,
+        waiting: view.waiting,
         tone: tone(match (view.running, view.exit_code, &view.last_run) {
             (true, _, _) => Tone::Busy,
             (false, Some(0), _) => Tone::Ok,
@@ -636,6 +737,8 @@ fn proc(view: &ProcView) -> ui::Proc {
         on: is_on(view.state),
         exited: view.exit_code.is_some(),
         exit_code: view.exit_code.unwrap_or(0),
+        shared: view.shared,
+        waiting: view.waiting,
     }
 }
 

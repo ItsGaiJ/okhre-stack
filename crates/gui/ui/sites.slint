@@ -2,7 +2,7 @@
 
 import { Theme } from "theme.slint";
 import { Texts } from "texts.slint";
-import { Site, SiteState, SiteForm, DomainRow, FormErrors, Conn, Ask, Tone, Panel } from "types.slint";
+import { Site, SiteState, SiteForm, DomainRow, FormErrors, Conn, Ask, Tone, Panel, NeedRow, Notice, Task } from "types.slint";
 import { BaselineText, AgentBanner, Button, Choice, Dot, Field, Icon, IconButton, Icons, MenuFrame, MenuItem, Scroller, Switch } from "controls.slint";
 
 component GroupTitle inherits Text {
@@ -13,7 +13,7 @@ component GroupTitle inherits Text {
 
 component SiteRow inherits VerticalLayout {
     in property <Site> site;
-    // The first row: no line above its group's title.
+    // The first row: no room above its group's title.
     in property <bool> first;
     callback open(string);
     callback enabled(string, bool);
@@ -23,6 +23,8 @@ component SiteRow inherits VerticalLayout {
     callback remove(Site);
     callback add-process(Site);
     callback add-schedule(Site);
+    callback review(Site);
+    callback share(Site);
     // Its processes and schedules are on the Commands page.
     callback open-commands();
 
@@ -129,9 +131,9 @@ component SiteRow inherits VerticalLayout {
         }
 
         menu := PopupWindow {
-            x: parent.width - 170px;
+            x: parent.width - 234px;
             y: parent.height;
-            width: 166px;
+            width: 230px;
             MenuFrame {
                 if root.site.state != SiteState.invalid: MenuItem {
                     text: @tr("Edit");
@@ -155,6 +157,18 @@ component SiteRow inherits VerticalLayout {
                     text: @tr("Add a schedule");
                     clicked => {
                         root.add-schedule(root.site);
+                    }
+                }
+                if root.site.shared-waiting: MenuItem {
+                    text: @tr("Review shared commands");
+                    clicked => {
+                        root.review(root.site);
+                    }
+                }
+                if root.site.state != SiteState.invalid: MenuItem {
+                    text: @tr("Share settings (.ochre.toml)");
+                    clicked => {
+                        root.share(root.site);
                     }
                 }
                 if root.site.state != SiteState.invalid: MenuItem {
@@ -251,11 +265,18 @@ component SiteFormPanel inherits Scroller {
     in property <[string]> presets;
     in property <[string]> php-slots;
     in property <bool> saving;
+    in property <[NeedRow]> needs;
+    // What the last install or switch started from the form did.
+    in property <Notice> needs-note;
+    // An install running, started here or on the Versions page.
+    in property <Task> task;
     callback pick-folder(string);
     callback folder-entered(string);
     callback preset-chosen(string);
     callback add-domain(string);
     callback remove-domain(int);
+    callback install-need(NeedRow);
+    callback turn-on-need(NeedRow);
     callback save();
     callback cancel();
 
@@ -464,6 +485,115 @@ component SiteFormPanel inherits Scroller {
             }
         }
 
+        if root.form.filled && root.form.shared: FormRow {
+            label: @tr("Shared");
+            VerticalLayout {
+                spacing: 6px;
+                horizontal-stretch: 1;
+                Text {
+                    text: @tr("Filled in from {}.", root.form.shared-path);
+                    color: Theme.text-2;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+
+                if root.form.shared-error.code != "": Text {
+                    text: Texts.notice-text(root.form.shared-error);
+                    color: Theme.bad;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+
+                for need in root.needs: HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: Texts.need-text(need);
+                        color: Theme.warn;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+
+                    Button {
+                        text: need.kind == "turn_on" ? @tr("Turn on") : @tr("Install");
+                        enabled: root.task.code == "" || need.kind == "turn_on";
+                        clicked => {
+                            if need.kind == "turn_on" {
+                                root.turn-on-need(need);
+                            } else {
+                                root.install-need(need);
+                            }
+                        }
+                    }
+                }
+
+                if root.needs.length > 0: Text {
+                    text: @tr("Nothing is installed or turned on until you click it.");
+                    color: Theme.muted;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+
+                if root.task.code != "": Text {
+                    text: Texts.task-text(root.task);
+                    color: Theme.text-2;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+
+                if root.task.code == "" && root.needs-note.code != "": Text {
+                    text: Texts.notice-text(root.needs-note);
+                    color: Theme.text-2;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+
+                if root.form.shared-commands != "": Rectangle {
+                    height: Math.min(160px, commands.preferred-height + 12px);
+                    border-radius: Theme.radius-control;
+                    background: Theme.log-bg;
+                    Scroller {
+                        x: 8px;
+                        y: 6px;
+                        width: parent.width - 16px;
+                        height: parent.height - 12px;
+                        content-height: commands.preferred-height;
+                        bar-x: self.width;
+                        commands := Text {
+                            width: parent.width;
+                            text: root.form.shared-commands;
+                            color: Theme.text;
+                            font-family: Theme.font-mono;
+                            font-size: Theme.font-small;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                if root.form.shared-commands != "": HorizontalLayout {
+                    spacing: 10px;
+                    VerticalLayout {
+                        alignment: center;
+                        Switch {
+                            checked: root.form.approve;
+                            label: @tr("Run these commands: I have read them");
+                            toggled => {
+                                root.form.approve = !root.form.approve;
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: @tr("Run these commands: I have read them");
+                        color: Theme.text;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+
         if root.errors.general.code != "": Text {
             text: Texts.notice-text(root.errors.general);
             color: Theme.bad;
@@ -502,8 +632,14 @@ export component Sites inherits VerticalLayout {
     in property <[string]> presets;
     in property <[string]> php-slots;
     in property <bool> saving;
+    in property <[NeedRow]> form-needs;
+    in property <Notice> form-needs-note;
+    in property <Task> task;
     callback start-agent();
     callback new-site();
+    callback install-need(NeedRow);
+    callback turn-on-need(NeedRow);
+    callback share-site(string);
     callback pick-folder(string);
     callback folder-entered(string);
     callback preset-chosen(string);
@@ -560,6 +696,15 @@ export component Sites inherits VerticalLayout {
         presets: root.presets;
         php-slots: root.php-slots;
         saving: root.saving;
+        needs: root.form-needs;
+        needs-note: root.form-needs-note;
+        task: root.task;
+        install-need(need) => {
+            root.install-need(need);
+        }
+        turn-on-need(need) => {
+            root.turn-on-need(need);
+        }
         pick-folder(title) => {
             root.pick-folder(title);
         }
@@ -622,6 +767,12 @@ export component Sites inherits VerticalLayout {
                 }
                 add-schedule(site) => {
                     root.panel({ kind: "schedule", title: site.name, slot: site.id, fixed-site: true, when: "every-minute", weekday: "1" });
+                }
+                review(site) => {
+                    root.panel({ kind: "approve", title: site.name, slot: site.id, folder: site.shared-path, text: site.shared-commands, original: site.shared-hash });
+                }
+                share(site) => {
+                    root.share-site(site.id);
                 }
                 open-commands => {
                     root.open-commands();
