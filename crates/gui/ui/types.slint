@@ -262,9 +262,6 @@ export struct Detail {
     value: string,
 }
 
-// A small window over the page, by kind: connection (how to reach a service
-// or a database), databases (a MySQL version's), pool (a PHP version's
-// processes), remove_data (removing a version that keeps data).
 // Settings › Terminals: the PATH shim and the default PHP version.
 export struct Terminals {
     // False until the agent answered `shim.status`.
@@ -284,6 +281,9 @@ export struct Terminals {
     php-slots: [string],
 }
 
+// A small window over the page, by kind: connection (how to reach a service
+// or a database), databases (a MySQL version's), pool (a PHP version's
+// processes), remove_data (removing a version that keeps data).
 export struct Panel {
     kind: string,
     title: string,
