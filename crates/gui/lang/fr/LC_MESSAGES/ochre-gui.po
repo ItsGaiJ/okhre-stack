@@ -1123,8 +1123,6 @@ msgstr "Chaque {} à {}"
 msgid "running since {}"
 msgstr "en cours depuis {}"
 
-msgid "last run {}, exit code {}"
-msgstr "dernière exécution {}, code de sortie {}"
 
 msgid "last run {}"
 msgstr "dernière exécution {}"

@@ -168,9 +168,6 @@ export global Texts {
         if sched.running {
             return @tr("running since {}", sched.last-run);
         }
-        if sched.last-run != "" && sched.exited {
-            return @tr("last run {}, exit code {}", sched.last-run, sched.exit-code);
-        }
         if sched.last-run != "" {
             return @tr("last run {}", sched.last-run);
         }

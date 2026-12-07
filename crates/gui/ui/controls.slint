@@ -707,21 +707,57 @@ export component BaselineText {
 // sits in the page's right padding by default; `bar-x` moves it.
 export component Scroller {
     in property <length> content-height;
+    // Wider than the scroller: it scrolls sideways too (Shift + wheel, or
+    // the bar at the bottom).
+    in property <length> content-width;
     in property <length> bar-x: root.width + 4px;
 
+    property <length> overflow-x: root.content-width - root.width;
+    // Room under the content for the sideways bar.
+    property <length> full-height: root.content-height + (root.overflow-x > 0 ? 10px : 0px);
+
     // Like a Flickable in a layout: as tall as its content when there is room.
-    preferred-height: root.content-height;
+    preferred-height: root.full-height;
     min-height: 0px;
 
-    property <length> overflow: root.content-height - root.height;
-    property <length> thumb-height: Math.max(24px, root.height * root.height / Math.max(1px, root.content-height));
+    property <length> overflow: root.full-height - root.height;
+    property <length> thumb-height: Math.max(24px, root.height * root.height / Math.max(1px, root.full-height));
+    property <length> thumb-width: Math.max(24px, root.width * root.width / Math.max(1px, root.content-width));
 
     flick := Flickable {
         width: root.width;
         height: root.height;
-        content-width: self.width;
-        content-height: root.content-height;
+        content-width: Math.max(self.width, root.content-width);
+        content-height: root.full-height;
         @children
+    }
+
+    if root.overflow-x > 0: Rectangle {
+        y: root.height - 10px;
+        height: 10px;
+
+        Rectangle {
+            x: -flick.content-x / root.overflow-x * (root.width - root.thumb-width);
+            y: 4px;
+            width: root.thumb-width;
+            height: 4px;
+            border-radius: 2px;
+            background: drag-x.has-hover || drag-x.pressed ? Theme.muted : Theme.off.with-alpha(0.6);
+        }
+
+        drag-x := TouchArea {
+            property <length> start;
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down {
+                    self.start = flick.content-x;
+                }
+            }
+            moved => {
+                if self.pressed {
+                    flick.content-x = Math.clamp(self.start - (self.mouse-x - self.pressed-x) * root.overflow-x / Math.max(1px, root.width - root.thumb-width), -root.overflow-x, 0px);
+                }
+            }
+        }
     }
 
     if root.overflow > 0: Rectangle {

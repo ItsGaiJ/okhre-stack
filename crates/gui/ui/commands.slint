@@ -45,14 +45,16 @@ component CommandRow inherits Rectangle {
         BaselineText {
             text: root.proc.name;
             color: Theme.text;
-            width: root.name-width;
+            min-width: root.name-width;
+            max-width: root.name-width;
         }
 
         BaselineText {
             text: Texts.proc-state(root.proc, root.live);
             color: Theme.text-2;
             font-size: Theme.font-small;
-            width: root.state-width;
+            min-width: root.state-width;
+            max-width: root.state-width;
         }
 
         BaselineText {
@@ -61,6 +63,8 @@ component CommandRow inherits Rectangle {
             font-family: Theme.font-mono;
             font-size: Theme.font-small;
             horizontal-stretch: 1;
+            // A narrow window scrolls sideways before the command is gone.
+            min-width: 120px;
         }
 
         if root.live && root.proc.on: VerticalLayout {
@@ -162,18 +166,21 @@ component ScheduleRow inherits Rectangle {
         BaselineText {
             text: Texts.sched-when(root.sched);
             color: Theme.text;
-            width: root.name-width;
+            min-width: root.name-width;
+            max-width: root.name-width;
         }
 
         BaselineText {
             text: Texts.sched-state(root.sched, root.live);
             color: Theme.text-2;
             font-size: Theme.font-small;
-            width: root.state-width;
+            min-width: root.state-width;
+            max-width: root.state-width;
         }
 
         BaselineText {
             text: root.sched.cron + "   " + root.sched.cmd;
+            min-width: 120px;
             color: Theme.muted;
             font-family: Theme.font-mono;
             font-size: Theme.font-small;
@@ -204,7 +211,8 @@ component ScheduleRow inherits Rectangle {
 
         // Where a process has its switch, so the buttons line up.
         if root.live: Rectangle {
-            width: 30px;
+            min-width: 30px;
+            max-width: 30px;
         }
 
         VerticalLayout {
@@ -360,13 +368,16 @@ component SiteCommands inherits VerticalLayout {
 
     // Under the site, like a pool's processes on the Services page.
     if !root.site.collapsed: Rectangle {
+        // A Rectangle does not take its children's: the page scrolls
+        // sideways from this.
+        min-width: list.min-width;
         Rectangle {
             x: 14px;
             width: 1px;
             background: Theme.border;
         }
 
-        VerticalLayout {
+        list := VerticalLayout {
             for proc in root.site.processes: CommandRow {
                 proc: proc;
                 live: root.site.state == SiteState.enabled;
@@ -512,6 +523,9 @@ export component Commands inherits VerticalLayout {
     Scroller {
         vertical-stretch: 1;
         content-height: rows.preferred-height;
+        // Every button stays reachable in a narrow window. Measured on the
+        // list: rows has a set width, which its min-width would echo.
+        content-width: list.min-width;
         rows := VerticalLayout {
             width: parent.width;
             alignment: start;
@@ -548,29 +562,31 @@ export component Commands inherits VerticalLayout {
                 }
             }
 
-            for site[index] in root.sites: VerticalLayout {
-                if site.processes.length > 0 || site.schedules.length > 0: SiteCommands {
-                    site: site;
-                    first: index == root.first;
-                    name-width: root.name-width;
-                    state-width: root.state-width;
-                    toggle(id) => {
-                        root.toggle(id);
-                    }
-                    act(action, service) => {
-                        root.act(action, service);
-                    }
-                    logs(service) => {
-                        root.logs(service);
-                    }
-                    panel(panel) => {
-                        root.panel(panel);
-                    }
-                    ask(question) => {
-                        root.ask(question);
-                    }
-                    run-schedule(index) => {
-                        root.run-schedule(site.id, index);
+            list := VerticalLayout {
+                for site[index] in root.sites: VerticalLayout {
+                    if site.processes.length > 0 || site.schedules.length > 0: SiteCommands {
+                        site: site;
+                        first: index == root.first;
+                        name-width: root.name-width;
+                        state-width: root.state-width;
+                        toggle(id) => {
+                            root.toggle(id);
+                        }
+                        act(action, service) => {
+                            root.act(action, service);
+                        }
+                        logs(service) => {
+                            root.logs(service);
+                        }
+                        panel(panel) => {
+                            root.panel(panel);
+                        }
+                        ask(question) => {
+                            root.ask(question);
+                        }
+                        run-schedule(index) => {
+                            root.run-schedule(site.id, index);
+                        }
                     }
                 }
             }
