@@ -13,6 +13,8 @@ component GroupTitle inherits Text {
 
 component SiteRow inherits VerticalLayout {
     in property <Site> site;
+    // The first row: no line above its group's title.
+    in property <bool> first;
     callback open(string);
     callback enabled(string, bool);
     callback edit(string);
@@ -27,8 +29,23 @@ component SiteRow inherits VerticalLayout {
     property <string> processes-text: root.site.processes.length == 0 ? "" : root.site.state == SiteState.enabled ? @tr("{}/{} processes running", root.site.processes-running, root.site.processes.length) : @tr("{n} process, off with the site" | "{n} processes, off with the site" % root.site.processes.length);
     property <string> schedules-text: root.site.schedules.length == 0 ? "" : root.site.state != SiteState.enabled && root.site.processes.length == 0 ? @tr("{n} schedule, off with the site" | "{n} schedules, off with the site" % root.site.schedules.length) : @tr("{n} schedule" | "{n} schedules" % root.site.schedules.length);
 
-    if root.site.group-start: GroupTitle {
-        text: root.site.group;
+    if root.site.group-start && !root.first: Rectangle {
+        height: 17px;
+        Rectangle {
+            x: 6px;
+            y: 8px;
+            width: parent.width - 12px;
+            height: 1px;
+            background: Theme.border;
+        }
+    }
+
+    if root.site.group-start: HorizontalLayout {
+        padding-left: 6px;
+        padding-bottom: 2px;
+        GroupTitle {
+            text: root.site.group;
+        }
     }
 
     Rectangle {
@@ -579,8 +596,9 @@ export component Sites inherits VerticalLayout {
             width: parent.width;
             alignment: start;
             spacing: 2px;
-            for site in root.sites: SiteRow {
+            for site[index] in root.sites: SiteRow {
                 site: site;
+                first: index == 0;
                 open(url) => {
                     root.open(url);
                 }
