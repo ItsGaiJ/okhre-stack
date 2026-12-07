@@ -240,6 +240,9 @@ struct RawProject {
     local_port: Option<u16>,
     proxy_port: Option<u16>,
     nginx: Option<String>,
+    /// Read by [`approved`]; only `project.approve` writes it.
+    #[serde(rename = "approved")]
+    _approved: Option<String>,
     #[serde(default)]
     process: Vec<RawProcess>,
     #[serde(default)]
@@ -248,14 +251,23 @@ struct RawProject {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawSchedule {
+pub(crate) struct RawSchedule {
     cron: String,
     cmd: String,
 }
 
+impl From<RawSchedule> for ScheduleDef {
+    fn from(raw: RawSchedule) -> Self {
+        ScheduleDef {
+            cron: raw.cron,
+            cmd: raw.cmd,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawProcess {
+pub(crate) struct RawProcess {
     name: String,
     cmd: String,
     #[serde(default)]
@@ -265,6 +277,19 @@ struct RawProcess {
     cwd: Option<String>,
     #[serde(default)]
     env: BTreeMap<String, String>,
+}
+
+impl From<RawProcess> for ProcessDef {
+    fn from(raw: RawProcess) -> Self {
+        ProcessDef {
+            name: raw.name,
+            cmd: raw.cmd,
+            autostart: raw.autostart,
+            restart: raw.restart,
+            cwd: raw.cwd.unwrap_or_default(),
+            env: raw.env.into_iter().collect(),
+        }
+    }
 }
 
 fn yes() -> bool {
@@ -301,26 +326,8 @@ pub fn parse(id: &str, text: &str, checks: &Checks<'_>) -> Result<Validated, Pro
         local_port: raw.local_port,
         proxy_port: raw.proxy_port,
         ejected,
-        processes: raw
-            .process
-            .into_iter()
-            .map(|raw| ProcessDef {
-                name: raw.name,
-                cmd: raw.cmd,
-                autostart: raw.autostart,
-                restart: raw.restart,
-                cwd: raw.cwd.unwrap_or_default(),
-                env: raw.env.into_iter().collect(),
-            })
-            .collect(),
-        schedules: raw
-            .schedule
-            .into_iter()
-            .map(|raw| ScheduleDef {
-                cron: raw.cron,
-                cmd: raw.cmd,
-            })
-            .collect(),
+        processes: raw.process.into_iter().map(ProcessDef::from).collect(),
+        schedules: raw.schedule.into_iter().map(ScheduleDef::from).collect(),
     };
     validate_with(id, fields, checks, &|path, explanation| {
         at.invalid(path, explanation)
@@ -334,7 +341,7 @@ pub fn validate(id: &str, fields: Fields, checks: &Checks<'_>) -> Result<Validat
     })
 }
 
-type Invalid<'a> = dyn Fn(&[Step], String) -> ConfigError + 'a;
+pub(crate) type Invalid<'a> = dyn Fn(&[Step], String) -> ConfigError + 'a;
 
 fn validate_with(
     id: &str,
@@ -443,7 +450,7 @@ fn validate_with(
     Ok((project, warnings))
 }
 
-fn validate_processes(
+pub(crate) fn validate_processes(
     defs: Vec<ProcessDef>,
     invalid: &Invalid<'_>,
 ) -> Result<Vec<ProcessDef>, ProjectError> {
@@ -498,7 +505,7 @@ fn validate_processes(
     Ok(processes)
 }
 
-fn validate_schedules(
+pub(crate) fn validate_schedules(
     defs: Vec<ScheduleDef>,
     invalid: &Invalid<'_>,
 ) -> Result<Vec<ScheduleDef>, ProjectError> {
@@ -653,7 +660,7 @@ fn clean_path(raw: &str) -> Result<String, ProjectError> {
 
 /// `docroot` and a process's `cwd`: relative, forward slashes, no `..`; ""
 /// is the project folder.
-fn clean_relative(field: &'static str, raw: &str) -> Result<String, ProjectError> {
+pub(crate) fn clean_relative(field: &'static str, raw: &str) -> Result<String, ProjectError> {
     let value = raw.replace('\\', "/");
     let refuse = |reason| ProjectError::PathNotAllowed {
         field,
@@ -714,6 +721,31 @@ pub fn check_domain(raw: &str) -> Result<(String, Option<DomainWarningKind>), Pr
         _ => Some(DomainWarningKind::MayBePublic),
     };
     Ok((domain, warning))
+}
+
+/// The `approved` key of a project file: the hash of the `.ochre.toml`
+/// commands the user approved.
+pub fn approved(text: &str) -> Option<String> {
+    let doc = text.parse::<DocumentMut>().ok()?;
+    doc.get("approved")?.as_str().map(str::to_owned)
+}
+
+/// The file text with `approved` set; the rest stays as written.
+pub fn with_approved(text: &str, hash: &str) -> Result<String, ConfigError> {
+    let mut doc: DocumentMut = text.parse().map_err(|err: toml_edit::TomlError| {
+        ConfigError::new(crate::config::ConfigReason::Syntax, err.to_string())
+    })?;
+    match doc.get_mut("approved").and_then(Item::as_value_mut) {
+        Some(current) => {
+            let decor = current.decor().clone();
+            *current = Value::from(hash);
+            *current.decor_mut() = decor;
+        }
+        None => {
+            doc.insert("approved", toml_edit::value(hash));
+        }
+    }
+    Ok(doc.to_string())
 }
 
 /// The file text for `project`. With the file as it is and the project it
