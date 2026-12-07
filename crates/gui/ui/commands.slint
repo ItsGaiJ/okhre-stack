@@ -33,6 +33,7 @@ component CommandRow inherits Rectangle {
     in property <bool> live;
     in property <length> name-width;
     in property <length> state-width;
+    in property <length> end-width;
     callback act(string);
     callback logs();
     callback edit();
@@ -82,11 +83,6 @@ component CommandRow inherits Rectangle {
             min-width: 120px;
         }
 
-        if root.proc.shared: VerticalLayout {
-            alignment: center;
-            SharedChip { }
-        }
-
         if root.live && root.proc.on: VerticalLayout {
             alignment: center;
             Button {
@@ -123,20 +119,24 @@ component CommandRow inherits Rectangle {
             max-width: 30px;
         }
 
-        if !root.proc.shared: VerticalLayout {
-            alignment: center;
-            IconButton {
-                icon: Icons.more;
-                label: @tr("More for {}", root.proc.name);
-                clicked => {
-                    menu.show();
+        HorizontalLayout {
+            min-width: root.end-width;
+            max-width: root.end-width;
+            alignment: end;
+            if root.proc.shared: VerticalLayout {
+                alignment: center;
+                SharedChip { }
+            }
+            if !root.proc.shared: VerticalLayout {
+                alignment: center;
+                IconButton {
+                    icon: Icons.more;
+                    label: @tr("More for {}", root.proc.name);
+                    clicked => {
+                        menu.show();
+                    }
                 }
             }
-        }
-        // Where the menu is, so the rows line up.
-        if root.proc.shared: Rectangle {
-            min-width: Theme.control-height;
-            max-width: Theme.control-height;
         }
     }
 
@@ -168,6 +168,7 @@ component ScheduleRow inherits Rectangle {
     in property <bool> live;
     in property <length> name-width;
     in property <length> state-width;
+    in property <length> end-width;
     callback run();
     callback logs();
     callback edit();
@@ -216,11 +217,6 @@ component ScheduleRow inherits Rectangle {
             horizontal-stretch: 1;
         }
 
-        if root.sched.shared: VerticalLayout {
-            alignment: center;
-            SharedChip { }
-        }
-
         VerticalLayout {
             alignment: center;
             Button {
@@ -249,19 +245,24 @@ component ScheduleRow inherits Rectangle {
             max-width: 30px;
         }
 
-        if !root.sched.shared: VerticalLayout {
-            alignment: center;
-            IconButton {
-                icon: Icons.more;
-                label: @tr("More for {}", Texts.sched-when(root.sched));
-                clicked => {
-                    menu.show();
+        HorizontalLayout {
+            min-width: root.end-width;
+            max-width: root.end-width;
+            alignment: end;
+            if root.sched.shared: VerticalLayout {
+                alignment: center;
+                SharedChip { }
+            }
+            if !root.sched.shared: VerticalLayout {
+                alignment: center;
+                IconButton {
+                    icon: Icons.more;
+                    label: @tr("More for {}", Texts.sched-when(root.sched));
+                    clicked => {
+                        menu.show();
+                    }
                 }
             }
-        }
-        if root.sched.shared: Rectangle {
-            min-width: Theme.control-height;
-            max-width: Theme.control-height;
         }
     }
 
@@ -291,6 +292,7 @@ component SiteCommands inherits VerticalLayout {
     in property <bool> first;
     in property <length> name-width;
     in property <length> state-width;
+    in property <length> end-width;
     callback act(string, string);
     callback logs(string);
     callback panel(Panel);
@@ -428,9 +430,6 @@ component SiteCommands inherits VerticalLayout {
 
     // Under the site, like a pool's processes on the Services page.
     if !root.site.collapsed: Rectangle {
-        // A Rectangle does not take its children's: the page scrolls
-        // sideways from this.
-        min-width: list.min-width;
         Rectangle {
             x: 14px;
             width: 1px;
@@ -443,6 +442,7 @@ component SiteCommands inherits VerticalLayout {
                 live: root.site.state == SiteState.enabled;
                 name-width: root.name-width;
                 state-width: root.state-width;
+                end-width: root.end-width;
                 act(action) => {
                     root.act(action, proc.service);
                 }
@@ -462,6 +462,7 @@ component SiteCommands inherits VerticalLayout {
                 live: root.site.state == SiteState.enabled;
                 name-width: root.name-width;
                 state-width: root.state-width;
+                end-width: root.end-width;
                 run => {
                     root.run-schedule(sched.index);
                 }
@@ -499,6 +500,11 @@ export component Commands inherits VerticalLayout {
     // columns do not move when a site folds.
     property <length> name-width: Math.clamp(names.preferred-width, 40px, 180px) + 8px;
     property <length> state-width: Math.clamp(states.preferred-width, 40px, 200px) + 8px;
+    // The menu, or the Shared mark when a row has one.
+    property <length> end-width: Math.max(Theme.control-height, marks.preferred-width);
+    // A row with 120px of command: the indent, dot, name, state, command,
+    // Restart or Run now, log, switch and last column, with the gaps.
+    property <length> row-width: 54px + 8px + root.name-width + root.state-width + 120px + actions.preferred-width + 18px + Theme.control-height + 30px + root.end-width + 4px + 7 * 8px;
 
     padding: 12px;
     spacing: 8px;
@@ -583,11 +589,12 @@ export component Commands inherits VerticalLayout {
     Scroller {
         vertical-stretch: 1;
         content-height: rows.preferred-height;
-        // Every button stays reachable in a narrow window. Measured on the
-        // list: rows has a set width, which its min-width would echo.
-        content-width: list.min-width;
+        // Every button stays reachable in a narrow window.
+        content-width: root.row-width;
         rows := VerticalLayout {
-            width: parent.width;
+            // parent is the Flickable, as wide as the window shows: narrower
+            // rows would be centred on it.
+            width: Math.max(parent.width, root.row-width);
             alignment: start;
             // Measures the columns; never shown.
             Rectangle {
@@ -602,6 +609,29 @@ export component Commands inherits VerticalLayout {
                         for sched in site.schedules: Text {
                             text: Texts.sched-when(sched);
                             accessible-role: none;
+                        }
+                    }
+                }
+
+                // The labels of Restart and Run now; a Button adds 18px.
+                actions := VerticalLayout {
+                    Text {
+                        text: @tr("Restart");
+                        accessible-role: none;
+                    }
+                    Text {
+                        text: @tr("Run now");
+                        accessible-role: none;
+                    }
+                }
+
+                marks := VerticalLayout {
+                    for site in root.sites: VerticalLayout {
+                        for proc in site.processes: VerticalLayout {
+                            if proc.shared: SharedChip { }
+                        }
+                        for sched in site.schedules: VerticalLayout {
+                            if sched.shared: SharedChip { }
                         }
                     }
                 }
@@ -629,6 +659,7 @@ export component Commands inherits VerticalLayout {
                         first: index == root.first;
                         name-width: root.name-width;
                         state-width: root.state-width;
+                        end-width: root.end-width;
                         toggle(id) => {
                             root.toggle(id);
                         }
