@@ -112,6 +112,19 @@ enum Command {
     /// Put Ochre's `php` and `composer` in your Path, so terminals follow each project
     #[command(subcommand)]
     Shim(shim::ShimCommand),
+    /// Write the project's settings to .ochre.toml in its folder, to share them through its repository
+    Init {
+        project: String,
+        /// Replace a .ochre.toml that is already there
+        #[arg(long)]
+        force: bool,
+        /// Only print the file
+        #[arg(long)]
+        print: bool,
+        /// Print the agent's raw result as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Show which PHP or Composer `php` or `composer` runs in this folder, and why
     Which {
         #[arg(value_enum)]
@@ -289,6 +302,12 @@ async fn run(command: Command) -> Result<ExitCode, Failure> {
         Command::Composer(command) => slots::run(ochre_proto::Tool::Composer, command).await,
         Command::Shim(command) => shim::run(command).await,
         Command::Which { program, json } => shim::which(program, json).await,
+        Command::Init {
+            project,
+            force,
+            print,
+            json,
+        } => projects::init(project, force, print, json).await,
         Command::Service(command) => services::switch(command).await,
         Command::Project(command) => projects::run(command).await,
         Command::Hosts(command) => hosts::run(command).await,

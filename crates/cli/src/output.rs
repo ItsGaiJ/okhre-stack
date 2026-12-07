@@ -8,11 +8,11 @@ use ochre_core::connection::Detail;
 use ochre_core::database::DbClient;
 use ochre_core::hosts::exit;
 use ochre_proto::{
-    Available, Databases, DbChanged, ErrorBody, ErrorCode, HostsStatus, NginxSelected, PhpDefault,
-    PoolSettings, ProcessRecord, ProjectInfo, ProjectState, Rescanned, RestartPolicy,
-    ScheduleRecord, ScheduleStatus, ServiceState, ServiceStatus, ShimInfo, SlotInstalled, SlotList,
-    SlotRemoved, SlotRolledBack, SlotUpdated, TlsImported, TlsStatus, Tool, Warning, WarningCode,
-    XdebugSet,
+    Available, Databases, DbChanged, ErrorBody, ErrorCode, HostsStatus, Need, NeedKind,
+    NginxSelected, PhpDefault, PoolSettings, ProcessRecord, ProjectInfo, ProjectState, Rescanned,
+    RestartPolicy, ScheduleRecord, ScheduleStatus, ServiceState, ServiceStatus, SharedInfo,
+    ShimInfo, SlotInstalled, SlotList, SlotRemoved, SlotRolledBack, SlotUpdated, TlsImported,
+    TlsStatus, Tool, Warning, WarningCode, XdebugSet,
 };
 use serde_json::{Map, Value};
 
@@ -335,6 +335,11 @@ pub fn describe(error: &ErrorBody) -> String {
                 schedule_number(&param("index"))
             )
         }
+        ErrorCode::CommandsChanged => format!(
+            "the commands in the .ochre.toml of {} changed since you read them: read them again",
+            param("project")
+        ),
+        ErrorCode::FileExists => format!("{} is already there; --force replaces it", param("path")),
         ErrorCode::ScheduleRunning => format!(
             "schedule {} of {} is still running from its last start",
             schedule_number(&param("index")),
@@ -689,6 +694,10 @@ pub fn describe_warning(warning: &Warning) -> String {
             }
             _ => format!("{} exited", param("name")),
         },
+        WarningCode::CommandsNotApproved => format!(
+            "the commands in its .ochre.toml do not run until you approve them: ochre project approve {}",
+            param("project")
+        ),
         WarningCode::DataKept => format!(
             "its data stays in {}; add --delete-data to delete it",
             param("path")
@@ -879,7 +888,46 @@ pub fn project_details(info: &ProjectInfo) -> String {
             );
         }
         for process in &project.processes {
-            line(&format!("process {}", process.name), process.cmd.clone());
+            line(
+                &format!("process {}", process.name),
+                format!("own: {}", process.cmd),
+            );
+        }
+        for (index, schedule) in project.schedules.iter().enumerate() {
+            line(
+                &format!("schedule {}", index + 1),
+                format!("own: {} {}", schedule.cron, schedule.cmd),
+            );
+        }
+        if let Some(shared) = &info.shared {
+            line(".ochre.toml", shared.path.clone());
+            let state = |replaced: bool| {
+                if replaced {
+                    " (replaced by its own)"
+                } else if shared.approved {
+                    ""
+                } else {
+                    " (waiting for approval)"
+                }
+            };
+            for process in &shared.processes {
+                let replaced = shared.replaced.contains(&process.name);
+                line(
+                    &format!("process {}", process.name),
+                    format!("shared: {}{}", process.cmd, state(replaced)),
+                );
+            }
+            for schedule in &shared.schedules {
+                let state = if project.schedules.contains(schedule) {
+                    " (also its own)"
+                } else {
+                    state(false)
+                };
+                line(
+                    "schedule",
+                    format!("shared: {} {}{state}", schedule.cron, schedule.cmd),
+                );
+            }
         }
     }
     let mut out = table(&rows);
@@ -890,39 +938,135 @@ pub fn project_details(info: &ProjectInfo) -> String {
     if let Some(error) = &info.error {
         out.push_str(&format!("error: {}\n", describe(error)));
     }
+    if let Some(error) = info
+        .shared
+        .as_ref()
+        .and_then(|shared| shared.error.as_ref())
+    {
+        out.push_str(&format!(
+            "error: .ochre.toml: {}; nothing in it runs\n",
+            describe(error)
+        ));
+    }
     out.push_str(&warning_lines(&info.warnings));
     out
 }
 
-/// `ochre project process list`: each process with its state.
-pub fn process_list(id: &str, processes: &[ProcessRecord], status: &[ServiceStatus]) -> String {
-    if processes.is_empty() {
+/// What `ochre project add` says a folder's `.ochre.toml` asks for.
+pub fn needs(needs: &[Need]) -> String {
+    if needs.is_empty() {
+        return String::new();
+    }
+    let mut out = "Its .ochre.toml asks for what is not here yet; nothing is installed or turned on for you:\n".to_owned();
+    for need in needs {
+        let name = tool_name(need.tool);
+        let tool = tool_command(need.tool);
+        let line = match (need.kind, need.slot.as_deref()) {
+            (NeedKind::Install, Some(slot)) => {
+                format!("{name} {slot} is not installed: ochre {tool} install {slot}")
+            }
+            (NeedKind::Install, None) => format!("{name} is not installed: ochre {tool} install"),
+            (NeedKind::TurnOn, slot) => {
+                let service = match (need.tool, slot) {
+                    (Tool::Mysql | Tool::Redis, Some(slot)) => format!("{tool}-{slot}"),
+                    _ => tool.to_owned(),
+                };
+                format!(
+                    "{name}{} is off: ochre service on {service}",
+                    slot.map(|slot| format!(" {slot}")).unwrap_or_default()
+                )
+            }
+        };
+        out.push_str(&format!("  {line}\n"));
+    }
+    out
+}
+
+/// The commands of a `.ochre.toml`, as `approve` shows them before.
+pub fn shared_commands(shared: &SharedInfo) -> String {
+    let mut out = format!("Commands in {}:\n", shared.path);
+    for process in &shared.processes {
+        out.push_str(&format!("  process {}: {}", process.name, process.cmd));
+        if let Some(cwd) = &process.cwd {
+            out.push_str(&format!(" (in {cwd})"));
+        }
+        out.push('\n');
+        for (name, value) in &process.env {
+            out.push_str(&format!("    env {name}={value}\n"));
+        }
+    }
+    for schedule in &shared.schedules {
+        out.push_str(&format!("  schedule {}: {}\n", schedule.cron, schedule.cmd));
+    }
+    out
+}
+
+/// After `add`: the shared commands that wait for approval.
+pub fn shared_waiting(id: &str, shared: &SharedInfo) -> String {
+    if let Some(error) = &shared.error {
+        return format!("Its .ochre.toml is not used: {}\n", describe(error));
+    }
+    if shared.approved {
+        return String::new();
+    }
+    format!(
+        "{}They do not run until you approve them: ochre project approve {id}\n",
+        shared_commands(shared)
+    )
+}
+
+/// `ochre project process list`: each process with its state, its own and
+/// the `.ochre.toml`'s.
+pub fn process_list(
+    id: &str,
+    processes: &[ProcessRecord],
+    shared: Option<&SharedInfo>,
+    status: &[ServiceStatus],
+) -> String {
+    let shared_processes = shared
+        .map(|shared| shared.processes.as_slice())
+        .unwrap_or_default();
+    if processes.is_empty() && shared_processes.is_empty() {
         return format!(
             "{id} has no process. Add one with: ochre project process add {id} <name> --cmd \"...\"\n"
         );
     }
     let mut rows = vec![header(&[
         "NAME",
+        "FROM",
         "STATE",
         "AUTOSTART",
         "RESTART",
         "FOLDER",
         "COMMAND",
     ])];
-    for process in processes {
+    let from = |process: &ProcessRecord| -> (&str, bool) {
+        if processes.contains(process) {
+            return ("own", true);
+        }
+        match shared {
+            Some(shared) if shared.replaced.contains(&process.name) => ("shared, replaced", false),
+            Some(shared) if shared.approved => ("shared", true),
+            _ => ("shared, waiting", false),
+        }
+    };
+    for process in processes.iter().chain(shared_processes) {
+        let (from, runs) = from(process);
         let service = format!("{id}/{}", process.name);
         let state = match status.iter().find(|status| status.service == service) {
-            Some(status) => {
+            Some(status) if runs => {
                 let mut state = state_name(status.state).to_owned();
                 if let Some(code) = status.exit_code {
                     state.push_str(&format!(", exit {code}"));
                 }
                 state
             }
-            None => "stopped".to_owned(),
+            Some(_) | None if runs => "stopped".to_owned(),
+            _ => "-".to_owned(),
         };
         rows.push(vec![
             process.name.clone(),
+            from.to_owned(),
             state,
             if process.autostart { "yes" } else { "no" }.to_owned(),
             restart_name(process.restart).to_owned(),
@@ -933,16 +1077,18 @@ pub fn process_list(id: &str, processes: &[ProcessRecord], status: &[ServiceStat
     table(&rows)
 }
 
-/// `ochre project schedule list`: each schedule with its last run.
-pub fn schedule_list(id: &str, schedules: &[ScheduleRecord], status: &[ScheduleStatus]) -> String {
+/// `ochre project schedule list`: each schedule with its last run, its own
+/// then the approved ones of its `.ochre.toml` (`true`).
+pub fn schedule_list(id: &str, schedules: &[(&ScheduleRecord, ScheduleStatus, bool)]) -> String {
     if schedules.is_empty() {
         return format!(
             "{id} has no schedule. Add one with: ochre project schedule add {id} \"* * * * *\" --cmd \"...\"\n"
         );
     }
-    let mut rows = vec![header(&["N", "CRON", "LAST RUN", "EXIT", "COMMAND"])];
-    for (index, schedule) in schedules.iter().enumerate() {
-        let status = status.get(index).cloned().unwrap_or_default();
+    let mut rows = vec![header(&[
+        "N", "FROM", "CRON", "LAST RUN", "EXIT", "COMMAND",
+    ])];
+    for (index, (schedule, status, shared)) in schedules.iter().enumerate() {
         let last_run = status
             .last_run
             .as_deref()
@@ -954,6 +1100,7 @@ pub fn schedule_list(id: &str, schedules: &[ScheduleRecord], status: &[ScheduleS
         };
         rows.push(vec![
             (index + 1).to_string(),
+            if *shared { "shared" } else { "own" }.to_owned(),
             schedule.cron.clone(),
             last_run,
             exit,
@@ -1717,14 +1864,25 @@ mod tests {
             last_exit_code: None,
             running: true,
         };
-        let text = schedule_list("shop", &schedules, &[running]);
+        let rows = [
+            (&schedules[0], running, false),
+            (&schedules[1], ScheduleStatus::default(), true),
+        ];
+        let text = schedule_list("shop", &rows);
         let lines: Vec<&str> = text.lines().collect();
-        assert!(lines[0].starts_with("N  CRON"));
+        assert!(lines[0].starts_with("N  FROM    CRON"), "{text}");
         assert!(
-            lines[1].starts_with("1  * * * * *   not a time  running  php artisan schedule:run")
+            lines[1].starts_with(
+                "1  own     * * * * *   not a time  running  php artisan schedule:run"
+            ),
+            "{text}"
         );
-        assert!(lines[2].starts_with("2  30 2 * * 0  -           -        php artisan backup:run"));
-        assert!(schedule_list("shop", &[], &[]).starts_with("shop has no schedule."));
+        assert!(
+            lines[2]
+                .starts_with("2  shared  30 2 * * 0  -           -        php artisan backup:run"),
+            "{text}"
+        );
+        assert!(schedule_list("shop", &[]).starts_with("shop has no schedule."));
 
         let error = ErrorBody::new(ErrorCode::ScheduleNotFound)
             .with("project", "shop")

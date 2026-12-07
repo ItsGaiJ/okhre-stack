@@ -64,6 +64,10 @@ pub enum AgentError {
     ScheduleNotFound { project: String, index: usize },
     #[error("schedule_running: {project} {index}")]
     ScheduleRunning { project: String, index: usize },
+    #[error("commands_changed: {project}")]
+    CommandsChanged { project: String },
+    #[error("file_exists: {path}")]
+    FileExists { path: String },
     #[error("mkcert_not_found: searched {searched:?}")]
     MkcertNotFound { searched: Vec<String> },
     #[error("ca_in_use: {projects:?}")]
@@ -187,6 +191,12 @@ impl AgentError {
                 ErrorBody::new(ErrorCode::ScheduleRunning)
                     .with("project", project.as_str())
                     .with("index", *index)
+            }
+            AgentError::CommandsChanged { project } => {
+                ErrorBody::new(ErrorCode::CommandsChanged).with("project", project.as_str())
+            }
+            AgentError::FileExists { path } => {
+                ErrorBody::new(ErrorCode::FileExists).with("path", path.as_str())
             }
             AgentError::InvalidParams { reason } => {
                 ErrorBody::new(ErrorCode::InvalidParams).with("reason", *reason)

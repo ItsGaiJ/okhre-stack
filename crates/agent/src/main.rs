@@ -132,7 +132,7 @@ async fn run(layout: Layout) -> anyhow::Result<()> {
     let rescanned = installer::rescan(&layout, spawner, &store).await;
 
     let entries = projects::load(&layout).await?;
-    let valid = projects::valid_projects(&entries);
+    let valid = projects::running_projects(&entries);
     let desired = Desired::new(&layout, &config, &store.snapshot(), &valid);
     setup::prepare(&layout, &desired.pools)?;
     let preflight = Preflight::default();

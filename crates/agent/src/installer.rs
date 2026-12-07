@@ -93,7 +93,7 @@ fn core_tool(tool: proto::Tool) -> Tool {
     }
 }
 
-fn wire_tool(tool: Tool) -> proto::Tool {
+pub(crate) fn wire_tool(tool: Tool) -> proto::Tool {
     match tool {
         Tool::Php => proto::Tool::Php,
         Tool::Nginx => proto::Tool::Nginx,

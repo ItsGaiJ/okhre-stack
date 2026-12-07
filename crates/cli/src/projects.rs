@@ -7,8 +7,9 @@ use std::process::ExitCode;
 
 use clap::{Subcommand, ValueEnum};
 use ochre_proto::{
-    Call, PathParams, ProcessRecord, ProjectId, ProjectInfo, ProjectRecord, ProjectUpdate,
-    RestartPolicy, ScheduleRecord, ScheduleRun, ServiceStatus, SlotList, Tool, ToolParams,
+    Call, InitResult, PathParams, ProcessRecord, ProjectApprove, ProjectId, ProjectInfo,
+    ProjectInit, ProjectUpdate, RestartPolicy, ScheduleRecord, ScheduleRun, ScheduleStatus,
+    ServiceStatus, SharedInfo, SlotList, Suggestion, Tool, ToolParams,
 };
 use serde_json::Value;
 
@@ -71,6 +72,8 @@ pub enum ProjectCommand {
     Eject { id: String },
     /// Go back to the preset's nginx config
     Uneject { id: String },
+    /// Let the commands in the project folder's .ochre.toml run, as they are now
+    Approve { id: String },
     /// Open the project in the default browser
     Open { id: String },
     /// A project's processes: a queue worker, `npm run dev`…
@@ -185,7 +188,8 @@ pub async fn run(command: ProjectCommand) -> Result<ExitCode, Failure> {
             let call = Call::ProjectSuggest(PathParams {
                 path: path.to_string_lossy().into_owned(),
             });
-            let mut record: ProjectRecord = parse(client.call(call).await?)?;
+            let suggestion: Suggestion = parse(client.call(call).await?)?;
+            let mut record = suggestion.project;
             if let Some(id) = id {
                 if domains.is_empty() {
                     record.domains = vec![format!("{id}.test")];
@@ -225,12 +229,18 @@ pub async fn run(command: ProjectCommand) -> Result<ExitCode, Failure> {
             if no_tls {
                 record.tls = false;
             }
+            if !json {
+                print!("{}", output::needs(&suggestion.needs));
+            }
             let value = client.call(Call::ProjectAdd(record)).await?;
             if json {
                 print_json(&value);
             } else {
                 let info: ProjectInfo = parse(value)?;
                 print!("{}", output::project_added(&info));
+                if let Some(shared) = &info.shared {
+                    print!("{}", output::shared_waiting(&info.id, shared));
+                }
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -285,6 +295,25 @@ pub async fn run(command: ProjectCommand) -> Result<ExitCode, Failure> {
             println!("{} uses its preset again.", info.id);
             Ok(ExitCode::SUCCESS)
         }
+        ProjectCommand::Approve { id } => {
+            let info = find(&id).await?;
+            let shared = shared_of(&info)?;
+            if let Some(error) = &shared.error {
+                return Err(Failure::Agent(error.clone()));
+            }
+            let Some(hash) = shared.hash.clone() else {
+                println!("{} has no command to approve.", shared.path);
+                return Ok(ExitCode::SUCCESS);
+            };
+            if shared.approved {
+                println!("The commands of {} are approved already.", shared.path);
+                return Ok(ExitCode::SUCCESS);
+            }
+            print!("{}", output::shared_commands(shared));
+            change(Call::ProjectApprove(ProjectApprove { id, hash })).await?;
+            println!("Approved. They run until {} changes them.", shared.path);
+            Ok(ExitCode::SUCCESS)
+        }
         ProjectCommand::Open { id } => {
             let info = find(&id).await?;
             let Some(url) = info.urls.first() else {
@@ -308,10 +337,76 @@ pub async fn run(command: ProjectCommand) -> Result<ExitCode, Failure> {
     }
 }
 
+/// `ochre init <project>`: writes the project's `.ochre.toml`, or only
+/// prints it.
+pub async fn init(id: String, force: bool, print: bool, json: bool) -> Result<ExitCode, Failure> {
+    let call = Call::ProjectInit(ProjectInit {
+        id,
+        write: !print,
+        force,
+    });
+    let value = client::connect().await?.call(call).await?;
+    if json {
+        print_json(&value);
+        return Ok(ExitCode::SUCCESS);
+    }
+    let result: InitResult = parse(value)?;
+    print!("{}", result.text);
+    println!();
+    for name in &result.left_out_env {
+        println!("The env of {name} is left out: it never goes into .ochre.toml.");
+    }
+    if result.written {
+        println!("Written to {}. Commit it with the project.", result.path);
+    } else if result.exists {
+        println!(
+            "{} is already there; --force replaces it with the above.",
+            result.path
+        );
+    } else {
+        println!(
+            "Not written: run it again without --print to write {}.",
+            result.path
+        );
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn shared_of(info: &ProjectInfo) -> Result<&SharedInfo, Failure> {
+    info.shared.as_ref().ok_or_else(|| {
+        Failure::Local(format!(
+            "{} has no .ochre.toml in its folder; `ochre init {0}` writes one",
+            info.id
+        ))
+    })
+}
+
+/// The schedules a project runs: its own, then the approved shared ones it
+/// does not have, numbered on from its own as the agent does.
+struct Schedules {
+    own: Vec<ScheduleRecord>,
+    status: Vec<ScheduleStatus>,
+    shared: Vec<(ScheduleRecord, ScheduleStatus)>,
+}
+
+impl Schedules {
+    fn count(&self) -> usize {
+        self.own.len() + self.shared.len()
+    }
+
+    fn get(&self, index: usize) -> Option<&ScheduleRecord> {
+        self.own
+            .get(index)
+            .or_else(|| self.shared.get(index - self.own.len()).map(|(s, _)| s))
+    }
+}
+
 async fn schedule(command: ScheduleCommand) -> Result<ExitCode, Failure> {
     match command {
         ScheduleCommand::Add { project, cron, cmd } => {
-            let (mut schedules, _) = schedules_of(&project).await?;
+            let Schedules {
+                own: mut schedules, ..
+            } = schedules_of(&project).await?;
             schedules.push(ScheduleRecord { cron, cmd });
             let n = schedules.len();
             set_schedules(&project, schedules).await?;
@@ -321,8 +416,14 @@ async fn schedule(command: ScheduleCommand) -> Result<ExitCode, Failure> {
             Ok(ExitCode::SUCCESS)
         }
         ScheduleCommand::Remove { project, n } => {
-            let (mut schedules, _) = schedules_of(&project).await?;
-            let index = schedule_index(&project, n, schedules.len())?;
+            let all = schedules_of(&project).await?;
+            let index = schedule_index(&project, n, all.count())?;
+            if index >= all.own.len() {
+                return Err(Failure::Local(format!(
+                    "schedule {n} comes from the project's .ochre.toml: change it there"
+                )));
+            }
+            let mut schedules = all.own;
             let removed = schedules.remove(index);
             set_schedules(&project, schedules).await?;
             println!(
@@ -332,22 +433,33 @@ async fn schedule(command: ScheduleCommand) -> Result<ExitCode, Failure> {
             Ok(ExitCode::SUCCESS)
         }
         ScheduleCommand::List { project, json } => {
-            let (schedules, status) = schedules_of(&project).await?;
-            if json {
-                let rows: Vec<Value> = schedules
+            let all = schedules_of(&project).await?;
+            let own = all.own.iter().zip(
+                all.status
                     .iter()
-                    .zip(
-                        status
-                            .iter()
-                            .cloned()
-                            .chain(std::iter::repeat_with(Default::default)),
-                    )
-                    .map(|(schedule, status)| {
+                    .cloned()
+                    .chain(std::iter::repeat_with(Default::default)),
+            );
+            let rows: Vec<(&ScheduleRecord, ScheduleStatus, bool)> = own
+                .map(|(schedule, status)| (schedule, status, false))
+                .chain(
+                    all.shared
+                        .iter()
+                        .map(|(schedule, status)| (schedule, status.clone(), true)),
+                )
+                .collect();
+            if json {
+                let rows: Vec<Value> = rows
+                    .iter()
+                    .map(|(schedule, status, shared)| {
                         let mut row = serde_json::to_value(schedule).unwrap_or(Value::Null);
                         if let (Value::Object(row), Ok(Value::Object(status))) =
                             (&mut row, serde_json::to_value(status))
                         {
                             row.extend(status);
+                            if *shared {
+                                row.insert("shared".to_owned(), Value::Bool(true));
+                            }
                         }
                         row
                     })
@@ -355,12 +467,12 @@ async fn schedule(command: ScheduleCommand) -> Result<ExitCode, Failure> {
                 print_json(&Value::Array(rows));
                 return Ok(ExitCode::SUCCESS);
             }
-            print!("{}", output::schedule_list(&project, &schedules, &status));
+            print!("{}", output::schedule_list(&project, &rows));
             Ok(ExitCode::SUCCESS)
         }
         ScheduleCommand::Run { project, n } => {
-            let (schedules, _) = schedules_of(&project).await?;
-            let index = schedule_index(&project, n, schedules.len())?;
+            let all = schedules_of(&project).await?;
+            let index = schedule_index(&project, n, all.count())?;
             change(Call::ScheduleRun(ScheduleRun {
                 project: project.clone(),
                 index,
@@ -368,7 +480,7 @@ async fn schedule(command: ScheduleCommand) -> Result<ExitCode, Failure> {
             .await?;
             println!(
                 "Started schedule {n} of {project}: {}. Its output: ochre logs {project}/schedule",
-                schedules[index].cmd
+                all.get(index).map(|s| s.cmd.as_str()).unwrap_or_default()
             );
             Ok(ExitCode::SUCCESS)
         }
@@ -387,17 +499,41 @@ fn schedule_index(project: &str, n: usize, count: usize) -> Result<usize, Failur
     }))
 }
 
-async fn schedules_of(
-    id: &str,
-) -> Result<(Vec<ScheduleRecord>, Vec<ochre_proto::ScheduleStatus>), Failure> {
+async fn schedules_of(id: &str) -> Result<Schedules, Failure> {
     let info = find(id).await?;
-    match info.project {
-        Some(project) => Ok((project.schedules, info.schedules)),
-        None => Err(info.error.map_or_else(
+    let Some(project) = info.project else {
+        return Err(info.error.map_or_else(
             || Failure::Local(format!("{id} cannot be read")),
             Failure::Agent,
-        )),
-    }
+        ));
+    };
+    let shared = match info.shared {
+        Some(shared) if shared.approved && shared.error.is_none() => shared
+            .schedules
+            .into_iter()
+            .zip(
+                shared
+                    .schedule_status
+                    .into_iter()
+                    .chain(std::iter::repeat_with(Default::default)),
+            )
+            .filter(|(schedule, _)| !project.schedules.contains(schedule))
+            .fold(
+                Vec::new(),
+                |mut list: Vec<(ScheduleRecord, ScheduleStatus)>, row| {
+                    if !list.iter().any(|(schedule, _)| *schedule == row.0) {
+                        list.push(row);
+                    }
+                    list
+                },
+            ),
+        _ => Vec::new(),
+    };
+    Ok(Schedules {
+        own: project.schedules,
+        status: info.schedules,
+        shared,
+    })
 }
 
 async fn set_schedules(id: &str, schedules: Vec<ScheduleRecord>) -> Result<ProjectInfo, Failure> {
@@ -445,9 +581,19 @@ async fn process(command: ProcessCommand) -> Result<ExitCode, Failure> {
             Ok(ExitCode::SUCCESS)
         }
         ProcessCommand::Remove { project, name } => {
+            let info = find(&project).await?;
             let mut processes = processes_of(&project).await?;
             let before = processes.len();
             processes.retain(|p| p.name != name);
+            let shared = info
+                .shared
+                .as_ref()
+                .is_some_and(|shared| shared.processes.iter().any(|p| p.name == name));
+            if processes.len() == before && shared {
+                return Err(Failure::Local(format!(
+                    "{project}/{name} comes from the project's .ochre.toml: change it there"
+                )));
+            }
             if processes.len() == before {
                 return Err(Failure::Agent(
                     ochre_proto::ErrorBody::new(ochre_proto::ErrorCode::ServiceNotFound)
@@ -459,6 +605,7 @@ async fn process(command: ProcessCommand) -> Result<ExitCode, Failure> {
             Ok(ExitCode::SUCCESS)
         }
         ProcessCommand::List { project, json } => {
+            let info = find(&project).await?;
             let processes = processes_of(&project).await?;
             if json {
                 print_json(&serde_json::to_value(&processes).unwrap_or(Value::Null));
@@ -466,7 +613,10 @@ async fn process(command: ProcessCommand) -> Result<ExitCode, Failure> {
             }
             let value = client::connect().await?.call(Call::StatusList).await?;
             let status: Vec<ServiceStatus> = parse(value)?;
-            print!("{}", output::process_list(&project, &processes, &status));
+            print!(
+                "{}",
+                output::process_list(&project, &processes, info.shared.as_ref(), &status)
+            );
             Ok(ExitCode::SUCCESS)
         }
     }

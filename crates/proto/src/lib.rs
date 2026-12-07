@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 /// Bumped by any breaking change to a message.
-pub const PROTOCOL_VERSION: u32 = 6;
+pub const PROTOCOL_VERSION: u32 = 7;
 
 /// `\\.\pipe\ochre-agent-<SID>`: one agent per Windows user, so two users on
 /// one PC neither clash nor see each other's pipe.
@@ -53,6 +53,8 @@ pub enum Call {
     ProjectDisable(ProjectId),
     ProjectEject(ProjectId),
     ProjectUneject(ProjectId),
+    ProjectApprove(ProjectApprove),
+    ProjectInit(ProjectInit),
     HostsStatus,
     TlsStatus,
     TlsImportMkcert(ImportMkcert),
@@ -286,11 +288,45 @@ pub struct PhpSetDefault {
     pub slot: Option<String>,
 }
 
+/// `project.approve`: lets the project's `.ochre.toml` commands run, as
+/// long as they still have this hash (what the user read).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectApprove {
+    pub id: String,
+    pub hash: String,
+}
+
+/// `project.init`: the `.ochre.toml` the project would share; with `write`,
+/// also written into its folder (an existing one only with `force`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectInit {
+    pub id: String,
+    #[serde(default)]
+    pub write: bool,
+    #[serde(default)]
+    pub force: bool,
+}
+
+/// The result of `project.init`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InitResult {
+    /// The `.ochre.toml` in the project's folder.
+    pub path: String,
+    pub text: String,
+    /// The file was there before this call.
+    pub exists: bool,
+    pub written: bool,
+    /// Processes whose `env` was left out: it never goes into the file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out_env: Vec<String>,
+}
+
 /// `schedule.run`: runs a project's schedule now, due or not.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScheduleRun {
     pub project: String,
-    /// From 0, in file order.
+    /// From 0: the project's own schedules in file order, then the shared
+    /// ones it runs ([`SharedInfo::schedules`] not already its own).
     pub index: usize,
 }
 
@@ -536,6 +572,69 @@ pub struct ProjectInfo {
     /// One per schedule of `project`, in the same order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub schedules: Vec<ScheduleStatus>,
+    /// The project folder's `.ochre.toml`, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared: Option<SharedInfo>,
+}
+
+/// A project folder's `.ochre.toml`: its commands, which run only while
+/// approved as they are.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedInfo {
+    pub path: String,
+    /// Why the file cannot be used; nothing from it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<ErrorBody>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub processes: Vec<ProcessRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub schedules: Vec<ScheduleRecord>,
+    /// One per entry of `schedules`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub schedule_status: Vec<ScheduleStatus>,
+    /// Shared processes the project's own of the same name replace.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replaced: Vec<String>,
+    /// What `project.approve` takes; None without commands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hash: Option<String>,
+    /// The commands run. True when there are none.
+    #[serde(default)]
+    pub approved: bool,
+}
+
+/// The result of `project.suggest`: the project's fields, filled from the
+/// folder's `.ochre.toml` when it has one, what that file asks for that is
+/// not there yet, and its commands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Suggestion {
+    #[serde(flatten)]
+    pub project: ProjectRecord,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<Need>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared: Option<SharedInfo>,
+}
+
+/// Something a `.ochre.toml` asks for. Nothing is installed or turned on
+/// until the user does it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Need {
+    pub tool: Tool,
+    /// The version asked for; for a service asked for without one, the
+    /// installed version to turn on, or None (the newest) to install.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<String>,
+    pub kind: NeedKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NeedKind {
+    /// Install it (`slot.install`).
+    Install,
+    /// Installed and off: turn it on (`service.set_run`).
+    TurnOn,
 }
 
 impl Call {
@@ -577,6 +676,8 @@ impl Call {
             Call::DbCreate(_) => "db.create",
             Call::DbDrop(_) => "db.drop",
             Call::ScheduleRun(_) => "schedule.run",
+            Call::ProjectApprove(_) => "project.approve",
+            Call::ProjectInit(_) => "project.init",
             Call::ShimStatus => "shim.status",
             Call::ShimSet(_) => "shim.set",
             Call::PhpSetDefault(_) => "php.set_default",
@@ -612,6 +713,8 @@ impl Call {
             Call::DbList(p) => serde_json::to_value(p),
             Call::DbCreate(p) | Call::DbDrop(p) => serde_json::to_value(p),
             Call::ScheduleRun(p) => serde_json::to_value(p),
+            Call::ProjectApprove(p) => serde_json::to_value(p),
+            Call::ProjectInit(p) => serde_json::to_value(p),
             Call::ShimSet(p) => serde_json::to_value(p),
             Call::PhpSetDefault(p) => serde_json::to_value(p),
             Call::StatusList
@@ -673,6 +776,8 @@ impl Call {
             "db.create" => Call::DbCreate(typed(params)?),
             "db.drop" => Call::DbDrop(typed(params)?),
             "schedule.run" => Call::ScheduleRun(typed(params)?),
+            "project.approve" => Call::ProjectApprove(typed(params)?),
+            "project.init" => Call::ProjectInit(typed(params)?),
             "shim.status" => Call::ShimStatus,
             "shim.set" => Call::ShimSet(typed(params)?),
             "php.set_default" => Call::PhpSetDefault(typed(params)?),
@@ -932,6 +1037,9 @@ pub enum WarningCode {
     /// `slot`, `until`: a Composer line that only gets critical security
     /// fixes.
     ComposerSecurityOnly,
+    /// `project`: the commands in the project's `.ochre.toml` wait for
+    /// `project.approve`; only the project's own run.
+    CommandsNotApproved,
     /// A code from a newer agent.
     #[serde(other)]
     Unknown,
@@ -1334,6 +1442,11 @@ pub enum ErrorCode {
     ScheduleNotFound,
     /// `project`, `index`: its last run has not ended.
     ScheduleRunning,
+    /// `project`: its `.ochre.toml` commands are no longer those the
+    /// approval was for; read them again.
+    CommandsChanged,
+    /// `path`: the file is there; `force` replaces it.
+    FileExists,
     InternalError,
     /// A code from a newer agent.
     #[serde(other)]
@@ -1805,6 +1918,8 @@ mod tests {
             (ErrorCode::XdebugNotAvailable, "xdebug_not_available"),
             (ErrorCode::ScheduleNotFound, "schedule_not_found"),
             (ErrorCode::ScheduleRunning, "schedule_running"),
+            (ErrorCode::CommandsChanged, "commands_changed"),
+            (ErrorCode::FileExists, "file_exists"),
             (ErrorCode::InternalError, "internal_error"),
         ];
         for (code, name) in codes {
@@ -2021,6 +2136,36 @@ mod tests {
             }),
             r#"{"id":7,"method":"schedule.run","params":{"project":"shop","index":1}}"#,
         );
+        round_trip(
+            Call::ProjectApprove(ProjectApprove {
+                id: "shop".into(),
+                hash: "sha256:ab".into(),
+            }),
+            r#"{"id":7,"method":"project.approve","params":{"id":"shop","hash":"sha256:ab"}}"#,
+        );
+        round_trip(
+            Call::ProjectInit(ProjectInit {
+                id: "shop".into(),
+                write: true,
+                force: false,
+            }),
+            r#"{"id":7,"method":"project.init","params":{"id":"shop","write":true,"force":false}}"#,
+        );
+        let suggestion: Suggestion = serde_json::from_value(json!({
+            "id": "shop", "path": "E:/shop", "preset": "laravel", "php": "8.4",
+            "needs": [{"tool": "php", "slot": "8.4", "kind": "install"},
+                      {"tool": "redis", "kind": "install"}],
+            "shared": {"path": "E:/shop/.ochre.toml", "hash": "sha256:ab",
+                       "processes": [{"name": "queue", "cmd": "php artisan queue:work"}]}
+        }))
+        .unwrap();
+        assert_eq!(suggestion.project.php.as_deref(), Some("8.4"));
+        assert_eq!(suggestion.needs[1].kind, NeedKind::Install);
+        assert!(!suggestion.shared.as_ref().unwrap().approved);
+        // An older client reads the project fields alone.
+        let record: ProjectRecord =
+            serde_json::from_value(serde_json::to_value(&suggestion).unwrap()).unwrap();
+        assert_eq!(record, suggestion.project);
         round_trip(
             Call::ShimStatus,
             r#"{"id":7,"method":"shim.status","params":{}}"#,

@@ -270,6 +270,7 @@ mod tests {
             error: None,
             warnings: Vec::new(),
             schedules: Vec::new(),
+            shared: None,
         }
     }
 

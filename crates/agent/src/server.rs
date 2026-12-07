@@ -287,6 +287,10 @@ impl Api {
                 serde_json::to_value(self.projects.suggest(&params.path).await?)
             }
             Call::ProjectAdd(record) => serde_json::to_value(self.projects.add(record).await?),
+            Call::ProjectApprove(params) => {
+                serde_json::to_value(self.projects.approve(&params.id, &params.hash).await?)
+            }
+            Call::ProjectInit(params) => serde_json::to_value(self.projects.init(params).await?),
             Call::ProjectUpdate(update) => {
                 serde_json::to_value(self.projects.update(update).await?)
             }

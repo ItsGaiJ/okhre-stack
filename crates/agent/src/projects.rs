@@ -13,6 +13,7 @@ use anyhow::Context;
 use ochre_core::config::ConfigError;
 use ochre_core::layout::Layout;
 use ochre_core::nginx::{Ports, Snippets, UserPreset};
+use ochre_core::ochre_toml::{self, ServiceNeed, Shared};
 use ochre_core::process::{ProcessDef, Restart, ScheduleDef};
 use ochre_core::project::{
     self, BUILT_IN_PRESETS, Checks, DomainWarning, DomainWarningKind, Fields, PathReason, Project,
@@ -21,13 +22,14 @@ use ochre_core::project::{
 use ochre_core::slots::{SlotError, SlotKey, Slots, Tool};
 use ochre_core::version::Slot;
 use ochre_proto::{
-    ErrorBody, Event, ProcessRecord, ProjectInfo, ProjectRecord, ProjectState, ProjectUpdate,
-    RestartPolicy, ScheduleRecord, Warning, WarningCode,
+    ErrorBody, Event, InitResult, Need, NeedKind, ProcessRecord, ProjectInfo, ProjectInit,
+    ProjectRecord, ProjectState, ProjectUpdate, RestartPolicy, ScheduleRecord, SharedInfo,
+    Suggestion, Warning, WarningCode,
 };
 use tokio::sync::Mutex;
 
 use crate::error::{AgentError, error_body};
-use crate::installer::SlotStore;
+use crate::installer::{SlotStore, wire_tool};
 use crate::schedules::Scheduler;
 use crate::supervisor::Supervisor;
 use crate::tls::Certs;
@@ -42,6 +44,90 @@ pub struct Entry {
     /// The file as read or last written; None when it could not be read.
     text: Option<String>,
     outcome: Result<Validated, ErrorBody>,
+    /// The project folder's `.ochre.toml`, read with the project file.
+    shared: Option<SharedFile>,
+    /// The project file's `approved`.
+    approved: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct SharedFile {
+    path: String,
+    /// The settings and the hash of their commands.
+    outcome: Result<(Shared, String), ErrorBody>,
+}
+
+impl Entry {
+    fn new(id: String, text: Option<String>, outcome: Result<Validated, ErrorBody>) -> Self {
+        let shared = outcome
+            .as_ref()
+            .ok()
+            .and_then(|(project, _)| read_shared(&project.path));
+        let approved = text.as_deref().and_then(project::approved);
+        Entry {
+            id,
+            text,
+            outcome,
+            shared,
+            approved,
+        }
+    }
+
+    /// The `.ochre.toml` commands, when the user approved them as they are.
+    fn approved_shared(&self) -> Option<&Shared> {
+        let (shared, hash) = self.shared.as_ref()?.outcome.as_ref().ok()?;
+        (shared.has_commands() && self.approved.as_ref() == Some(hash)).then_some(shared)
+    }
+
+    /// The project as it runs: with the approved shared commands.
+    fn running(&self) -> Option<Project> {
+        let (project, _) = self.outcome.as_ref().ok()?;
+        Some(match self.approved_shared() {
+            Some(shared) => ochre_toml::merged(project, shared),
+            None => project.clone(),
+        })
+    }
+
+    /// `commands_not_approved` while the shared commands wait.
+    fn not_approved(&self) -> Option<Warning> {
+        let (shared, hash) = self.shared.as_ref()?.outcome.as_ref().ok()?;
+        (shared.has_commands() && self.approved.as_ref() != Some(hash)).then(|| {
+            Warning::new(WarningCode::CommandsNotApproved).with("project", self.id.as_str())
+        })
+    }
+}
+
+/// The valid projects as the supervisor runs them.
+pub fn running_projects(entries: &[Entry]) -> Vec<Project> {
+    entries.iter().filter_map(Entry::running).collect()
+}
+
+/// `<folder>/.ochre.toml`.
+fn shared_path(folder: &str) -> String {
+    format!("{}/{}", folder.trim_end_matches('/'), ochre_toml::FILE)
+}
+
+/// The folder's `.ochre.toml`; None when it has none.
+fn read_shared(folder: &str) -> Option<SharedFile> {
+    let path = shared_path(folder);
+    let outcome = match std::fs::read_to_string(&path) {
+        Ok(text) => ochre_toml::parse(&text)
+            .map(|shared| {
+                let hash = shared.hash();
+                (shared, hash)
+            })
+            .map_err(|error| project_body(&path, error)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(err) => Err(AgentError::ConfigInvalid {
+            file: path.clone(),
+            problem: ConfigError::unreadable(&err),
+        }
+        .body()),
+    };
+    if let Err(error) = &outcome {
+        tracing::warn!(file = %path, code = ?error.code, params = ?error.params, "shared settings skipped");
+    }
+    Some(SharedFile { path, outcome })
 }
 
 /// The valid projects, enabled or not.
@@ -104,7 +190,7 @@ pub async fn load(layout: &Layout) -> anyhow::Result<Vec<Entry>> {
         if let Err(error) = &outcome {
             tracing::warn!(project = %id, code = ?error.code, params = ?error.params, "project skipped");
         }
-        entries.push(Entry { id, text, outcome });
+        entries.push(Entry::new(id, text, outcome));
     }
 
     for index in 0..entries.len() {
@@ -249,7 +335,7 @@ impl Projects {
             .collect()
     }
 
-    pub async fn suggest(&self, path: &str) -> anyhow::Result<ProjectRecord> {
+    pub async fn suggest(&self, path: &str) -> anyhow::Result<Suggestion> {
         let entries = self.entries.lock().await;
         let folder = Path::new(path);
         if !folder.is_dir() {
@@ -271,14 +357,188 @@ impl Projects {
             })
         });
         let taken: Vec<&str> = entries.iter().map(|entry| entry.id.as_str()).collect();
-        let suggestion = project::suggest(
-            path,
-            &exists,
-            has_php_files,
-            highest_php(&self.store.snapshot()),
-            &taken,
-        );
-        Ok(record_from_fields(suggestion.id, suggestion.fields))
+        let newest_php = highest_php(&self.store.snapshot());
+        let suggestion = project::suggest(path, &exists, has_php_files, newest_php, &taken);
+        let mut fields = suggestion.fields;
+        let file = read_shared(&fields.path);
+        let mut needs = Vec::new();
+        if let Some(SharedFile {
+            outcome: Ok((shared, _)),
+            ..
+        }) = &file
+        {
+            if let Some(preset) = &shared.preset
+                && *preset != fields.preset
+                && with_checks(&self.layout, |checks| (checks.preset_exists)(preset))
+            {
+                fields.preset = preset.clone();
+                fields.docroot = Some(project::default_docroot(preset).to_owned());
+            }
+            if let Some(docroot) = &shared.docroot {
+                fields.docroot = Some(docroot.clone());
+            }
+            fields.php = if project::php_allowed(&fields.preset) {
+                shared
+                    .php
+                    .or(newest_php)
+                    .map(|slot| slot.to_string())
+                    .or(fields.php)
+            } else {
+                None
+            };
+            // A suggestion: another project's domain is left to it.
+            if let Some(domain) = &shared.domain
+                && !valid_projects(&entries)
+                    .iter()
+                    .any(|other| other.domains.contains(domain))
+            {
+                fields.domains = vec![domain.clone()];
+            }
+            needs = self.needs(shared).await;
+        }
+        Ok(Suggestion {
+            project: record_from_fields(suggestion.id, fields),
+            needs,
+            shared: file.as_ref().map(|file| shared_info(file, None, None)),
+        })
+    }
+
+    /// What a `.ochre.toml` asks for that is not installed or not on.
+    async fn needs(&self, shared: &Shared) -> Vec<Need> {
+        let slots = self.store.snapshot();
+        let config = self.supervisor.config().await;
+        let need = |tool: Tool, slot: Option<Slot>, kind| Need {
+            tool: wire_tool(tool),
+            slot: slot.map(|slot| slot.to_string()),
+            kind,
+        };
+        let mut needs = Vec::new();
+        if let Some(php) = shared.php
+            && slots
+                .active_folder(SlotKey {
+                    tool: Tool::Php,
+                    slot: php,
+                })
+                .is_none()
+        {
+            needs.push(need(Tool::Php, Some(php), NeedKind::Install));
+        }
+        for service in &shared.services {
+            let tool = service.tool;
+            let installed: Vec<Slot> = slots.installed(tool).map(|(key, _)| key.slot).collect();
+            let runs = |slot: Slot| config.service(tool, slot).run;
+            match service.slot {
+                Some(slot) if !installed.contains(&slot) => {
+                    needs.push(need(tool, Some(slot), NeedKind::Install));
+                }
+                Some(slot) if !runs(slot) => needs.push(need(tool, Some(slot), NeedKind::TurnOn)),
+                Some(_) => {}
+                None => match installed.iter().max() {
+                    None => needs.push(need(tool, None, NeedKind::Install)),
+                    Some(_) if installed.iter().any(|slot| runs(*slot)) => {}
+                    Some(newest) => needs.push(need(tool, Some(*newest), NeedKind::TurnOn)),
+                },
+            }
+        }
+        needs
+    }
+
+    /// `project.approve`: lets the folder's `.ochre.toml` commands run, if
+    /// they are still those the user read.
+    pub async fn approve(&self, id: &str, hash: &str) -> anyhow::Result<ProjectInfo> {
+        let mut entries = self.entries.lock().await;
+        let (text, project) = find_valid(&entries, id)?;
+        let now = read_shared(&project.path).and_then(|file| file.outcome.ok());
+        if now.is_none_or(|(_, now)| now != hash) {
+            return Err(AgentError::CommandsChanged {
+                project: id.to_owned(),
+            }
+            .into());
+        }
+        let new_text = self.approved_text(id, &text, hash)?;
+        let warnings = warnings_of(&entries, id);
+        tracing::info!(project = %id, hash, "commands_approved");
+        self.commit(&mut entries, id, Some((new_text, project, warnings)))
+            .await
+    }
+
+    fn approved_text(&self, id: &str, text: &str, hash: &str) -> anyhow::Result<String> {
+        project::with_approved(text, hash).map_err(|problem| {
+            AgentError::ConfigInvalid {
+                file: self.layout.project_file(id).display().to_string(),
+                problem,
+            }
+            .into()
+        })
+    }
+
+    /// `project.init`: the `.ochre.toml` for the project as it runs, written
+    /// into its folder with `write`. The commands written are the user's
+    /// own, so they are approved as written.
+    pub async fn init(&self, params: ProjectInit) -> anyhow::Result<InitResult> {
+        let mut entries = self.entries.lock().await;
+        let id = params.id;
+        let (text, before) = find_valid(&entries, &id)?;
+        let project = entries
+            .iter()
+            .find(|entry| entry.id == id)
+            .and_then(Entry::running)
+            .unwrap_or_else(|| before.clone());
+        let init = ochre_toml::init(&project, &self.services_on().await);
+        let path = shared_path(&project.path);
+        let exists = Path::new(&path).exists();
+        let result = |written| InitResult {
+            path: path.clone(),
+            text: init.text.clone(),
+            exists,
+            written,
+            left_out_env: init.left_out_env.clone(),
+        };
+        if !params.write {
+            return Ok(result(false));
+        }
+        if exists && !params.force {
+            return Err(AgentError::FileExists { path }.into());
+        }
+        std::fs::write(&path, &init.text).with_context(|| format!("cannot write {path}"))?;
+        tracing::info!(project = %id, path, "ochre_toml_written");
+        match ochre_toml::parse(&init.text) {
+            Ok(shared) if shared.has_commands() => {
+                let new_text = self.approved_text(&id, &text, &shared.hash())?;
+                let warnings = warnings_of(&entries, &id);
+                self.commit(&mut entries, &id, Some((new_text, before, warnings)))
+                    .await?;
+            }
+            Ok(_) => {
+                let warnings = warnings_of(&entries, &id);
+                self.commit(&mut entries, &id, Some((text, before, warnings)))
+                    .await?;
+            }
+            Err(err) => {
+                tracing::warn!(project = %id, "the written .ochre.toml does not read back: {err}")
+            }
+        }
+        Ok(result(true))
+    }
+
+    /// The services switched on, as `.ochre.toml` names them: MySQL with
+    /// its version, as its data goes with it; the others by name.
+    async fn services_on(&self) -> Vec<ServiceNeed> {
+        let config = self.supervisor.config().await;
+        let slots = self.store.snapshot();
+        let mut services = Vec::new();
+        for tool in ochre_toml::SERVICES {
+            for (key, _) in slots.installed(tool) {
+                let need = ServiceNeed {
+                    tool,
+                    slot: (tool == Tool::Mysql).then_some(key.slot),
+                };
+                if config.service(tool, key.slot).run && !services.contains(&need) {
+                    services.push(need);
+                }
+            }
+        }
+        services
     }
 
     pub async fn add(&self, record: ProjectRecord) -> anyhow::Result<ProjectInfo> {
@@ -381,6 +641,11 @@ impl Projects {
     pub async fn run_schedule(&self, id: &str, index: usize) -> anyhow::Result<ProjectInfo> {
         let entries = self.entries.lock().await;
         let (_, project) = find_valid(&entries, id)?;
+        let project = entries
+            .iter()
+            .find(|entry| entry.id == id)
+            .and_then(Entry::running)
+            .unwrap_or(project);
         self.scheduler.run_now(&project, index).await?;
         let slots = self.store.snapshot();
         let view = self.view().await;
@@ -449,7 +714,7 @@ impl Projects {
         let mut entries = self.entries.lock().await;
         let loaded = load(&self.layout).await?;
         self.supervisor
-            .reload(config, valid_projects(&loaded))
+            .reload(config, running_projects(&loaded))
             .await?;
         let mut changed: Vec<String> = Vec::new();
         for entry in &loaded {
@@ -532,15 +797,17 @@ impl Projects {
     ) -> anyhow::Result<ProjectInfo> {
         let path = self.layout.project_file(id);
         let old = entries.iter().find(|entry| entry.id == id).cloned();
-        let next = next.map(|(text, project, warnings)| Entry {
-            id: id.to_owned(),
-            text: Some(text),
-            outcome: Ok((project, warnings)),
+        let next = next.map(|(text, project, warnings)| {
+            Entry::new(id.to_owned(), Some(text), Ok((project, warnings)))
         });
         write_entry(&path, next.as_ref())?;
         replace(entries, id, next.clone());
 
-        if let Err(err) = self.supervisor.set_projects(valid_projects(entries)).await {
+        if let Err(err) = self
+            .supervisor
+            .set_projects(running_projects(entries))
+            .await
+        {
             tracing::warn!(project = %id, code = ?error_body(&err).code, "change undone");
             // An unreadable file was never rewritten, so it needs no restoring.
             if old.as_ref().is_none_or(|old| old.text.is_some())
@@ -549,7 +816,11 @@ impl Projects {
                 tracing::error!("{restore:#}");
             }
             replace(entries, id, old);
-            if let Err(again) = self.supervisor.set_projects(valid_projects(entries)).await {
+            if let Err(again) = self
+                .supervisor
+                .set_projects(running_projects(entries))
+                .await
+            {
                 tracing::error!("{again:#}");
             }
             return Err(err);
@@ -588,6 +859,7 @@ fn removed_info(id: &str) -> ProjectInfo {
         error: None,
         warnings: Vec::new(),
         schedules: Vec::new(),
+        shared: None,
     }
 }
 
@@ -677,6 +949,7 @@ fn info(entry: &Entry, slots: &Slots, view: &View) -> ProjectInfo {
             error: Some(error.clone()),
             warnings: Vec::new(),
             schedules: Vec::new(),
+            shared: None,
         },
         Ok((project, warnings)) => {
             let blocked = view.blocked.get(&project.id);
@@ -709,10 +982,55 @@ fn info(entry: &Entry, slots: &Slots, view: &View) -> ProjectInfo {
                     .map(wire_warning)
                     .chain(hosts_warning(project, &view.in_hosts))
                     .chain(blocked.cloned())
+                    .chain(entry.not_approved())
                     .collect(),
                 schedules: view.scheduler.status(project),
+                shared: entry.shared.as_ref().map(|file| {
+                    shared_info(
+                        file,
+                        Some((project, &view.scheduler)),
+                        entry.approved.as_deref(),
+                    )
+                }),
             }
         }
+    }
+}
+
+/// A `.ochre.toml` as clients see it; with the project once it is added.
+fn shared_info(
+    file: &SharedFile,
+    project: Option<(&Project, &Arc<Scheduler>)>,
+    approved: Option<&str>,
+) -> SharedInfo {
+    let (shared, hash) = match &file.outcome {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            return SharedInfo {
+                path: file.path.clone(),
+                error: Some(error.clone()),
+                ..SharedInfo::default()
+            };
+        }
+    };
+    let commands = shared.has_commands();
+    SharedInfo {
+        path: file.path.clone(),
+        error: None,
+        processes: shared.processes.iter().map(process_record).collect(),
+        schedules: shared.schedules.iter().map(schedule_record).collect(),
+        schedule_status: project
+            .map(|(project, scheduler)| {
+                let mut lines = project.clone();
+                lines.schedules = shared.schedules.clone();
+                scheduler.status(&lines)
+            })
+            .unwrap_or_default(),
+        replaced: project
+            .map(|(project, _)| ochre_toml::replaced(project, shared))
+            .unwrap_or_default(),
+        hash: commands.then(|| hash.clone()),
+        approved: !commands || approved == Some(hash.as_str()),
     }
 }
 

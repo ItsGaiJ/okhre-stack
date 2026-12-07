@@ -2049,6 +2049,9 @@ pub fn warning_notice(warning: &Warning) -> NoticeView {
         ),
         WarningCode::DataKept => (code_name(warning.code), param("path"), String::new()),
         WarningCode::ProcessExited => (code_name(warning.code), param("name"), param("exit_code")),
+        WarningCode::CommandsNotApproved => {
+            (code_name(warning.code), param("project"), String::new())
+        }
         WarningCode::Unknown => ("agent_unknown".to_owned(), String::new(), String::new()),
     };
     NoticeView::new(&code, &first, &second)
@@ -2169,6 +2172,8 @@ pub fn agent_notice(body: &ErrorBody) -> NoticeView {
         ErrorCode::DbExists | ErrorCode::DbNotFound | ErrorCode::DbNameInvalid => {
             (param("name"), String::new())
         }
+        ErrorCode::CommandsChanged => (param("project"), String::new()),
+        ErrorCode::FileExists => (param("path").replace('/', "\\"), String::new()),
         ErrorCode::Unknown => {
             code = "agent_unknown".to_owned();
             (String::new(), String::new())
