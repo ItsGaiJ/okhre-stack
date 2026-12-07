@@ -3,8 +3,8 @@
 A native, open-source local development environment for Windows (PHP, Composer, nginx,
 MySQL, Redis, Mailpit, RustFS), written in Rust with a Slint GUI.
 
-Status: **Phase 3** in progress (a site's processes and schedules, Composer and the
-PATH shim are done; `.ochre.toml`, `ochre doctor`, the tray and autostart are next).
+Status: **Phase 3** in progress (a site's processes and schedules, Composer, the PATH
+shim and `.ochre.toml` are done; `ochre doctor`, the tray and autostart are next).
 Phases 0 (technical spikes), 1 (downloads, projects, local domains with HTTPS) and 2
 (the PHP dispatcher, MySQL, Redis, Mailpit, RustFS, Xdebug) are done. Not ready for
 others to use yet.
@@ -44,6 +44,9 @@ What works today:
 - Projects: `ochre project add <folder>` guesses the preset (Laravel, Symfony, WordPress,
   plain PHP or static), the PHP version and a `.test` domain, and serves the folder on its
   own `http://localhost:<port>`. A PHP version runs only while an enabled project uses it.
+- A `.ochre.toml` committed with a project sets it up the same way on another computer:
+  its preset, PHP version and services, and its processes and schedules, which run only
+  once you have read and approved them. `ochre init` writes one.
 - Local domains with HTTPS: `ochre hosts sync` puts the projects' domains in the hosts
   file (one UAC prompt), and Ochre's own local CA signs a certificate for each, which
   `ochre tls trust` makes Windows, Edge and Chrome trust for the current Windows user.
@@ -226,6 +229,55 @@ cannot be named `schedule`. Commands a run leaves running in the background keep
 until they end. The last run of each line shows in `ochre project schedule list` and the
 window until the agent restarts.
 
+### Shared settings (.ochre.toml)
+
+A project folder can hold a `.ochre.toml`, committed with the code, so that adding the
+folder on another computer sets the project up the same way:
+
+```toml
+[project]
+preset = "laravel"
+docroot = "public"
+php = "8.4"
+services = ["mysql:8.4", "redis"]
+domain = "shop.test"
+
+[[process]]
+name = "queue"
+cmd = "php artisan queue:work"
+
+[[schedule]]
+cron = "* * * * *"
+cmd = "php artisan schedule:run"
+```
+
+Every key is optional. An unknown key makes the file unusable, and the error names its
+line and key; the project itself still works. `[[process]]` takes the same keys as in a
+project file.
+
+`ochre project add` reads it. `preset`, `docroot`, `php` and `domain` fill in what the
+command line does not give (the domain only when no other project has it), once, when
+the folder is added: later changes to them are not read. The PHP version and `services`
+that are missing or off are listed with the command that installs or turns on each;
+nothing is installed or turned on by itself.
+
+The processes and schedules stay linked to the file, which is read again at every `ochre
+reload` and every change to the project. They run only once approved: `ochre project
+approve <id>` prints them, then lets them run. The approval is the SHA-256 of each
+process's `cmd`, `cwd` and `env` and each schedule's `cmd`, kept as `approved` in the
+project file. When the file changes one of these, its commands stop and wait for
+approval again; a new cron line, `autostart`, `restart` or name keeps the approval. A
+process of the project's own with the same name replaces the shared one, and a schedule
+identical to one of its own runs once. Shared commands are changed in the file, not with
+`ochre project process` or `schedule`, whose lists show where each one comes from in a
+FROM column.
+
+`ochre init <id>` writes the `.ochre.toml` of a project into its folder: its preset, web
+root, PHP version, the services switched on, its first domain, its processes and its
+schedules. It never writes a process's `env`, which can hold secrets, and says which
+processes have one. `--print` shows the file without writing it, and an existing file is
+replaced only with `--force`. The commands it writes count as approved.
+
 ## Domains and HTTPS
 
 A project's domains reach it once they are in the hosts file. The agent never touches
@@ -394,12 +446,14 @@ cargo build --workspace
 | `ochre project remove <id>` | Forgets a project; its folder, snippets and ejected config stay on disk. |
 | `ochre project eject \| uneject <id>` | Switches between the preset and a hand-edited `<id>.nginx.conf`. |
 | `ochre project open <id>` | Opens the project's first address in the default browser. |
+| `ochre project approve <id>` | Prints the commands of the project's `.ochre.toml`, then lets them run; see [Shared settings](#shared-settings-ochretoml). |
+| `ochre init <id> [--force] [--print] [--json]` | Writes the project's `.ochre.toml` into its folder; `--print` only shows it. |
 | `ochre project process add <id> <name> --cmd "…" [--autostart] [--restart on-failure\|always\|never] [--cwd DIR] [--env NAME=VALUE]...` | Adds a process to a project; see [Processes](#processes). |
 | `ochre project process remove <id> <name>` | Stops a process and removes it from the project. |
-| `ochre project process list <id> [--json]` | A project's processes with their state, autostart, restart and command. |
+| `ochre project process list <id> [--json]` | A project's processes with their state, autostart, restart, command and where each comes from (its own or `.ochre.toml`). |
 | `ochre project schedule add <id> "<cron>" --cmd "…"` | Adds a schedule to a project; see [Schedules](#schedules). |
 | `ochre project schedule remove <id> <n>` | Removes the schedule numbered `n` in `schedule list`. |
-| `ochre project schedule list <id> [--json]` | A project's schedules with their number, line, last run (local time), exit code (`running` during a run) and command. |
+| `ochre project schedule list <id> [--json]` | A project's schedules with their number, line, last run (local time), exit code (`running` during a run), command and where each comes from. |
 | `ochre project schedule run <id> <n>` | Runs a schedule now, due or not; its output goes to `<id>/schedule`. |
 | `ochre hosts status [--json]` | Which projects' domains are missing from the hosts file, and which entries are left over. |
 | `ochre hosts sync \| clear` | Writes the domains into the hosts file, or removes Ochre's block; asks for admin rights. |
@@ -458,7 +512,8 @@ goes to the site's first domain once the hosts file has it, else to
 
 The Commands page lists each site's processes with their state (and exit code),
 *Restart*, their log and an on/off switch; their … menu has *Edit* and *Remove*. A site
-folds to one line that says how many of its processes run. *Add a process* (at the top,
+folds to one line that says how many of its processes run. In a narrow window the page
+scrolls sideways (Shift + wheel, or the bar at the bottom). *Add a process* (at the top,
 by a site, or in the site's … menu on the Sites page) asks for the name, command,
 folder, when to restart it and whether it starts with the site. The Sites page shows how
 many of a site's processes run and how many schedules it has, and opens the Commands
@@ -467,13 +522,21 @@ Processes are not services: the Services page does not list them. The Logs page 
 them together or one at a time.
 
 A site's schedules are listed under its processes: what the line means (*Every minute*,
-*Every day at 02:30*, *Custom*), the last run with its exit code, the line and the
+*Every day at 02:30*, *Custom*), the last run (its dot red when it failed), the line and the
 command, *Run now*, the log and a … menu with *Edit* and *Remove*. *Add a schedule* (at
 the top, in the + menu by a site, or in the site's … menu on the Sites page) asks for
 when (every minute, every hour at a minute, every day at a time, every week on a day at
 a time, or a custom cron line) and the command. Either asks which site only from the top
 button when there are several. The schedule log shows on the Logs page under
 *Schedules*, beside the site's processes.
+
+When the folder has a `.ochre.toml`, the *Add site* form says it was filled in from it,
+lists what the file asks for that is missing, each with *Install* or *Turn on*, and shows
+its commands with a switch, *Run these commands: I have read them*. On the Commands page
+the file's processes and schedules carry a *Shared* mark and have no … menu; while they
+wait for approval they are greyed out under *Review*, which shows them with *Approve*.
+The site's … menu on the Sites page has *Share settings (.ochre.toml)*: it shows the file
+before writing it, and *Replace* when there is one already.
 
 The Versions page has a section per tool:
 
