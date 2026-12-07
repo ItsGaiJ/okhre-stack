@@ -5,7 +5,7 @@
 
 import { Theme } from "theme.slint";
 import { Texts } from "texts.slint";
-import { Summary, Conn, Tone, Site } from "types.slint";
+import { Summary, Conn, Tone, Site, Group } from "types.slint";
 import { AgentBanner, Dot, IconButton, Icons, MemberDots, Scroller } from "controls.slint";
 
 component Stat inherits Rectangle {
@@ -52,6 +52,42 @@ component Stat inherits Rectangle {
             font-size: Theme.font-small;
             overflow: elide;
         }
+    }
+}
+
+// What a service chip shows: also measured, so every chip is as wide as the
+// widest.
+component ServiceChipBody inherits HorizontalLayout {
+    in property <Group> group;
+
+    padding-left: 8px;
+    padding-right: 10px;
+    spacing: 6px;
+    VerticalLayout {
+        alignment: center;
+        Dot {
+            tone: root.group.tone;
+        }
+    }
+
+    Text {
+        text: root.group.title;
+        color: Theme.text;
+        font-weight: 600;
+        overflow: elide;
+        horizontal-stretch: 1;
+        vertical-alignment: center;
+    }
+
+    if root.group.pool: MemberDots {
+        members: root.group.members;
+    }
+
+    if root.group.pool: Text {
+        text: root.group.running + "/" + root.group.total;
+        color: Theme.muted;
+        font-size: Theme.font-small;
+        vertical-alignment: center;
     }
 }
 
@@ -185,10 +221,24 @@ export component Overview inherits Scroller {
             color: Theme.muted;
         }
 
-        if root.connection == Conn.connected && root.summary.active.length > 0: HorizontalLayout {
-            spacing: 6px;
-            alignment: start;
-            for group in root.summary.active: Rectangle {
+        // Wraps onto as many lines as the window needs, like the sites.
+        if root.connection == Conn.connected && root.summary.active.length > 0: Rectangle {
+            property <length> chip-width: Math.min(self.width, chip-sizes.preferred-width);
+            property <int> columns: Math.max(1, Math.floor((self.width + 6px) / (chip-width + 6px)));
+            height: Math.ceil(root.summary.active.length / columns) * 34px - 6px;
+
+            chip-sizes := VerticalLayout {
+                visible: false;
+                height: 0px;
+                for group in root.summary.active: ServiceChipBody {
+                    group: group;
+                }
+            }
+
+            for group[index] in root.summary.active: Rectangle {
+                x: Math.mod(index, columns) * (chip-width + 6px);
+                y: Math.floor(index / columns) * 34px;
+                width: chip-width;
                 height: 28px;
                 border-radius: Theme.radius-control;
                 background: chip.has-hover ? Theme.hover : Theme.card;
@@ -207,34 +257,8 @@ export component Overview inherits Scroller {
                     }
                 }
 
-                HorizontalLayout {
-                    padding-left: 8px;
-                    padding-right: 10px;
-                    spacing: 6px;
-                    VerticalLayout {
-                        alignment: center;
-                        Dot {
-                            tone: group.tone;
-                        }
-                    }
-
-                    Text {
-                        text: group.title;
-                        color: Theme.text;
-                        font-weight: 600;
-                        vertical-alignment: center;
-                    }
-
-                    if group.pool: MemberDots {
-                        members: group.members;
-                    }
-
-                    if group.pool: Text {
-                        text: group.running + "/" + group.total;
-                        color: Theme.muted;
-                        font-size: Theme.font-small;
-                        vertical-alignment: center;
-                    }
+                ServiceChipBody {
+                    group: group;
                 }
             }
         }
