@@ -822,10 +822,17 @@ fn doctor_line(check: &DoctorCheck) -> String {
         (Check::DiskSpace, result) => {
             let free = params.get("free").and_then(Value::as_u64).unwrap_or(0);
             if result == CheckResult::Warning {
+                let needed = params.get("needed").and_then(Value::as_u64).unwrap_or(0);
+                let what = if flag("mysql") == Some(true) {
+                    "a MySQL update, its data copied first,"
+                } else {
+                    "an update"
+                };
                 format!(
-                    "Only {} free on {}'s drive: a MySQL update needs about 2 GB.",
+                    "Only {} free on {}'s drive: {what} needs about {}.",
                     gigabytes(free),
-                    param("root")
+                    param("root"),
+                    gigabytes(needed)
                 )
             } else {
                 format!("{} free on {}'s drive.", gigabytes(free), param("root"))

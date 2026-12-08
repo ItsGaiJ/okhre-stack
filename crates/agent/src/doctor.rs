@@ -20,8 +20,12 @@ use serde_json::json;
 
 use crate::installer::Installer;
 
-/// Under this, a MySQL update (its data copied first) may not fit.
-pub const LOW_DISK: u64 = 2 * 1024 * 1024 * 1024;
+/// With MySQL installed: under this, an update (its data copied first) may
+/// not fit.
+pub const LOW_DISK_MYSQL: u64 = 2 * 1024 * 1024 * 1024;
+
+/// Without MySQL: the largest other update, RustFS's, fits in this.
+pub const LOW_DISK: u64 = 512 * 1024 * 1024;
 
 /// The CA is said to expire soon this many days before.
 pub const CA_SOON_DAYS: i64 = 30;
@@ -150,7 +154,11 @@ pub async fn run(installer: &Installer) -> Vec<DoctorCheck> {
         hosts_block(&hosts),
         ca_trust(&tls, ca_not_after, SystemTime::now()),
         excluded_ports(ranges.as_deref(), &used),
-        disk_space(free, &root_text),
+        disk_space(
+            free,
+            &root_text,
+            slots.installed(Tool::Mysql).next().is_some(),
+        ),
         shim_path(shim.as_ref()),
         DoctorCheck::new(Check::Defender, CheckResult::Info).with("root", root_text),
     ]
@@ -323,13 +331,21 @@ fn excluded_ports(ranges: Option<&[ExcludedRange]>, used: &BTreeSet<u16>) -> Doc
     check.with("covered", rows)
 }
 
-fn disk_space(free: Option<u64>, root: &str) -> DoctorCheck {
+fn disk_space(free: Option<u64>, root: &str, mysql: bool) -> DoctorCheck {
     let check = |result| DoctorCheck::new(Check::DiskSpace, result).with("root", root);
-    match free {
-        None => check(CheckResult::Info),
-        Some(free) if free < LOW_DISK => check(CheckResult::Warning).with("free", free),
-        Some(free) => check(CheckResult::Ok).with("free", free),
-    }
+    let Some(free) = free else {
+        return check(CheckResult::Info);
+    };
+    let needed = if mysql { LOW_DISK_MYSQL } else { LOW_DISK };
+    let result = if free < needed {
+        CheckResult::Warning
+    } else {
+        CheckResult::Ok
+    };
+    check(result)
+        .with("free", free)
+        .with("needed", needed)
+        .with("mysql", mysql)
 }
 
 fn shim_path(shim: Option<&ShimInfo>) -> DoctorCheck {
@@ -527,13 +543,23 @@ mod tests {
     }
 
     #[test]
-    fn less_than_two_gigabytes_is_a_warning() {
-        assert_eq!(disk_space(None, "D:/x").result, CheckResult::Info);
+    fn two_gigabytes_with_mysql_half_a_gigabyte_without() {
+        assert_eq!(disk_space(None, "D:/x", true).result, CheckResult::Info);
+        let low = disk_space(Some(LOW_DISK_MYSQL - 1), "D:/x", true);
+        assert_eq!(low.result, CheckResult::Warning);
+        assert_eq!(low.params["needed"], json!(LOW_DISK_MYSQL));
         assert_eq!(
-            disk_space(Some(LOW_DISK - 1), "D:/x").result,
+            disk_space(Some(LOW_DISK_MYSQL), "D:/x", true).result,
+            CheckResult::Ok
+        );
+        assert_eq!(
+            disk_space(Some(LOW_DISK_MYSQL - 1), "D:/x", false).result,
+            CheckResult::Ok
+        );
+        assert_eq!(
+            disk_space(Some(LOW_DISK - 1), "D:/x", false).result,
             CheckResult::Warning
         );
-        assert_eq!(disk_space(Some(LOW_DISK), "D:/x").result, CheckResult::Ok);
     }
 
     #[test]
