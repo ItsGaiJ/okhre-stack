@@ -4,7 +4,7 @@ A native, open-source local development environment for Windows (PHP, Composer, 
 MySQL, Redis, Mailpit, RustFS), written in Rust with a Slint GUI.
 
 Status: **Phase 3** in progress (a site's processes and schedules, Composer, the PATH
-shim and `.ochre.toml` are done; `ochre doctor`, the tray and autostart are next).
+shim, `.ochre.toml` and `ochre doctor` are done; the tray and autostart are next).
 Phases 0 (technical spikes), 1 (downloads, projects, local domains with HTTPS) and 2
 (the PHP dispatcher, MySQL, Redis, Mailpit, RustFS, Xdebug) are done. Not ready for
 others to use yet.
@@ -52,6 +52,10 @@ What works today:
   `ochre tls trust` makes Windows, Edge and Chrome trust for the current Windows user.
 - When port 80 is taken, nginx falls back to 15080 and `ochre status` names the program
   holding 80 (`httpd.exe`, or Windows' `http.sys`); 80 is tried again at every nginx start.
+- `ochre doctor` checks what usually goes wrong on a machine: the Visual C++ runtime PHP
+  needs, other programs on Ochre's ports, the hosts file, the CA's trust and expiry,
+  port ranges Windows keeps from programs (Hyper-V, WSL), free disk space and the shim.
+  Defender's exclusions cannot be read without admin rights, so it says how to add one.
 - A per-user named pipe speaking newline-delimited JSON, and the `ochre` command-line
   client on top of it.
 - A small Slint window (`ochre-gui`, one per Windows user) with its own title bar:
@@ -480,6 +484,7 @@ cargo build --workspace
 | `ochre shim on \| off \| status [--json]` | Puts `<root>\bin\shim` first in your Path, takes it out, or says whether it is there and first; see [Terminals](#terminals). |
 | `ochre php default [<8.4> \| --clear] [--json]` | The PHP version `php` runs outside projects (`[php] default` in `etc\app.toml`); without either, shows it. Removing that version clears it. |
 | `ochre which php \| composer [--json]` | What `php` or `composer` runs in the current folder, and why. Works without the agent. |
+| `ochre doctor [--json]` | One line per check: every installed PHP starts (the Visual C++ runtime), who else holds 80, 443 or a service's port, the hosts file, Ochre's CA (trusted, days left), Windows' excluded port ranges, free space on the root's drive, the shim in your Path, and how to exclude the root from Defender. Each is `ok`, `info`, `warning` or `problem`; exit code 1 when any is a problem. Changes nothing. |
 | `ochre redis \| mailpit \| rustfs list \| available \| install [--file <zip>] \| update \| rollback \| remove` | The same for Redis (slots `8.12`), Mailpit and RustFS, from their GitHub releases; see [Redis, Mailpit and RustFS](#redis-mailpit-and-rustfs). |
 | `ochre redis \| mailpit \| rustfs env [<slot>]` | Prints how to connect to it (host, port and URL; RustFS's endpoint, keys and region); Redis takes a slot when more than one is installed. |
 | `ochre service on \| off <name>` | `mysql-8.4`, `redis-8.12`, `mailpit`, `rustfs` or `php84` (`mysql` or `redis` alone when one version is installed): starts it now and with the agent, or stops it and keeps it stopped. Sets `run` in `etc\app.toml`. |
