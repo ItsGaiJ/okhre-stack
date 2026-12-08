@@ -31,37 +31,18 @@ const PATH: PCWSTR = w!("Path");
 /// The current user's `Path`; None when they have none.
 pub fn user_path() -> Result<Option<PathValue>, PlatformError> {
     let key = Key::open(HKEY_CURRENT_USER, USER_KEY, KEY_QUERY_VALUE)?;
-    key.path()
+    key.value(PATH)
 }
 
 /// The machine's `Path`, read only; None when it cannot be read.
 pub fn machine_path() -> Option<PathValue> {
     let key = Key::open(HKEY_LOCAL_MACHINE, MACHINE_KEY, KEY_QUERY_VALUE).ok()?;
-    key.path().ok().flatten()
+    key.value(PATH).ok().flatten()
 }
 
 /// Writes the current user's `Path`, or deletes the value for None.
 pub fn set_user_path(value: Option<&PathValue>) -> Result<(), PlatformError> {
-    let key = Key::open(HKEY_CURRENT_USER, USER_KEY, KEY_SET_VALUE)?;
-    let status = match value {
-        Some(value) => {
-            let mut wide: Vec<u16> = value.text.encode_utf16().collect();
-            wide.push(0);
-            let bytes: Vec<u8> = wide.iter().flat_map(|unit| unit.to_le_bytes()).collect();
-            let kind = if value.expand { REG_EXPAND_SZ } else { REG_SZ };
-            // SAFETY: `key` is open with KEY_SET_VALUE; the name is a static
-            // NUL-terminated string and `bytes` a NUL-terminated UTF-16 string.
-            unsafe { RegSetValueExW(key.0, PATH, None, kind, Some(&bytes)) }
-        }
-        None => {
-            // SAFETY: as above; deleting needs no buffer.
-            match unsafe { RegDeleteValueW(key.0, PATH) } {
-                ERROR_FILE_NOT_FOUND => WIN32_ERROR(0),
-                status => status,
-            }
-        }
-    };
-    status.ok().map_err(os("RegSetValueExW"))
+    Key::open(HKEY_CURRENT_USER, USER_KEY, KEY_SET_VALUE)?.set_value(PATH, value)
 }
 
 /// Tells running programs, Explorer first, that the environment changed,
@@ -90,10 +71,15 @@ fn os(call: &'static str) -> impl Fn(windows::core::Error) -> PlatformError {
     }
 }
 
-struct Key(HKEY);
+/// An open registry key, closed on drop.
+pub(crate) struct Key(HKEY);
 
 impl Key {
-    fn open(root: HKEY, path: PCWSTR, access: REG_SAM_FLAGS) -> Result<Self, PlatformError> {
+    pub(crate) fn open(
+        root: HKEY,
+        path: PCWSTR,
+        access: REG_SAM_FLAGS,
+    ) -> Result<Self, PlatformError> {
         let mut key = HKEY::default();
         // SAFETY: `path` is a static NUL-terminated string; `key` receives a
         // handle closed on drop.
@@ -103,13 +89,14 @@ impl Key {
         Ok(Key(key))
     }
 
-    /// The `Path` value, unexpanded.
-    fn path(&self) -> Result<Option<PathValue>, PlatformError> {
+    /// A string value, unexpanded; None when there is none.
+    pub(crate) fn value(&self, name: PCWSTR) -> Result<Option<PathValue>, PlatformError> {
         let mut kind = REG_VALUE_TYPE::default();
         let mut size = 0u32;
-        // SAFETY: a size query: no buffer; `kind` and `size` are written.
+        // SAFETY: a size query: no buffer; `kind` and `size` are written;
+        // `name` is a static NUL-terminated string.
         let status =
-            unsafe { RegQueryValueExW(self.0, PATH, None, Some(&mut kind), None, Some(&mut size)) };
+            unsafe { RegQueryValueExW(self.0, name, None, Some(&mut kind), None, Some(&mut size)) };
         if status == ERROR_FILE_NOT_FOUND {
             return Ok(None);
         }
@@ -121,7 +108,7 @@ impl Key {
         unsafe {
             RegQueryValueExW(
                 self.0,
-                PATH,
+                name,
                 None,
                 Some(&mut kind),
                 Some(buffer.as_mut_ptr().cast()),
@@ -138,6 +125,34 @@ impl Key {
             text: String::from_utf16_lossy(&buffer),
             expand: kind == REG_EXPAND_SZ,
         }))
+    }
+
+    /// Writes a string value, or deletes it for None; deleting one that is
+    /// not there is not an error. The key must be open with KEY_SET_VALUE.
+    pub(crate) fn set_value(
+        &self,
+        name: PCWSTR,
+        value: Option<&PathValue>,
+    ) -> Result<(), PlatformError> {
+        let status = match value {
+            Some(value) => {
+                let mut wide: Vec<u16> = value.text.encode_utf16().collect();
+                wide.push(0);
+                let bytes: Vec<u8> = wide.iter().flat_map(|unit| unit.to_le_bytes()).collect();
+                let kind = if value.expand { REG_EXPAND_SZ } else { REG_SZ };
+                // SAFETY: `name` is a static NUL-terminated string and
+                // `bytes` a NUL-terminated UTF-16 string.
+                unsafe { RegSetValueExW(self.0, name, None, kind, Some(&bytes)) }
+            }
+            None => {
+                // SAFETY: as above; deleting needs no buffer.
+                match unsafe { RegDeleteValueW(self.0, name) } {
+                    ERROR_FILE_NOT_FOUND => WIN32_ERROR(0),
+                    status => status,
+                }
+            }
+        };
+        status.ok().map_err(os("RegSetValueExW"))
     }
 }
 

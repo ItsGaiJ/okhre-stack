@@ -59,6 +59,8 @@ slint = { version = "1.19", default-features = false, features = [
     "renderer-software",
     "accessibility",
     "compat-1-2",
+    # The tray icon; on Windows it adds no crate (Shell_NotifyIconW).
+    "system-tray",
 ] }
 slint-build = "1.19"
 # reqwest 0.13 renamed the `rustls-tls` feature to `rustls`.

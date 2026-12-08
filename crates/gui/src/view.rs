@@ -113,20 +113,34 @@ pub struct TerminalsView {
 }
 
 #[derive(Clone)]
-pub struct Ui(slint::Weak<ui::AppWindow>);
+pub struct Ui {
+    window: slint::Weak<ui::AppWindow>,
+    tray: Option<slint::Weak<ui::OchreTray>>,
+}
 
 impl Ui {
-    pub fn new(window: &ui::AppWindow) -> Self {
+    pub fn new(window: &ui::AppWindow, tray: Option<&ui::OchreTray>) -> Self {
         use slint::ComponentHandle;
-        Ui(window.as_weak())
+        Ui {
+            window: window.as_weak(),
+            tray: tray.map(ui::OchreTray::as_weak),
+        }
     }
 
     fn apply(&self, update: impl FnOnce(ui::AppWindow) + Send + 'static) {
         // Fails only once the event loop has ended, when nothing is shown.
-        let _ = self.0.upgrade_in_event_loop(update);
+        let _ = self.window.upgrade_in_event_loop(update);
+    }
+
+    fn apply_tray(&self, update: impl FnOnce(ui::OchreTray) + Send + 'static) {
+        if let Some(tray) = &self.tray {
+            let _ = tray.upgrade_in_event_loop(update);
+        }
     }
 
     pub fn connection(&self, connection: Connection, agent_version: String) {
+        let connected = matches!(connection, Connection::Connected);
+        self.apply_tray(move |tray| tray.set_connected(connected));
         self.apply(move |window| {
             window.set_connection(match connection {
                 Connection::Connected => ui::Conn::Connected,
@@ -147,6 +161,8 @@ impl Ui {
         summary: Summary,
         log_group: Option<GroupView>,
     ) {
+        let running = count(summary.active.len());
+        self.apply_tray(move |tray| tray.set_running(running));
         self.apply(move |window| {
             if let Some(model) = replace_groups(&window.get_groups(), &groups) {
                 window.set_groups(model);

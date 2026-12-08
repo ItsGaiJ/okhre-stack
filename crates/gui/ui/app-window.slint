@@ -12,12 +12,13 @@ import { Versions } from "versions.slint";
 import { Settings } from "settings.slint";
 import { Panels } from "panels.slint";
 import { Commands } from "commands.slint";
+import { OchreTray } from "tray.slint";
 // Inter, under the SIL Open Font License (fonts/OFL.txt).
 import "../fonts/Inter-Regular.ttf";
 import "../fonts/Inter-Medium.ttf";
 import "../fonts/Inter-SemiBold.ttf";
 
-export { Theme, Appearance, Texts, Tone, SvcState, Member, SiteState }
+export { Theme, Appearance, Texts, Tone, SvcState, Member, SiteState, OchreTray }
 
 export component AppWindow inherits Window {
     // Everything the Logs page can follow, sites' processes too.
@@ -122,6 +123,10 @@ export component AppWindow inherits Window {
     // Settings › Terminals.
     callback set-shim(bool);
     callback set-php-default(string);
+    // Settings › Start with Windows: the Rust side writes the Run key, then
+    // sets the property from what the key holds.
+    in-out property <bool> start-with-windows;
+    callback set-start-with-windows(bool);
     callback xdebug(string, bool, bool);
     callback save-pool(string, string, string, string);
     callback set-run(string, string, bool);
@@ -841,6 +846,10 @@ export component AppWindow inherits Window {
                 agent-version: root.agent-version;
                 connection: root.connection;
                 terminals: root.terminals;
+                start-with-windows: root.start-with-windows;
+                set-start-with-windows(on) => {
+                    root.set-start-with-windows(on);
+                }
                 language-selected(index) => {
                     root.language-selected(index);
                 }

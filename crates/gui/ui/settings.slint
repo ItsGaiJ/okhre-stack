@@ -59,6 +59,8 @@ export component Settings inherits VerticalLayout {
     in property <string> agent-version;
     in property <Conn> connection;
     in property <Terminals> terminals;
+    in property <bool> start-with-windows;
+    callback set-start-with-windows(bool);
     callback language-selected(int);
     callback ask(Ask);
     callback set-shim(bool);
@@ -103,6 +105,40 @@ export component Settings inherits VerticalLayout {
         Segmented {
             options: [@tr("Sidebar"), @tr("Top bar")];
             current <=> root.navigation;
+        }
+    }
+
+    SettingRow {
+        label: @tr("Startup");
+        VerticalLayout {
+            spacing: 4px;
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: start;
+                VerticalLayout {
+                    alignment: center;
+                    Switch {
+                        checked: root.start-with-windows;
+                        label: @tr("Start with Windows");
+                        toggled => {
+                            root.set-start-with-windows(!root.start-with-windows);
+                        }
+                    }
+                }
+
+                Text {
+                    text: @tr("Start with Windows");
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+            }
+
+            Text {
+                text: @tr("When you sign in, Ochre Stack starts in the notification area, with the agent.");
+                color: Theme.muted;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
         }
     }
 

@@ -594,6 +594,9 @@ export global Texts {
         if notice.code == "open_failed" {
             return @tr("Cannot open {}: {}", notice.first, notice.second);
         }
+        if notice.code == "autostart_failed" {
+            return @tr("Cannot change Start with Windows: {}", notice.first);
+        }
         if notice.code == "folder_picker_failed" {
             return @tr("The folder picker failed: {}", notice.first);
         }

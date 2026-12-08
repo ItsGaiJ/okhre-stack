@@ -1301,3 +1301,29 @@ msgstr "Les commandes du .ochre.toml de {} ont changé depuis votre lecture. Rel
 
 msgid "{} is already there."
 msgstr "{} existe déjà."
+
+msgid "Startup"
+msgstr "Démarrage"
+
+msgid "Start with Windows"
+msgstr "Lancer avec Windows"
+
+msgid "When you sign in, Ochre Stack starts in the notification area, with the agent."
+msgstr "À l'ouverture de session, Ochre Stack se lance dans la zone de notification, avec l'agent."
+
+msgid "Cannot change Start with Windows: {}"
+msgstr "Impossible de modifier Lancer avec Windows : {}"
+
+msgid "Ochre Stack: the agent is not running"
+msgstr "Ochre Stack : l'agent n'est pas lancé"
+
+msgid "Open Ochre Stack"
+msgstr "Ouvrir Ochre Stack"
+
+msgid "Quit"
+msgstr "Quitter"
+
+msgid "Ochre Stack: {n} service running"
+msgid_plural "Ochre Stack: {n} services running"
+msgstr[0] "Ochre Stack : {n} service en marche"
+msgstr[1] "Ochre Stack : {n} services en marche"

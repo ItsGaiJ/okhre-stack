@@ -59,6 +59,9 @@ fn main() -> anyhow::Result<()> {
         .with_ansi(false)
         .init();
 
+    // Started by Windows at sign-in: the tray icon only, and the agent.
+    let tray_only = std::env::args().skip(1).any(|a| a == "--tray");
+
     let claim = single::claim();
     if matches!(claim, single::Claim::Shown) {
         return Ok(());
@@ -70,6 +73,16 @@ fn main() -> anyhow::Result<()> {
         .select()?;
 
     let window = AppWindow::new()?;
+    let tray = match ui::OchreTray::new() {
+        Ok(tray) => {
+            tray.set_logo(tray_icon());
+            Some(tray)
+        }
+        Err(err) => {
+            tracing::warn!("no tray icon: {err}");
+            None
+        }
+    };
     if let single::Claim::Held(holder) = claim {
         let weak = window.as_weak();
         let served = holder.serve(move || {
@@ -89,23 +102,129 @@ fn main() -> anyhow::Result<()> {
     apply_settings(&window, &saved);
     let allowed_php = saved.allowed_php.clone();
     let settings_file = keep_settings(&window, settings_path, saved);
-    let commands = backend::spawn(view::Ui::new(&window))?;
+    let commands = backend::spawn(view::Ui::new(&window, tray.as_ref()))?;
     let _ = commands.send(UiCommand::AllowedPhp(allowed_php));
     connect_reset(&window, settings_file.clone(), &commands);
     connect_callbacks(&window, &commands);
-    // Closing the window ends the GUI only; the agent keeps its services running.
-    window.run()?;
+    connect_autostart(&window);
+    if let Some(tray) = &tray {
+        connect_tray(tray, &window);
+    }
+    // Closing the window hides it in the tray; without a tray it ends the
+    // GUI. The agent keeps its services running either way.
+    let in_tray = tray.is_some();
+    window.window().on_close_requested(move || {
+        if !in_tray {
+            let _ = slint::quit_event_loop();
+        }
+        slint::CloseRequestResponse::HideWindow
+    });
+    if tray_only && in_tray {
+        let _ = commands.send(UiCommand::StartAgent);
+    } else {
+        window.show()?;
+    }
+    slint::run_event_loop_until_quit()?;
     if let Some(file) = settings_file {
         file.save_if_changed(&window);
     }
+    // Dropping the tray takes its icon out of the notification area.
+    drop(tray);
     Ok(())
 }
 
 fn bring_to_front(window: &AppWindow) {
+    // The Run key may have been changed meanwhile, by hand or elsewhere.
+    window.set_start_with_windows(autostart_on());
     window.window().set_minimized(false);
     if let Err(err) = window.show() {
         tracing::warn!("cannot show the window: {err}");
     }
+}
+
+fn connect_tray(tray: &ui::OchreTray, window: &AppWindow) {
+    let weak = window.as_weak();
+    tray.on_open_window(move || {
+        if let Some(window) = weak.upgrade() {
+            bring_to_front(&window);
+        }
+    });
+
+    let weak = window.as_weak();
+    tray.on_quit(move || {
+        if let Some(window) = weak.upgrade() {
+            let _ = window.hide();
+        }
+        let _ = slint::quit_event_loop();
+    });
+}
+
+/// The window's logo, an ochre rounded square, drawn for the tray. The
+/// brighter ochre reads on both a dark and a light taskbar.
+fn tray_icon() -> slint::Image {
+    const SIZE: u32 = 32;
+    const HALF: f32 = 14.0;
+    const RADIUS: f32 = 8.0;
+    let mut buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(SIZE, SIZE);
+    let centre = SIZE as f32 / 2.0;
+    for (index, pixel) in buffer.make_mut_slice().iter_mut().enumerate() {
+        let index = index as u32;
+        let x = (index % SIZE) as f32 + 0.5 - centre;
+        let y = (index / SIZE) as f32 + 0.5 - centre;
+        // Signed distance to the square's edge, negative inside.
+        let qx = x.abs() - (HALF - RADIUS);
+        let qy = y.abs() - (HALF - RADIUS);
+        let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
+        let distance = outside + qx.max(qy).min(0.0) - RADIUS;
+        let coverage = (0.5 - distance).clamp(0.0, 1.0);
+        *pixel = slint::Rgba8Pixel {
+            r: 0xf2,
+            g: 0x8c,
+            b: 0x28,
+            a: (coverage * 255.0).round() as u8,
+        };
+    }
+    slint::Image::from_rgba8(buffer)
+}
+
+/// Whether the `Run` key starts Ochre; off when it cannot be read.
+fn autostart_on() -> bool {
+    match ochre_platform::autostart::command() {
+        Ok(command) => command.is_some(),
+        Err(err) => {
+            tracing::warn!("cannot read the Run key: {err}");
+            false
+        }
+    }
+}
+
+fn set_autostart(on: bool) -> Result<(), String> {
+    let command = if on {
+        let exe = std::env::current_exe().map_err(|err| err.to_string())?;
+        Some(ochre_platform::autostart::command_line(&exe, "--tray"))
+    } else {
+        None
+    };
+    ochre_platform::autostart::set(command.as_deref()).map_err(|err| err.to_string())
+}
+
+fn connect_autostart(window: &AppWindow) {
+    window.set_start_with_windows(autostart_on());
+    let weak = window.as_weak();
+    window.on_set_start_with_windows(move |on| {
+        let Some(window) = weak.upgrade() else {
+            return;
+        };
+        match set_autostart(on) {
+            Ok(()) => tracing::info!(on, "autostart_set"),
+            Err(err) => window.set_notice(view::ui_notice(view::NoticeView::new(
+                "autostart_failed",
+                &err,
+                "",
+            ))),
+        }
+        window.set_start_with_windows(autostart_on());
+    });
 }
 
 fn apply_settings(window: &AppWindow, settings: &Settings) {

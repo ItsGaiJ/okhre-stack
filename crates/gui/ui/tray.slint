@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The icon in the notification area while the window runs: closing the
+// window hides it here, and Quit ends it. The agent keeps running either way.
+
+export component OchreTray inherits SystemTrayIcon {
+    in property <bool> connected;
+    // Services with a member running, as the overview counts them.
+    in property <int> running;
+    // Drawn by the Rust side.
+    in property <image> logo;
+    callback open-window();
+    callback quit();
+
+    icon: root.logo;
+    tooltip: root.connected ? @tr("Ochre Stack: {n} service running" | "Ochre Stack: {n} services running" % root.running) : @tr("Ochre Stack: the agent is not running");
+    clicked => {
+        root.open-window();
+    }
+
+    Menu {
+        MenuItem {
+            title: @tr("Open Ochre Stack");
+            activated => {
+                root.open-window();
+            }
+        }
+
+        MenuSeparator { }
+
+        MenuItem {
+            title: @tr("Quit");
+            activated => {
+                root.quit();
+            }
+        }
+    }
+}

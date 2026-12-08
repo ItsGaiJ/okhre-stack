@@ -6,6 +6,8 @@
 //! Windows implementation exists, behind `#[cfg(windows)]`.
 
 #[cfg(windows)]
+pub mod autostart;
+#[cfg(windows)]
 pub mod certstore;
 pub mod console;
 #[cfg(windows)]
