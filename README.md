@@ -4,7 +4,8 @@ A native, open-source local development environment for Windows (PHP, Composer, 
 MySQL, Redis, Mailpit, RustFS), written in Rust with a Slint GUI.
 
 Status: **Phase 3** in progress (a site's processes and schedules, Composer, the PATH
-shim, `.ochre.toml` and `ochre doctor` are done; the tray and autostart are next).
+shim, `.ochre.toml`, `ochre doctor`, the tray icon and autostart are done; styles are
+next).
 Phases 0 (technical spikes), 1 (downloads, projects, local domains with HTTPS) and 2
 (the PHP dispatcher, MySQL, Redis, Mailpit, RustFS, Xdebug) are done. Not ready for
 others to use yet.
@@ -75,8 +76,9 @@ What works today:
   - a button to start the agent.
 
   Sidebar or top bar, English and French, light and dark.
-
-Not there yet: the tray icon.
+- A tray icon in the notification area: a click or its menu opens the window, and its
+  menu also quits. Settings › *Start with Windows* (off by
+  default) starts it at sign-in with the agent and no window.
 
 ## Requirements
 
@@ -502,7 +504,12 @@ why; for a broken `app.toml`, with the file, the line and the key.
 `.\target\debug\ochre-gui.exe` (or `ochre gui`) opens the window. It connects to the
 running agent, or offers to start it (the agent then reads its root from `OCHRE_ROOT` or
 its own folder). Each Windows user has one window: opening it again brings the open one
-to the front. Closing the window leaves the agent and its services running.
+to the front. Closing the window hides it in the tray; clicking the tray icon or `ochre
+gui` shows it again. *Quit* in the tray menu closes the window and the icon and leaves the
+agent and its services running. `ochre-gui.exe --tray` starts with the icon only, and
+starts the agent if it is not running; *Start with Windows* writes that command line to
+the "Ochre Stack" value of `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, and
+turning it off deletes the value.
 
 *Add site* on the Sites page opens a form: choose the site's folder with *Browse…* (or
 type its path and press Enter), and the rest is filled in from the folder (name, preset,
