@@ -69,6 +69,32 @@ pub fn free_space(path: &Path) -> Result<u64, PlatformError> {
     Ok(free)
 }
 
+/// What `netsh int ipv4 show excludedportrange protocol=tcp` prints: the TCP
+/// ranges Windows keeps from programs. Needs no admin rights.
+pub fn excluded_port_ranges() -> Result<String, PlatformError> {
+    use std::os::windows::process::CommandExt;
+    use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+
+    let os_error = |source| PlatformError::Os {
+        call: "netsh",
+        source,
+    };
+    let output = std::process::Command::new(system_dir()?.join("netsh.exe"))
+        .args(["int", "ipv4", "show", "excludedportrange", "protocol=tcp"])
+        .stdin(std::process::Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .output()
+        .map_err(os_error)?;
+    if !output.status.success() {
+        return Err(os_error(std::io::Error::other(format!(
+            "exit code {:?}",
+            output.status.code()
+        ))));
+    }
+    // The console's code page; the rows are ASCII digits.
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
 /// A time on the wall clock as Windows shows it, daylight saving included.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LocalTime {
@@ -113,6 +139,12 @@ pub fn local_time(at: SystemTime) -> Option<LocalTime> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn netsh_lists_the_excluded_ranges() {
+        let text = excluded_port_ranges().unwrap();
+        assert!(text.contains("----------"), "{text}");
+    }
 
     #[test]
     fn the_temp_drive_has_some_room() {

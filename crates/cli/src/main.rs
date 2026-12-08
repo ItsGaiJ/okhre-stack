@@ -21,8 +21,8 @@ use clap::{Parser, Subcommand};
 use ochre_core::layout::{Layout, agent_root};
 use ochre_platform::launch::ProcessWatch;
 use ochre_proto::{
-    Call, DEFAULT_TAIL_LINES, Event, LogLines, LogsTail, Restarted, ServiceStatus, Started,
-    Stopped, Subscribe, Target, Topic,
+    Call, CheckResult, DEFAULT_TAIL_LINES, DoctorCheck, Event, LogLines, LogsTail, Restarted,
+    ServiceStatus, Started, Stopped, Subscribe, Target, Topic,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -121,6 +121,12 @@ enum Command {
         /// Only print the file
         #[arg(long)]
         print: bool,
+        /// Print the agent's raw result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Check what usually goes wrong: runtimes, ports, hosts file, CA, disk, shim
+    Doctor {
         /// Print the agent's raw result as JSON
         #[arg(long)]
         json: bool,
@@ -302,6 +308,7 @@ async fn run(command: Command) -> Result<ExitCode, Failure> {
         Command::Composer(command) => slots::run(ochre_proto::Tool::Composer, command).await,
         Command::Shim(command) => shim::run(command).await,
         Command::Which { program, json } => shim::which(program, json).await,
+        Command::Doctor { json } => doctor(json).await,
         Command::Init {
             project,
             force,
@@ -318,6 +325,25 @@ async fn run(command: Command) -> Result<ExitCode, Failure> {
             command: Some(GuiCommand::Reset),
         } => gui_reset(),
     }
+}
+
+/// One line per check; exit code 1 when any is a problem.
+async fn doctor(json: bool) -> Result<ExitCode, Failure> {
+    let value = client::connect().await?.call(Call::DoctorRun).await?;
+    let checks: Vec<DoctorCheck> = parse(value.clone())?;
+    if json {
+        print_json(&value);
+    } else {
+        print!("{}", output::doctor(&checks));
+    }
+    let problem = checks
+        .iter()
+        .any(|check| check.result == CheckResult::Problem);
+    Ok(if problem {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
 }
 
 /// Works without the agent, and with the window closed or open: an open

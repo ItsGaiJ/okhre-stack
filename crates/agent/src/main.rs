@@ -2,6 +2,7 @@
 
 mod composer;
 mod dispatcher;
+mod doctor;
 mod download;
 mod error;
 mod events;

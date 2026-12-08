@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 /// Bumped by any breaking change to a message.
-pub const PROTOCOL_VERSION: u32 = 7;
+pub const PROTOCOL_VERSION: u32 = 8;
 
 /// `\\.\pipe\ochre-agent-<SID>`: one agent per Windows user, so two users on
 /// one PC neither clash nor see each other's pipe.
@@ -68,6 +68,7 @@ pub enum Call {
     ShimStatus,
     ShimSet(ShimSet),
     PhpSetDefault(PhpSetDefault),
+    DoctorRun,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -681,6 +682,7 @@ impl Call {
             Call::ShimStatus => "shim.status",
             Call::ShimSet(_) => "shim.set",
             Call::PhpSetDefault(_) => "php.set_default",
+            Call::DoctorRun => "doctor.run",
         }
     }
 
@@ -724,7 +726,8 @@ impl Call {
             | Call::ProjectList
             | Call::HostsStatus
             | Call::TlsStatus
-            | Call::ShimStatus => {
+            | Call::ShimStatus
+            | Call::DoctorRun => {
                 return json!({});
             }
         };
@@ -781,6 +784,7 @@ impl Call {
             "shim.status" => Call::ShimStatus,
             "shim.set" => Call::ShimSet(typed(params)?),
             "php.set_default" => Call::PhpSetDefault(typed(params)?),
+            "doctor.run" => Call::DoctorRun,
             other => {
                 return Err(ErrorBody::new(ErrorCode::UnknownMethod).with("method", other));
             }
@@ -1198,6 +1202,61 @@ pub struct Shadow {
 pub struct PhpDefault {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slot: Option<String>,
+}
+
+/// One line of `doctor.run`, which returns them in the order of [`Check`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DoctorCheck {
+    pub check: Check,
+    pub result: CheckResult,
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub params: Map<String, Value>,
+}
+
+impl DoctorCheck {
+    pub fn new(check: Check, result: CheckResult) -> Self {
+        DoctorCheck {
+            check,
+            result,
+            params: Map::new(),
+        }
+    }
+
+    pub fn with(mut self, key: &str, value: impl Into<Value>) -> Self {
+        self.params.insert(key.to_owned(), value.into());
+        self
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Check {
+    /// Every installed PHP starts: the VC++ runtime it needs is there.
+    VcRuntime,
+    /// Who else holds 80, 443 or a service's port.
+    PortHolders,
+    /// The hosts file's ochre block against the enabled projects.
+    HostsBlock,
+    /// Ochre's CA in the user's store, and its expiry.
+    CaTrust,
+    /// Windows' excluded TCP ranges against Ochre's ports.
+    ExcludedPorts,
+    /// Free space on the root's drive.
+    DiskSpace,
+    /// The shim in the user's `Path`, and first.
+    ShimPath,
+    /// Not readable: how to exclude the root from scans.
+    Defender,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckResult {
+    Ok,
+    /// Nothing to judge: what was asked cannot be read.
+    Info,
+    Warning,
+    Problem,
 }
 
 /// `nginx.use`.
@@ -2199,6 +2258,21 @@ mod tests {
             })
             .unwrap(),
             json!({"on": true, "first": false, "folder": "D:\\ochre-dev\\bin\\shim", "root": "D:/ochre-dev", "ready": true, "shadowed": [{"name": "php", "path": "C:\\xampp\\php\\php.exe"}]})
+        );
+        round_trip(
+            Call::DoctorRun,
+            r#"{"id":7,"method":"doctor.run","params":{}}"#,
+        );
+        assert_eq!(
+            serde_json::to_value(vec![
+                DoctorCheck::new(Check::VcRuntime, CheckResult::Ok),
+                DoctorCheck::new(Check::DiskSpace, CheckResult::Warning).with("free", 1_000_000),
+            ])
+            .unwrap(),
+            json!([
+                {"check": "vc_runtime", "result": "ok"},
+                {"check": "disk_space", "result": "warning", "params": {"free": 1_000_000}},
+            ])
         );
         let statuses = vec![
             ScheduleStatus::default(),

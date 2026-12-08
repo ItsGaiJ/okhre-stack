@@ -8,11 +8,11 @@ use ochre_core::connection::Detail;
 use ochre_core::database::DbClient;
 use ochre_core::hosts::exit;
 use ochre_proto::{
-    Available, Databases, DbChanged, ErrorBody, ErrorCode, HostsStatus, Need, NeedKind,
-    NginxSelected, PhpDefault, PoolSettings, ProcessRecord, ProjectInfo, ProjectState, Rescanned,
-    RestartPolicy, ScheduleRecord, ScheduleStatus, ServiceState, ServiceStatus, SharedInfo,
-    ShimInfo, SlotInstalled, SlotList, SlotRemoved, SlotRolledBack, SlotUpdated, TlsImported,
-    TlsStatus, Tool, Warning, WarningCode, XdebugSet,
+    Available, Check, CheckResult, Databases, DbChanged, DoctorCheck, ErrorBody, ErrorCode,
+    HostsStatus, Need, NeedKind, NginxSelected, PhpDefault, PoolSettings, ProcessRecord,
+    ProjectInfo, ProjectState, Rescanned, RestartPolicy, ScheduleRecord, ScheduleStatus,
+    ServiceState, ServiceStatus, SharedInfo, ShimInfo, SlotInstalled, SlotList, SlotRemoved,
+    SlotRolledBack, SlotUpdated, TlsImported, TlsStatus, Tool, Warning, WarningCode, XdebugSet,
 };
 use serde_json::{Map, Value};
 
@@ -620,6 +620,239 @@ fn holder(params: &Map<String, Value>) -> String {
         (Some(_), Some(_)) => format!("{} (PID {})", param("process"), param("pid")),
         (None, Some(_)) => format!("the process with PID {}", param("pid")),
         _ => "another program".to_owned(),
+    }
+}
+
+/// `ochre doctor`: the result, the check's name, what it found.
+pub fn doctor(checks: &[DoctorCheck]) -> String {
+    let mut text = String::new();
+    for check in checks {
+        let result = match check.result {
+            CheckResult::Ok => "ok",
+            CheckResult::Info => "info",
+            CheckResult::Warning => "warning",
+            CheckResult::Problem => "problem",
+        };
+        text.push_str(&format!(
+            "{result:<8} {:<15} {}\n",
+            check_name(check.check),
+            doctor_line(check)
+        ));
+    }
+    text
+}
+
+fn check_name(check: Check) -> &'static str {
+    match check {
+        Check::VcRuntime => "VC++ runtime",
+        Check::PortHolders => "Ports",
+        Check::HostsBlock => "Hosts file",
+        Check::CaTrust => "HTTPS CA",
+        Check::ExcludedPorts => "Excluded ports",
+        Check::DiskSpace => "Disk space",
+        Check::ShimPath => "Shim",
+        Check::Defender => "Defender",
+    }
+}
+
+/// `a`, `a and b`, `a, b and c`.
+fn and_list(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+fn texts(params: &Map<String, Value>, key: &str) -> Vec<String> {
+    params
+        .get(key)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|item| match item {
+            Value::String(text) => text.clone(),
+            other => other.to_string(),
+        })
+        .collect()
+}
+
+/// Gigabytes with one decimal.
+fn gigabytes(bytes: u64) -> String {
+    format!("{:.1} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
+}
+
+fn doctor_line(check: &DoctorCheck) -> String {
+    let params = &check.params;
+    let param = |key: &str| param_text(params, key);
+    let has = |key: &str| {
+        params.get(key).is_some_and(|value| match value {
+            Value::Array(items) => !items.is_empty(),
+            Value::Bool(on) => *on,
+            Value::Null => false,
+            _ => true,
+        })
+    };
+    let flag = |key: &str| params.get(key).and_then(Value::as_bool);
+    let number = |key: &str| params.get(key).and_then(Value::as_i64);
+    match (check.check, check.result) {
+        (Check::VcRuntime, _) if has("missing") => format!(
+            "PHP {} cannot start: the Visual C++ runtime is missing. Install the latest Visual C++ Redistributable for x64 from Microsoft (aka.ms/vs/17/release/vc_redist.x64.exe).",
+            and_list(&texts(params, "missing"))
+        ),
+        (Check::VcRuntime, _) if has("failed") => format!(
+            "PHP {} did not answer `php-cgi -v`.",
+            and_list(&texts(params, "failed"))
+        ),
+        (Check::VcRuntime, _) if has("php") => {
+            let php = texts(params, "php");
+            let verb = if php.len() == 1 { "starts" } else { "start" };
+            format!("PHP {} {verb}.", and_list(&php))
+        }
+        (Check::VcRuntime, _) => "No PHP installed yet.".to_owned(),
+
+        (Check::PortHolders, _) if has("held") => {
+            // One phrase per service and holder: "80 and 443 (nginx) are held by …".
+            let rows = params.get("held").and_then(Value::as_array);
+            let mut groups: Vec<(String, String, Vec<String>)> = Vec::new();
+            let mut web = false;
+            for row in rows.into_iter().flatten() {
+                let Some(row) = row.as_object() else { continue };
+                let service = param_text(row, "service");
+                web |= service == "nginx";
+                let who = holder(row);
+                let port = param_text(row, "port");
+                match groups.iter_mut().find(|(s, w, _)| *s == service && *w == who) {
+                    Some((_, _, ports)) => ports.push(port),
+                    None => groups.push((service, who, vec![port])),
+                }
+            }
+            let lines: Vec<String> = groups
+                .iter()
+                .map(|(service, who, ports)| {
+                    let verb = if ports.len() == 1 { "is" } else { "are" };
+                    format!("{} ({service}) {verb} held by {who}", and_list(ports))
+                })
+                .collect();
+            let mut text = lines.join("; ");
+            text.push('.');
+            if check.result == CheckResult::Problem {
+                text.push_str(" Stop that program, or the service moves to another port when it starts.");
+            } else if web {
+                text.push_str(" nginx uses 15080 and 15443 instead: site addresses carry the port.");
+            }
+            text
+        }
+        (Check::PortHolders, _) => {
+            "Nothing else holds 80, 443 or a service's port.".to_owned()
+        }
+
+        (Check::HostsBlock, _) if flag("malformed") == Some(true) => {
+            "The ochre block's BEGIN and END lines do not pair up: fix the hosts file by hand, then `ochre hosts sync`.".to_owned()
+        }
+        (Check::HostsBlock, _) => {
+            let mut parts = Vec::new();
+            if has("missing") {
+                parts.push(format!("Not in the hosts file: {}.", param("missing")));
+            }
+            if has("extra") {
+                parts.push(format!(
+                    "Left in the hosts file: {}.",
+                    param("extra")
+                ));
+            }
+            if parts.is_empty() {
+                "Every enabled site's domain is in the hosts file.".to_owned()
+            } else {
+                parts.push(
+                    "`ochre hosts sync` puts it right (asks for admin rights).".to_owned(),
+                );
+                parts.join(" ")
+            }
+        }
+
+        (Check::CaTrust, _) if flag("exists") == Some(false) => {
+            "No CA yet: no site uses HTTPS.".to_owned()
+        }
+        (Check::CaTrust, CheckResult::Info) => {
+            format!("{} cannot be read.", param("cert"))
+        }
+        (Check::CaTrust, _) => {
+            let days = number("days").unwrap_or(0);
+            if days < 0 {
+                "Ochre's CA has expired: browsers warn on every HTTPS site.".to_owned()
+            } else if flag("trusted") == Some(false) {
+                "Windows does not trust Ochre's CA, so HTTPS sites show a warning: `ochre tls trust`.".to_owned()
+            } else {
+                format!("Trusted; it expires in {days} days.")
+            }
+        }
+
+        (Check::ExcludedPorts, CheckResult::Info) => {
+            "Windows' excluded port ranges cannot be read (netsh).".to_owned()
+        }
+        (Check::ExcludedPorts, _) if has("covered") => {
+            let rows = params.get("covered").and_then(Value::as_array);
+            let mut lines = Vec::new();
+            for row in rows.into_iter().flatten() {
+                let Some(row) = row.as_object() else { continue };
+                let administered = row.get("administered").and_then(Value::as_bool) == Some(true);
+                lines.push(format!(
+                    "Windows keeps {}-{} from programs ({}), which covers {}",
+                    param_text(row, "start"),
+                    param_text(row, "end"),
+                    if administered { "set by an administrator; Ochre's binds still work" } else { "reserved at boot, often by Hyper-V, WSL or Docker" },
+                    param_text(row, "ports"),
+                ));
+            }
+            let mut text = lines.join("; ");
+            text.push('.');
+            if check.result == CheckResult::Problem {
+                text.push_str(" Restarting Windows usually moves the range; then `ochre restart all`.");
+            }
+            text
+        }
+        (Check::ExcludedPorts, _) => {
+            "No excluded range covers Ochre's ports.".to_owned()
+        }
+
+        (Check::DiskSpace, CheckResult::Info) => {
+            format!("The free space on {}'s drive cannot be read.", param("root"))
+        }
+        (Check::DiskSpace, result) => {
+            let free = params.get("free").and_then(Value::as_u64).unwrap_or(0);
+            if result == CheckResult::Warning {
+                format!(
+                    "Only {} free on {}'s drive: a MySQL update needs about 2 GB.",
+                    gigabytes(free),
+                    param("root")
+                )
+            } else {
+                format!("{} free on {}'s drive.", gigabytes(free), param("root"))
+            }
+        }
+
+        (Check::ShimPath, CheckResult::Info) => "Your Path cannot be read.".to_owned(),
+        (Check::ShimPath, _) if flag("on") == Some(false) => {
+            "Off: `ochre shim on` makes `php` and `composer` in new terminals follow each project's PHP.".to_owned()
+        }
+        (Check::ShimPath, _) if flag("ready") == Some(false) => format!(
+            "php.exe and composer.exe are missing from {}: restart the agent to copy them there.",
+            param("folder")
+        ),
+        (Check::ShimPath, _) if has("shadowed") => format!(
+            "Terminals find {} before Ochre's: the machine's Path comes before yours.",
+            and_list(&texts(params, "shadowed"))
+        ),
+        (Check::ShimPath, _) if flag("first") == Some(false) => {
+            "On, but not first in your Path: `ochre shim on` puts it first.".to_owned()
+        }
+        (Check::ShimPath, _) => format!("{} is first in your Path.", param("folder")),
+
+        (Check::Defender, _) => format!(
+            "Its exclusions cannot be read without admin rights. Scanning the root slows PHP and MySQL; to exclude it, in an administrator PowerShell: Add-MpPreference -ExclusionPath '{}'",
+            param("root")
+        ),
     }
 }
 
@@ -1561,6 +1794,31 @@ pub fn progress_line(tool: Tool, version: &str, received: u64, total: Option<u64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn doctor_lines_group_ports_and_list_versions() {
+        let held = |port: u16| serde_json::json!({"port": port, "service": "nginx", "pid": 3308});
+        let checks = [
+            DoctorCheck::new(Check::VcRuntime, CheckResult::Ok).with("php", vec!["7.2", "8.5"]),
+            DoctorCheck::new(Check::PortHolders, CheckResult::Warning)
+                .with("held", vec![held(80), held(443)]),
+            DoctorCheck::new(Check::Defender, CheckResult::Info).with("root", r"D:\ochre-dev"),
+        ];
+        let text = doctor(&checks);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "ok       VC++ runtime    PHP 7.2 and 8.5 start.");
+        assert!(
+            lines[1].starts_with(
+                "warning  Ports           80 and 443 (nginx) are held by the process with PID 3308."
+            ),
+            "{text}"
+        );
+        assert!(lines[2].starts_with("info     Defender"), "{text}");
+        assert!(
+            lines[2].ends_with(r"-ExclusionPath 'D:\ochre-dev'"),
+            "{text}"
+        );
+    }
 
     #[test]
     fn connection_details_line_up_and_name_an_empty_password() {

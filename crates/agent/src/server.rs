@@ -18,6 +18,7 @@ use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
 use tokio::sync::{Notify, broadcast, mpsc};
 use tokio::task::JoinHandle;
 
+use crate::doctor;
 use crate::error::{AgentError, error_body};
 use crate::installer::Installer;
 use crate::logs;
@@ -315,6 +316,7 @@ impl Api {
             Call::TlsImportMkcert(params) => {
                 serde_json::to_value(supervisor.import_mkcert(params.replace).await?)
             }
+            Call::DoctorRun => serde_json::to_value(doctor::run(&self.installer).await),
         };
         Ok(value?)
     }

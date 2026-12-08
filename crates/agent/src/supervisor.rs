@@ -469,6 +469,15 @@ impl Supervisor {
         self.certs.status()
     }
 
+    pub fn ca_not_after(&self) -> Option<SystemTime> {
+        self.certs.ca_not_after()
+    }
+
+    /// The processes in the agent's job: its services and their children.
+    pub fn contained_processes(&self) -> Vec<u32> {
+        self.ctx.spawner.platform.contained_processes()
+    }
+
     /// Takes mkcert's CA and issues every certificate again from it.
     pub async fn import_mkcert(&self, replace: bool) -> anyhow::Result<TlsImported> {
         let mut current = self.current.lock().await;

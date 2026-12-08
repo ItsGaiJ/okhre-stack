@@ -58,6 +58,14 @@ impl Certs {
         Ok(issued)
     }
 
+    /// When the CA's certificate expires; None without a readable one.
+    pub fn ca_not_after(&self) -> Option<SystemTime> {
+        let der = certs::pem_to_der(&std::fs::read_to_string(self.layout.ca_cert()).ok()?)?;
+        let (_, cert) = x509_parser::parse_x509_certificate(&der).ok()?;
+        let not_after = u64::try_from(cert.validity().not_after.timestamp()).ok()?;
+        Some(SystemTime::UNIX_EPOCH + Duration::from_secs(not_after))
+    }
+
     pub fn status(&self) -> TlsStatus {
         let cert = self.layout.ca_cert();
         let text = std::fs::read_to_string(&cert).ok();

@@ -47,6 +47,46 @@ pub fn first_free(range: RangeInclusive<u16>, taken: impl Fn(u16) -> bool) -> Op
     range.into_iter().find(|&port| !taken(port))
 }
 
+/// A TCP range Windows keeps from programs (Hyper-V, WSL, Docker reserve
+/// them at boot).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExcludedRange {
+    pub start: u16,
+    pub end: u16,
+    /// Set with `netsh … add excludedportrange`: an explicit bind still
+    /// works inside it; a dynamic one refuses every bind with 10013.
+    pub administered: bool,
+}
+
+impl ExcludedRange {
+    pub fn contains(&self, port: u16) -> bool {
+        (self.start..=self.end).contains(&port)
+    }
+}
+
+/// The rows of `netsh int ipv4 show excludedportrange protocol=tcp`: two
+/// numbers, then `*` for an administered range. Its headings are
+/// translated, so every other line is left out.
+pub fn parse_excluded_ranges(text: &str) -> Vec<ExcludedRange> {
+    text.lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let start = words.next()?.parse().ok()?;
+            let end = words.next()?.parse().ok()?;
+            let administered = match (words.next(), words.next()) {
+                (None, _) => false,
+                (Some("*"), None) => true,
+                _ => return None,
+            };
+            (start <= end).then_some(ExcludedRange {
+                start,
+                end,
+                administered,
+            })
+        })
+        .collect()
+}
+
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum PortError {
     #[error("pool instance {instance} is outside 1..={MAX_POOL_INSTANCES}")]
@@ -180,6 +220,45 @@ mod tests {
     fn low_ports_do_not_enter_bands() {
         assert_eq!(band_candidates(80), vec![80]);
         assert_eq!(band_candidates(9999), vec![9999]);
+    }
+
+    #[test]
+    fn excluded_ranges_are_read_from_the_rows_alone() {
+        let text = "\r
+Protocole tcp Plages d'exclusion de ports\r
+\r
+Port de début    Port de fin\r
+----------    --------\r
+      5357        5357\r
+     50000       50059     *\r
+     15300       15399\r
+\r
+* - Exclusions de ports administrées.\r
+";
+        let ranges = parse_excluded_ranges(text);
+        assert_eq!(
+            ranges,
+            vec![
+                ExcludedRange {
+                    start: 5357,
+                    end: 5357,
+                    administered: false
+                },
+                ExcludedRange {
+                    start: 50000,
+                    end: 50059,
+                    administered: true
+                },
+                ExcludedRange {
+                    start: 15300,
+                    end: 15399,
+                    administered: false
+                },
+            ]
+        );
+        assert!(ranges[2].contains(15379));
+        assert!(!ranges[2].contains(15400));
+        assert_eq!(parse_excluded_ranges("1 2 3\n9 4\n70000 70001"), Vec::new());
     }
 
     #[test]

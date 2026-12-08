@@ -33,6 +33,7 @@ use ochre_core::xdebug;
 use ochre_proto as proto;
 use ochre_proto::{Warning, WarningCode};
 
+use crate::doctor::{PHP_START_TIMEOUT, PhpStart};
 use crate::download::{DownloadError, Http, hash_file, partial_path};
 use crate::error::{AgentError, error_body};
 use crate::events::{Event, ServiceState, Snapshot};
@@ -1119,6 +1120,51 @@ impl Installer {
     async fn write_nginx_slot(&self, slot: Option<Slot>) -> anyhow::Result<()> {
         self.edit_config(|text| config::with_nginx_slot(text, slot))
             .await
+    }
+
+    pub fn root(&self) -> &Path {
+        self.layout.root()
+    }
+
+    pub fn slots(&self) -> Slots {
+        self.store.snapshot()
+    }
+
+    pub fn supervisor(&self) -> &Supervisor {
+        &self.supervisor
+    }
+
+    /// `php-cgi -v` in each installed PHP, for `doctor.run`.
+    pub async fn php_runtime(&self) -> Vec<(Slot, PhpStart)> {
+        let slots = self.store.snapshot();
+        let dirs: Vec<(Slot, std::path::PathBuf)> = slots
+            .installed(Tool::Php)
+            .filter_map(|(key, _)| {
+                let folder = slots.active_folder(key)?;
+                Some((key.slot, self.layout.bin_dir(Tool::Php).join(folder)))
+            })
+            .collect();
+        let mut out = Vec::new();
+        for (slot, dir) in dirs {
+            let exe = dir.join("php-cgi.exe");
+            let status = self
+                .spawner
+                .command(&exe, &["-v".to_owned()], &dir)
+                .status();
+            let start = match tokio::time::timeout(PHP_START_TIMEOUT, status).await {
+                Ok(Ok(status)) if status.success() => PhpStart::Runs,
+                Ok(Ok(status))
+                    if status
+                        .code()
+                        .is_some_and(|code| self.spawner.platform.is_missing_dll_exit(code)) =>
+                {
+                    PhpStart::RuntimeMissing
+                }
+                _ => PhpStart::Failed,
+            };
+            out.push((slot, start));
+        }
+        out
     }
 
     /// `shim.status`.
