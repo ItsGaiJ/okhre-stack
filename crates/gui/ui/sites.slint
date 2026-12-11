@@ -158,48 +158,56 @@ component SiteRow inherits VerticalLayout {
                     text: @tr("Edit");
                     clicked => {
                         root.edit(root.site.id);
+                        menu.close();
                     }
                 }
                 MenuItem {
                     text: @tr("Open folder");
                     clicked => {
                         root.open-folder(root.site.path);
+                        menu.close();
                     }
                 }
                 if root.site.state != SiteState.invalid: MenuItem {
                     text: @tr("Add a process");
                     clicked => {
                         root.add-process(root.site);
+                        menu.close();
                     }
                 }
                 if root.site.state != SiteState.invalid: MenuItem {
                     text: @tr("Add a schedule");
                     clicked => {
                         root.add-schedule(root.site);
+                        menu.close();
                     }
                 }
                 if root.site.shared-waiting: MenuItem {
                     text: @tr("Review shared commands");
                     clicked => {
                         root.review(root.site);
+                        menu.close();
                     }
                 }
                 if root.site.state != SiteState.invalid: MenuItem {
                     text: @tr("Share settings (.ochre.toml)");
                     clicked => {
                         root.share(root.site);
+                        menu.close();
                     }
                 }
                 if root.site.state != SiteState.invalid: MenuItem {
                     text: root.site.ejected ? @tr("Uneject") : @tr("Eject");
                     clicked => {
                         root.eject(root.site.id, !root.site.ejected);
+                        menu.close();
                     }
                 }
                 MenuItem {
                     text: @tr("Remove");
                     clicked => {
                         root.remove(root.site);
+                        menu.close();
                     }
                 }
             }

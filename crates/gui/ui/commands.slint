@@ -133,12 +133,14 @@ component CommandRow inherits ListRow {
                 text: @tr("Edit");
                 clicked => {
                     root.edit();
+                    menu.close();
                 }
             }
             MenuItem {
                 text: @tr("Remove");
                 clicked => {
                     root.remove();
+                    menu.close();
                 }
             }
         }
@@ -252,12 +254,14 @@ component ScheduleRow inherits ListRow {
                 text: @tr("Edit");
                 clicked => {
                     root.edit();
+                    menu.close();
                 }
             }
             MenuItem {
                 text: @tr("Remove");
                 clicked => {
                     root.remove();
+                    menu.close();
                 }
             }
         }
@@ -364,12 +368,14 @@ component SiteCommands inherits RowCard {
                         text: @tr("Add a process");
                         clicked => {
                             root.panel({ kind: "process", title: root.site.name, slot: root.site.id, fixed-site: true, autostart: true, restart: "on-failure" });
+                            add-menu.close();
                         }
                     }
                     MenuItem {
                         text: @tr("Add a schedule");
                         clicked => {
                             root.panel({ kind: "schedule", title: root.site.name, slot: root.site.id, fixed-site: true, when: "every-minute", weekday: "1" });
+                            add-menu.close();
                         }
                     }
                 }

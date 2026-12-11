@@ -164,6 +164,7 @@ component DatabaseLine inherits ListRow {
                         text: client;
                         clicked => {
                             root.open-in(client, root.name);
+                            menu.close();
                         }
                     }
                 }

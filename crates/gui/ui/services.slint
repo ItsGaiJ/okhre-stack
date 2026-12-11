@@ -65,18 +65,21 @@ component Actions inherits HorizontalLayout {
                     text: Texts.open-name(root.tool);
                     clicked => {
                         root.menu("open");
+                        menu.close();
                     }
                 }
                 MenuItem {
                     text: @tr("Connection details");
                     clicked => {
                         root.menu("connection");
+                        menu.close();
                     }
                 }
                 if root.tool == "mysql": MenuItem {
                     text: @tr("Databases");
                     clicked => {
                         root.menu("databases");
+                        menu.close();
                     }
                 }
             }
