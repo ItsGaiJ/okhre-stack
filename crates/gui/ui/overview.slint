@@ -6,9 +6,9 @@
 import { Theme } from "theme.slint";
 import { Texts } from "texts.slint";
 import { Summary, Conn, Tone, Site, Group } from "types.slint";
-import { AgentBanner, Dot, IconButton, Icons, MemberDots, Scroller } from "controls.slint";
+import { AgentBanner, Dot, GroupHeading, IconButton, Icons, MemberDots, PageHeader, RowCard, Scroller, Surface } from "controls.slint";
 
-component Stat inherits Rectangle {
+component Stat inherits Surface {
     in property <string> value;
     in property <string> label;
     in property <Tone> tone: Tone.ok;
@@ -17,15 +17,11 @@ component Stat inherits Rectangle {
     // Equal widths, whatever the text.
     preferred-width: 0px;
     horizontal-stretch: 1;
-    border-radius: Theme.radius-card;
-    background: Theme.card;
-    border-width: 1px;
-    border-color: Theme.border;
     accessible-role: text;
     accessible-label: root.label + ": " + root.value;
 
     VerticalLayout {
-        padding: 10px;
+        padding: Theme.card-padding;
         spacing: 2px;
         HorizontalLayout {
             spacing: 6px;
@@ -39,8 +35,8 @@ component Stat inherits Rectangle {
             Text {
                 text: root.value;
                 color: Theme.text;
-                font-size: 18px;
-                font-weight: 600;
+                font-size: Theme.font-figure;
+                font-weight: Theme.weight-strong;
                 horizontal-stretch: 1;
                 vertical-alignment: center;
             }
@@ -60,9 +56,9 @@ component Stat inherits Rectangle {
 component ServiceChipBody inherits HorizontalLayout {
     in property <Group> group;
 
-    padding-left: 8px;
-    padding-right: 10px;
-    spacing: 6px;
+    padding-left: Theme.card-padding;
+    padding-right: Theme.card-padding;
+    spacing: 8px;
     VerticalLayout {
         alignment: center;
         Dot {
@@ -73,7 +69,7 @@ component ServiceChipBody inherits HorizontalLayout {
     Text {
         text: root.group.title;
         color: Theme.text;
-        font-weight: 600;
+        font-weight: Theme.weight-strong;
         overflow: elide;
         horizontal-stretch: 1;
         vertical-alignment: center;
@@ -91,13 +87,7 @@ component ServiceChipBody inherits HorizontalLayout {
     }
 }
 
-component SectionTitle inherits Text {
-    color: Theme.text-2;
-    font-size: Theme.font-small;
-    font-weight: 600;
-}
-
-export component Overview inherits Scroller {
+export component Overview inherits VerticalLayout {
     in property <Summary> summary;
     // The sites that answer.
     in property <[Site]> sites;
@@ -107,210 +97,206 @@ export component Overview inherits Scroller {
     callback open-services();
     callback open-logs(string);
 
-    content-height: body.preferred-height;
-    // The page's padding is inside it.
-    bar-x: self.width - 8px;
+    // Shortcuts to the Sites and Services pages: a site or a service each.
+    property <length> chip-height: Theme.row-height;
+    property <length> chip-pitch: root.chip-height + Theme.card-gap;
 
-    body := VerticalLayout {
-        width: parent.width;
-        padding: 12px;
-        spacing: 10px;
-        alignment: start;
+    padding: Theme.page-padding;
+    spacing: Theme.card-gap;
 
-        Text {
-            color: Theme.text;
-            text: @tr("Overview");
-            font-size: Theme.font-heading;
-            font-weight: 600;
+    PageHeader {
+        title: @tr("Overview");
+    }
+
+    if root.connection != Conn.connected: AgentBanner {
+        connection: root.connection;
+        start-agent => {
+            root.start-agent();
         }
+    }
 
-        if root.connection != Conn.connected: AgentBanner {
-            connection: root.connection;
-            start-agent => {
-                root.start-agent();
-            }
-        }
+    Scroller {
+        vertical-stretch: 1;
+        content-height: body.preferred-height;
 
-        if root.connection == Conn.connected: HorizontalLayout {
-            spacing: 8px;
-            // No dot: services left off on purpose are not a problem.
-            Stat {
-                value: root.summary.active.length;
-                label: @tr("Services running");
-                show-dot: false;
-            }
+        body := VerticalLayout {
+            width: parent.width;
+            spacing: Theme.card-gap;
+            alignment: start;
 
-            if root.summary.commands-total > 0: Stat {
-                value: root.summary.commands-running + "/" + root.summary.commands-total;
-                label: @tr("Commands running");
-                show-dot: false;
-            }
-
-            Stat {
-                value: root.summary.attention.length;
-                label: @tr("Need attention");
-                tone: root.summary.attention.length == 0 ? Tone.ok : Tone.bad;
-            }
-        }
-
-        if root.connection == Conn.connected: SectionTitle {
-            text: @tr("Sites up");
-        }
-
-        if root.connection == Conn.connected && root.sites.length == 0: Text {
-            text: @tr("No site is up.");
-            color: Theme.muted;
-        }
-
-        // Wraps onto as many lines as the window needs.
-        if root.connection == Conn.connected && root.sites.length > 0: Rectangle {
-            property <length> chip-width: 150px;
-            property <int> columns: Math.max(1, Math.floor((self.width + 6px) / (chip-width + 6px)));
-            height: Math.ceil(root.sites.length / columns) * 34px - 6px;
-            for site[index] in root.sites: Rectangle {
-                x: Math.mod(index, columns) * (chip-width + 6px);
-                y: Math.floor(index / columns) * 34px;
-                width: chip-width;
-                height: 28px;
-                border-radius: Theme.radius-control;
-                background: site-chip.has-hover ? Theme.hover : Theme.card;
-                border-width: 1px;
-                border-color: Theme.border;
-                accessible-role: button;
-                accessible-label: site.name;
-                accessible-action-default => {
-                    root.open-sites();
+            if root.connection == Conn.connected: HorizontalLayout {
+                spacing: Theme.card-gap;
+                // No dot: services left off on purpose are not a problem.
+                Stat {
+                    value: root.summary.active.length;
+                    label: @tr("Services running");
+                    show-dot: false;
                 }
 
-                site-chip := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => {
+                if root.summary.commands-total > 0: Stat {
+                    value: root.summary.commands-running + "/" + root.summary.commands-total;
+                    label: @tr("Commands running");
+                    show-dot: false;
+                }
+
+                Stat {
+                    value: root.summary.attention.length;
+                    label: @tr("Need attention");
+                    tone: root.summary.attention.length == 0 ? Tone.ok : Tone.bad;
+                }
+            }
+
+            if root.connection == Conn.connected: GroupHeading {
+                text: @tr("Sites up");
+            }
+
+            if root.connection == Conn.connected && root.sites.length == 0: Text {
+                text: @tr("No site is up.");
+                color: Theme.muted;
+            }
+
+            // Wraps onto as many lines as the window needs.
+            if root.connection == Conn.connected && root.sites.length > 0: Rectangle {
+                property <length> chip-width: 170px;
+                property <int> columns: Math.max(1, Math.floor((self.width + Theme.card-gap) / (chip-width + Theme.card-gap)));
+                height: Math.ceil(root.sites.length / columns) * root.chip-pitch - Theme.card-gap;
+                for site[index] in root.sites: RowCard {
+                    x: Math.mod(index, columns) * (chip-width + Theme.card-gap);
+                    y: Math.floor(index / columns) * root.chip-pitch;
+                    width: chip-width;
+                    height: root.chip-height;
+                    hover: site-chip.has-hover;
+                    accessible-role: button;
+                    accessible-label: site.name;
+                    accessible-action-default => {
                         root.open-sites();
                     }
-                }
 
-                HorizontalLayout {
-                    padding-left: 8px;
-                    padding-right: 10px;
-                    spacing: 6px;
-                    VerticalLayout {
-                        alignment: center;
-                        Dot {
-                            tone: site.tone;
+                    site-chip := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.open-sites();
                         }
                     }
 
-                    Text {
-                        text: site.domain != "" ? site.domain : site.name;
-                        color: Theme.text;
-                        font-weight: 600;
-                        overflow: elide;
-                        horizontal-stretch: 1;
-                        vertical-alignment: center;
+                    HorizontalLayout {
+                        padding-left: Theme.card-padding;
+                        padding-right: Theme.card-padding;
+                        spacing: 8px;
+                        VerticalLayout {
+                            alignment: center;
+                            Dot {
+                                tone: site.tone;
+                            }
+                        }
+
+                        Text {
+                            text: site.domain != "" ? site.domain : site.name;
+                            color: Theme.text;
+                            font-weight: Theme.weight-strong;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
                     }
                 }
             }
-        }
 
-        if root.connection == Conn.connected: SectionTitle {
-            text: @tr("Active services");
-        }
-
-        if root.connection == Conn.connected && root.summary.active.length == 0: Text {
-            text: @tr("No service is running.");
-            color: Theme.muted;
-        }
-
-        // Wraps onto as many lines as the window needs, like the sites.
-        if root.connection == Conn.connected && root.summary.active.length > 0: Rectangle {
-            property <length> chip-width: Math.min(self.width, chip-sizes.preferred-width);
-            property <int> columns: Math.max(1, Math.floor((self.width + 6px) / (chip-width + 6px)));
-            height: Math.ceil(root.summary.active.length / columns) * 34px - 6px;
-
-            chip-sizes := VerticalLayout {
-                visible: false;
-                height: 0px;
-                for group in root.summary.active: ServiceChipBody {
-                    group: group;
-                }
+            if root.connection == Conn.connected: GroupHeading {
+                text: @tr("Active services");
             }
 
-            for group[index] in root.summary.active: Rectangle {
-                x: Math.mod(index, columns) * (chip-width + 6px);
-                y: Math.floor(index / columns) * 34px;
-                width: chip-width;
-                height: 28px;
-                border-radius: Theme.radius-control;
-                background: chip.has-hover ? Theme.hover : Theme.card;
-                border-width: 1px;
-                border-color: Theme.border;
-                accessible-role: button;
-                accessible-label: group.title + ", " + Texts.group-state(group);
-                accessible-action-default => {
-                    root.open-services();
+            if root.connection == Conn.connected && root.summary.active.length == 0: Text {
+                text: @tr("No service is running.");
+                color: Theme.muted;
+            }
+
+            // Wraps onto as many lines as the window needs, like the sites.
+            if root.connection == Conn.connected && root.summary.active.length > 0: Rectangle {
+                property <length> chip-width: Math.min(self.width, chip-sizes.preferred-width);
+                property <int> columns: Math.max(1, Math.floor((self.width + Theme.card-gap) / (chip-width + Theme.card-gap)));
+                height: Math.ceil(root.summary.active.length / columns) * root.chip-pitch - Theme.card-gap;
+
+                chip-sizes := VerticalLayout {
+                    visible: false;
+                    height: 0px;
+                    for group in root.summary.active: ServiceChipBody {
+                        group: group;
+                    }
                 }
 
-                chip := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => {
+                for group[index] in root.summary.active: RowCard {
+                    x: Math.mod(index, columns) * (chip-width + Theme.card-gap);
+                    y: Math.floor(index / columns) * root.chip-pitch;
+                    width: chip-width;
+                    height: root.chip-height;
+                    hover: chip.has-hover;
+                    accessible-role: button;
+                    accessible-label: group.title + ", " + Texts.group-state(group);
+                    accessible-action-default => {
                         root.open-services();
                     }
-                }
 
-                ServiceChipBody {
-                    group: group;
-                }
-            }
-        }
-
-        if root.connection == Conn.connected: SectionTitle {
-            text: @tr("Need attention");
-        }
-
-        if root.connection == Conn.connected && root.summary.attention.length == 0: Text {
-            text: @tr("Nothing needs attention.");
-            color: Theme.muted;
-        }
-
-        if root.connection == Conn.connected: VerticalLayout {
-            spacing: 2px;
-            for member in root.summary.attention: Rectangle {
-                height: Theme.row-height - 4px;
-                border-radius: Theme.radius-control;
-                background: Theme.card;
-                HorizontalLayout {
-                    padding-left: 8px;
-                    padding-right: 4px;
-                    spacing: 8px;
-                    VerticalLayout {
-                        alignment: center;
-                        Dot {
-                            tone: member.tone;
+                    chip := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.open-services();
                         }
                     }
 
-                    Text {
-                        text: member.name;
-                        color: Theme.text;
-                        min-width: 64px;
-                        vertical-alignment: center;
+                    ServiceChipBody {
+                        group: group;
                     }
+                }
+            }
 
-                    Text {
-                        text: Texts.state-name(member.state) + "  ·  " + Texts.restarts(member.restarts);
-                        color: Theme.text-2;
-                        horizontal-stretch: 1;
-                        overflow: elide;
-                        vertical-alignment: center;
-                    }
+            if root.connection == Conn.connected: GroupHeading {
+                text: @tr("Need attention");
+            }
 
-                    VerticalLayout {
-                        alignment: center;
-                        IconButton {
-                            icon: Icons.logs;
-                            label: @tr("Open log");
-                            clicked => {
-                                root.open-logs(member.name);
+            if root.connection == Conn.connected && root.summary.attention.length == 0: Text {
+                text: @tr("Nothing needs attention.");
+                color: Theme.muted;
+            }
+
+            if root.connection == Conn.connected: VerticalLayout {
+                spacing: Theme.card-gap;
+                for member in root.summary.attention: RowCard {
+                    height: Theme.row-height + 4px;
+                    HorizontalLayout {
+                        padding-left: Theme.card-padding;
+                        padding-right: 6px;
+                        spacing: 8px;
+                        VerticalLayout {
+                            alignment: center;
+                            Dot {
+                                tone: member.tone;
+                            }
+                        }
+
+                        Text {
+                            text: member.name;
+                            color: Theme.text;
+                            min-width: 64px;
+                            vertical-alignment: center;
+                        }
+
+                        Text {
+                            text: Texts.state-name(member.state) + "  ·  " + Texts.restarts(member.restarts);
+                            color: Theme.text-2;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            IconButton {
+                                icon: Icons.logs;
+                                label: @tr("Open log");
+                                clicked => {
+                                    root.open-logs(member.name);
+                                }
                             }
                         }
                     }

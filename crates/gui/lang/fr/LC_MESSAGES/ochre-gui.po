@@ -1302,8 +1302,8 @@ msgstr "Les commandes du .ochre.toml de {} ont changé depuis votre lecture. Rel
 msgid "{} is already there."
 msgstr "{} existe déjà."
 
-msgid "Startup"
-msgstr "Démarrage"
+msgid "General"
+msgstr "Général"
 
 msgid "Start with Windows"
 msgstr "Lancer avec Windows"

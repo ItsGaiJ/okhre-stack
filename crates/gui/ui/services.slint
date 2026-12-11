@@ -3,7 +3,7 @@
 import { Theme } from "theme.slint";
 import { Texts } from "texts.slint";
 import { Group, Member, Conn, LogRow, Tone, Idle, SvcState } from "types.slint";
-import { BaselineText, AgentBanner, Button, Dot, Icon, IconButton, Icons, MemberDots, MenuFrame, MenuItem, Scroller, Segmented, Switch } from "controls.slint";
+import { BaselineText, AgentBanner, Button, Dot, GroupHeading, Icon, IconButton, Icons, ListRow, MemberDots, MenuFrame, MenuItem, Message, PageHeader, RowCard, Scroller, Segmented, Surface, Switch } from "controls.slint";
 import { LogView } from "logs.slint";
 
 // Restart (while on or switched on), the log, a menu for MySQL, Redis, Mailpit and
@@ -99,34 +99,25 @@ component Actions inherits HorizontalLayout {
     }
 }
 
-component MemberRow inherits Rectangle {
+component MemberRow inherits ListRow {
     in property <Member> member;
-    in property <bool> selected;
     callback act(string, string);
     callback select(string);
     callback logs(string);
 
-    height: Theme.row-height - 4px;
-    border-radius: Theme.radius-control;
-    background: selected ? Theme.selected : touch.has-hover ? Theme.hover : transparent;
-    accessible-role: list-item;
     accessible-label: root.member.name;
     accessible-item-selected: root.selected;
     accessible-action-default => {
         root.select(root.member.name);
     }
-
-    touch := TouchArea {
-        clicked => {
-            root.select(root.member.name);
-        }
+    clicked => {
+        root.select(root.member.name);
     }
 
     // Indented under the pool; the shorter name column keeps the state
-    // column in line with the rows above.
+    // column in line with the row above.
     HorizontalLayout {
-        padding-left: 54px;
-        padding-right: 6px;
+        padding-left: 48px;
         spacing: 8px;
         VerticalLayout {
             alignment: center;
@@ -167,9 +158,8 @@ component MemberRow inherits Rectangle {
     }
 }
 
-component GroupRow inherits VerticalLayout {
+component GroupRow inherits RowCard {
     in property <Group> group;
-    in property <bool> first;
     // Individual processes can be shown (Settings > Advanced).
     in property <bool> advanced;
     in property <string> log-target;
@@ -183,183 +173,175 @@ component GroupRow inherits VerticalLayout {
     property <bool> expandable: root.advanced && root.group.pool;
     // Otherwise they go on a line of their own.
     property <bool> ports-fit: ports-slot.width >= ports-size.preferred-width;
-    property <bool> selected: root.log-target == root.group.name && (root.log-filter == "" || !root.expandable);
+    property <bool> chosen: root.log-target == root.group.name && (root.log-filter == "" || !root.expandable);
+    property <bool> extra: (!root.ports-fit && root.group.port-low > 0) || root.group.error.code != "" || root.group.warnings.length > 0;
 
-    if !root.first: Rectangle {
-        height: 5px;
+    selected: root.chosen;
+    hover: touch.has-hover;
+    accessible-role: list-item;
+    accessible-label: root.group.title;
+    accessible-item-selected: root.chosen;
+
+    VerticalLayout {
+        padding-left: Theme.card-padding;
+        padding-right: 6px;
+        padding-top: 2px;
+        padding-bottom: root.extra || (root.expandable && root.group.expanded) ? 6px : 2px;
+        spacing: 2px;
         Rectangle {
-            x: 6px;
-            width: parent.width - 12px;
-            height: 1px;
-            background: Theme.border;
-        }
-    }
-
-    Rectangle {
-        height: Theme.row-height;
-        border-radius: Theme.radius-control;
-        background: root.selected ? Theme.selected : touch.has-hover ? Theme.hover : transparent;
-        accessible-role: list-item;
-        accessible-label: root.group.title;
-        accessible-item-selected: root.selected;
-        accessible-expandable: root.expandable;
-        accessible-expanded: root.expandable && root.group.expanded;
-        accessible-action-default => {
-            touch.clicked();
-        }
-        // Slint has no collapse action; the default action toggles.
-        accessible-action-expand => {
-            if root.expandable && !root.group.expanded {
-                root.toggle(root.group.name);
+            height: Theme.row-height;
+            accessible-role: button;
+            accessible-label: root.group.title;
+            accessible-expandable: root.expandable;
+            accessible-expanded: root.expandable && root.group.expanded;
+            accessible-action-default => {
+                touch.clicked();
             }
-        }
-
-        touch := TouchArea {
-            clicked => {
-                root.select(root.group.name);
-                if root.expandable {
+            // Slint has no collapse action; the default action toggles.
+            accessible-action-expand => {
+                if root.expandable && !root.group.expanded {
                     root.toggle(root.group.name);
                 }
             }
+
+            touch := TouchArea {
+                clicked => {
+                    root.select(root.group.name);
+                    if root.expandable {
+                        root.toggle(root.group.name);
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                if root.advanced: VerticalLayout {
+                    alignment: center;
+                    width: 16px;
+                    if root.group.pool: Icon {
+                        icon: root.group.expanded ? Icons.chevron-down : Icons.chevron-right;
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    Dot {
+                        tone: root.group.tone;
+                    }
+                }
+
+                BaselineText {
+                    color: Theme.text;
+                    text: root.group.title;
+                    font-weight: Theme.weight-strong;
+                    min-width: 84px;
+                }
+
+                BaselineText {
+                    text: Texts.group-state(root.group);
+                    color: Theme.text-2;
+                    min-width: 92px;
+                }
+
+                // Kept for single services too, so the ports line up.
+                Rectangle {
+                    width: 36px;
+                    if root.group.pool: MemberDots {
+                        members: root.group.members;
+                    }
+                }
+
+                // What is left of the row; the ports show here when they fit.
+                ports-slot := Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    ports-size := Text {
+                        visible: false;
+                        text: Texts.ports(root.group);
+                        font-size: Theme.font-small;
+                        accessible-role: none;
+                    }
+
+                    if root.ports-fit: BaselineText {
+                        width: parent.width;
+                        height: parent.height;
+                        text: Texts.ports(root.group);
+                        color: Theme.muted;
+                        font-size: Theme.font-small;
+                    }
+                }
+
+                Actions {
+                    // The room left goes to the ports.
+                    horizontal-stretch: 0;
+                    on: root.group.on;
+                    label: root.group.title;
+                    tool: root.group.tool;
+                    run: root.group.run;
+                    run-switch: root.group.run-switch;
+                    act(action) => {
+                        if action == "run_on" || action == "run_off" {
+                            root.service-act(action, root.group);
+                        } else {
+                            root.act(action, root.group.name);
+                        }
+                    }
+                    logs => {
+                        root.logs(root.group.name);
+                    }
+                    menu(item) => {
+                        root.service-act(item, root.group);
+                    }
+                }
+            }
         }
 
-        HorizontalLayout {
-            padding-left: 6px;
-            padding-right: 6px;
-            spacing: 8px;
-            if root.advanced: VerticalLayout {
-                alignment: center;
-                width: 16px;
-                if root.group.pool: Icon {
-                    icon: root.group.expanded ? Icons.chevron-down : Icons.chevron-right;
-                }
+        // In line with the title.
+        if !root.ports-fit && root.group.port-low > 0: HorizontalLayout {
+            padding-left: root.advanced ? 40px : 16px;
+            Text {
+                text: Texts.ports(root.group);
+                color: Theme.muted;
+                font-size: Theme.font-small;
+                overflow: elide;
+            }
+        }
+
+        if root.group.error.code != "" || root.group.warnings.length > 0: VerticalLayout {
+            padding-left: root.advanced ? 40px : 16px;
+            spacing: 2px;
+            if root.group.error.code != "": Message {
+                tone: Tone.bad;
+                text: Texts.notice-text(root.group.error);
+            }
+            for warning in root.group.warnings: Message {
+                tone: Tone.warn;
+                text: Texts.notice-text(warning);
+            }
+        }
+
+        // Under the chevron's centre.
+        if root.expandable && root.group.expanded: Rectangle {
+            Rectangle {
+                x: 8px;
+                width: 1px;
+                background: Theme.border;
             }
 
             VerticalLayout {
-                alignment: center;
-                Dot {
-                    tone: root.group.tone;
-                }
-            }
-
-            BaselineText {
-                color: Theme.text;
-                text: root.group.title;
-                font-weight: 600;
-                min-width: 84px;
-            }
-
-            BaselineText {
-                text: Texts.group-state(root.group);
-                color: Theme.text-2;
-                min-width: 92px;
-            }
-
-            // Kept for single services too, so the ports line up.
-            Rectangle {
-                width: 36px;
-                if root.group.pool: MemberDots {
-                    members: root.group.members;
-                }
-            }
-
-            // What is left of the row; the ports show here when they fit.
-            ports-slot := Rectangle {
-                horizontal-stretch: 1;
-                min-width: 0px;
-                preferred-width: 0px;
-                ports-size := Text {
-                    visible: false;
-                    text: Texts.ports(root.group);
-                    font-size: Theme.font-small;
-                    accessible-role: none;
-                }
-
-                if root.ports-fit: BaselineText {
-                    width: parent.width;
-                    height: parent.height;
-                    text: Texts.ports(root.group);
-                    color: Theme.muted;
-                    font-size: Theme.font-small;
-                }
-            }
-
-            Actions {
-                // The room left goes to the ports.
-                horizontal-stretch: 0;
-                on: root.group.on;
-                label: root.group.title;
-                tool: root.group.tool;
-                run: root.group.run;
-                run-switch: root.group.run-switch;
-                act(action) => {
-                    if action == "run_on" || action == "run_off" {
-                        root.service-act(action, root.group);
-                    } else {
-                        root.act(action, root.group.name);
+                for member in root.group.members: MemberRow {
+                    member: member;
+                    selected: root.log-filter == member.name;
+                    act(action, target) => {
+                        root.act(action, target);
                     }
-                }
-                logs => {
-                    root.logs(root.group.name);
-                }
-                menu(item) => {
-                    root.service-act(item, root.group);
-                }
-            }
-        }
-    }
-
-    // In line with the title.
-    if !root.ports-fit && root.group.port-low > 0: HorizontalLayout {
-        padding-left: root.advanced ? 46px : 22px;
-        padding-right: 6px;
-        padding-bottom: 4px;
-        Text {
-            text: Texts.ports(root.group);
-            color: Theme.muted;
-            font-size: Theme.font-small;
-            overflow: elide;
-        }
-    }
-
-    if root.group.error.code != "" || root.group.warnings.length > 0: VerticalLayout {
-        padding-left: root.advanced ? 46px : 22px;
-        padding-right: 6px;
-        padding-bottom: 6px;
-        spacing: 2px;
-        if root.group.error.code != "": Text {
-            text: Texts.notice-text(root.group.error);
-            color: Theme.bad;
-            font-size: Theme.font-small;
-            wrap: word-wrap;
-        }
-        for warning in root.group.warnings: Text {
-            text: Texts.notice-text(warning);
-            color: Theme.warn;
-            font-size: Theme.font-small;
-            wrap: word-wrap;
-        }
-    }
-
-    if root.expandable && root.group.expanded: Rectangle {
-        Rectangle {
-            x: 14px;
-            width: 1px;
-            background: Theme.border;
-        }
-
-        VerticalLayout {
-            for member in root.group.members: MemberRow {
-                member: member;
-                selected: root.log-filter == member.name;
-                act(action, target) => {
-                    root.act(action, target);
-                }
-                select(name) => {
-                    root.select(name);
-                }
-                logs(name) => {
-                    root.logs(name);
+                    select(name) => {
+                        root.select(name);
+                    }
+                    logs(name) => {
+                        root.logs(name);
+                    }
                 }
             }
         }
@@ -368,64 +350,58 @@ component GroupRow inherits VerticalLayout {
 
 // A PHP version allowed without a site (Versions page) that does not run:
 // its switch sets it to run, as MySQL's does.
-component IdleRow inherits VerticalLayout {
+component IdleRow inherits RowCard {
     in property <Idle> idle;
-    in property <bool> first;
     in property <bool> advanced;
     callback run(string);
 
-    if !root.first: Rectangle {
-        height: 5px;
+    accessible-role: list-item;
+    accessible-label: root.idle.title;
+
+    HorizontalLayout {
+        padding-left: Theme.card-padding;
+        padding-right: 6px;
+        padding-top: 2px;
+        padding-bottom: 2px;
         Rectangle {
-            x: 6px;
-            width: parent.width - 12px;
-            height: 1px;
-            background: Theme.border;
-        }
-    }
-
-    Rectangle {
-        height: Theme.row-height;
-        accessible-role: list-item;
-        accessible-label: root.idle.title;
-        HorizontalLayout {
-            padding-left: 6px;
-            padding-right: 6px;
-            spacing: 8px;
-            if root.advanced: Rectangle {
-                width: 16px;
-            }
-
-            VerticalLayout {
-                alignment: center;
-                Dot {
-                    tone: Tone.off;
+            height: Theme.row-height;
+            HorizontalLayout {
+                spacing: 8px;
+                if root.advanced: Rectangle {
+                    width: 16px;
                 }
-            }
 
-            Text {
-                color: Theme.text;
-                text: root.idle.title;
-                font-weight: 600;
-                min-width: 84px;
-                vertical-alignment: center;
-            }
+                VerticalLayout {
+                    alignment: center;
+                    Dot {
+                        tone: Tone.off;
+                    }
+                }
 
-            Text {
-                text: Texts.state-name(SvcState.stopped);
-                color: Theme.text-2;
-                min-width: 92px;
-                horizontal-stretch: 1;
-                vertical-alignment: center;
-            }
+                Text {
+                    color: Theme.text;
+                    text: root.idle.title;
+                    font-weight: Theme.weight-strong;
+                    min-width: 84px;
+                    vertical-alignment: center;
+                }
 
-            VerticalLayout {
-                alignment: center;
-                Switch {
-                    checked: false;
-                    label: root.idle.title;
-                    toggled => {
-                        root.run(root.idle.slot);
+                Text {
+                    text: Texts.state-name(SvcState.stopped);
+                    color: Theme.text-2;
+                    min-width: 92px;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    Switch {
+                        checked: false;
+                        label: root.idle.title;
+                        toggled => {
+                            root.run(root.idle.slot);
+                        }
                     }
                 }
             }
@@ -433,18 +409,15 @@ component IdleRow inherits VerticalLayout {
     }
 }
 
-component IdleCard inherits Rectangle {
+component IdleCard inherits RowCard {
     in property <Idle> idle;
     callback run(string);
 
-    border-radius: Theme.radius-card;
-    border-width: 1px;
-    border-color: Theme.border;
     accessible-role: list-item;
     accessible-label: root.idle.title;
 
     VerticalLayout {
-        padding: 12px;
+        padding: Theme.card-padding;
         spacing: 6px;
         HorizontalLayout {
             spacing: 8px;
@@ -458,7 +431,7 @@ component IdleCard inherits Rectangle {
             Text {
                 color: Theme.text;
                 text: root.idle.title;
-                font-weight: 600;
+                font-weight: Theme.weight-strong;
                 horizontal-stretch: 1;
                 overflow: elide;
                 vertical-alignment: center;
@@ -488,25 +461,14 @@ component IdleCard inherits Rectangle {
     }
 }
 
-// Running, or Off, above its part of the list.
-component SectionTitle inherits Text {
-    color: Theme.text-2;
-    font-size: Theme.font-small;
-    font-weight: 600;
-}
-
-component Card inherits Rectangle {
+component Card inherits RowCard {
     in property <Group> group;
-    in property <bool> selected;
     callback act(string, string);
     callback select(string);
     callback logs(string);
     callback service-act(string, Group);
 
-    border-radius: Theme.radius-card;
-    background: Theme.card;
-    border-width: 1px;
-    border-color: root.selected ? Theme.accent : Theme.border;
+    hover: touch.has-hover;
     accessible-role: list-item;
     accessible-label: root.group.title;
     accessible-item-selected: root.selected;
@@ -514,14 +476,14 @@ component Card inherits Rectangle {
         root.select(root.group.name);
     }
 
-    TouchArea {
+    touch := TouchArea {
         clicked => {
             root.select(root.group.name);
         }
     }
 
     VerticalLayout {
-        padding: 12px;
+        padding: Theme.card-padding;
         spacing: 6px;
         HorizontalLayout {
             spacing: 8px;
@@ -535,7 +497,7 @@ component Card inherits Rectangle {
             Text {
                 color: Theme.text;
                 text: root.group.title;
-                font-weight: 600;
+                font-weight: Theme.weight-strong;
                 horizontal-stretch: 1;
                 overflow: elide;
                 vertical-alignment: center;
@@ -630,21 +592,13 @@ export component Services inherits VerticalLayout {
     property <string> shown-filter: root.log-open ? root.log-filter : "";
     property <length> card-min: 190px;
     property <length> card-height: 112px;
-    property <length> gap: 8px;
+    property <length> gap: Theme.card-gap;
 
-    padding: 12px;
-    spacing: 8px;
+    padding: Theme.page-padding;
+    spacing: Theme.card-gap;
 
-    HorizontalLayout {
-        spacing: 6px;
-        Text {
-            color: Theme.text;
-            text: @tr("Services");
-            font-size: Theme.font-heading;
-            font-weight: 600;
-            horizontal-stretch: 1;
-            vertical-alignment: center;
-        }
+    PageHeader {
+        title: @tr("Services");
 
         if root.connection == Conn.connected && root.any-on: VerticalLayout {
             alignment: center;
@@ -678,9 +632,12 @@ export component Services inherits VerticalLayout {
             width: 4px;
         }
 
-        Segmented {
-            options: [@tr("List"), @tr("Cards")];
-            current <=> root.view;
+        VerticalLayout {
+            alignment: center;
+            Segmented {
+                options: [@tr("List"), @tr("Cards")];
+                current <=> root.view;
+            }
         }
     }
 
@@ -721,16 +678,13 @@ export component Services inherits VerticalLayout {
             rows := VerticalLayout {
                 width: parent.width;
                 alignment: start;
-                if root.running.length > 0: HorizontalLayout {
-                    padding-left: 6px;
-                    padding-bottom: 2px;
-                    SectionTitle {
-                        text: @tr("Running");
-                    }
+                spacing: Theme.card-gap;
+                if root.running.length > 0: GroupHeading {
+                    text: @tr("Running");
+                    first: true;
                 }
                 for group[index] in root.running: GroupRow {
                     group: group;
-                    first: index == 0;
                     advanced: root.advanced;
                     log-target: root.shown-target;
                     log-filter: root.shown-filter;
@@ -750,17 +704,12 @@ export component Services inherits VerticalLayout {
                         root.service-act(action, group);
                     }
                 }
-                if root.off.length + root.idle.length > 0: HorizontalLayout {
-                    padding-left: 6px;
-                    padding-top: root.running.length > 0 ? 14px : 0px;
-                    padding-bottom: 2px;
-                    SectionTitle {
-                        text: @tr("Off");
-                    }
+                if root.off.length + root.idle.length > 0: GroupHeading {
+                    text: @tr("Off");
+                    first: root.running.length == 0;
                 }
                 for group[index] in root.off: GroupRow {
                     group: group;
-                    first: index == 0;
                     advanced: root.advanced;
                     log-target: root.shown-target;
                     log-filter: root.shown-filter;
@@ -782,7 +731,6 @@ export component Services inherits VerticalLayout {
                 }
                 for idle[index] in root.idle: IdleRow {
                     idle: idle;
-                    first: index == 0 && root.off.length == 0;
                     advanced: root.advanced;
                     run(slot) => {
                         root.run-php(slot);
@@ -800,9 +748,10 @@ export component Services inherits VerticalLayout {
             cards := VerticalLayout {
                 width: parent.width;
                 alignment: start;
-                spacing: 6px;
-                if root.running.length > 0: SectionTitle {
+                spacing: Theme.card-gap;
+                if root.running.length > 0: GroupHeading {
                     text: @tr("Running");
+                    first: true;
                 }
                 if root.running.length > 0: Rectangle {
                     height: Math.ceil(root.running.length / grid.columns) * (root.card-height + root.gap) - root.gap;
@@ -827,11 +776,9 @@ export component Services inherits VerticalLayout {
                         }
                     }
                 }
-                if root.off.length + root.idle.length > 0: HorizontalLayout {
-                    padding-top: root.running.length > 0 ? 8px : 0px;
-                    SectionTitle {
-                        text: @tr("Off");
-                    }
+                if root.off.length + root.idle.length > 0: GroupHeading {
+                    text: @tr("Off");
+                    first: root.running.length == 0;
                 }
                 if root.off.length + root.idle.length > 0: Rectangle {
                     height: Math.ceil((root.off.length + root.idle.length) / grid.columns) * (root.card-height + root.gap) - root.gap;
@@ -888,7 +835,7 @@ export component Services inherits VerticalLayout {
                     text: root.log-filter != "" ? root.log-filter : root.log-group.title;
                     color: Theme.text;
                     font-size: Theme.font-small;
-                    font-weight: 600;
+                    font-weight: Theme.weight-strong;
                     horizontal-stretch: 1;
                     overflow: elide;
                     vertical-alignment: center;

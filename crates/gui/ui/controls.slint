@@ -45,6 +45,126 @@ export component Icon inherits Path {
     fill: transparent;
 }
 
+// A card: its fill, edge, and the shadow or highlight that lifts it.
+export component Surface inherits Rectangle {
+    border-radius: Theme.radius-card;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-offset-y: 1px;
+    drop-shadow-blur: 2px;
+    drop-shadow-color: Theme.card-shadow;
+
+    Rectangle {
+        x: Theme.radius-card * 0.6;
+        y: 1px;
+        width: parent.width - 2 * self.x;
+        height: 1px;
+        background: Theme.card-highlight;
+    }
+}
+
+// The track that holds the top bar's tabs.
+export component TabTrack inherits Rectangle {
+    height: 34px;
+    border-radius: Theme.radius-control + 2px;
+    background: Theme.track;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    HorizontalLayout {
+        padding: 3px;
+        spacing: 2px;
+        @children
+    }
+}
+
+// One item of a list (a site, a service, a site's commands, a version).
+export component RowCard inherits Surface {
+    in property <bool> selected;
+    // It reacts to a click: lit under the pointer.
+    in property <bool> hover;
+    background: root.selected ? Theme.card-selected : root.hover ? Theme.card-hover : Theme.card;
+    border-color: root.selected ? Theme.accent : root.hover ? Theme.border-control : Theme.border;
+}
+
+// Above a group of cards: a project folder, Running, a tool.
+export component GroupHeading inherits HorizontalLayout {
+    in property <string> text;
+    // The first group of the list: no room above it.
+    in property <bool> first;
+    padding-top: root.first ? 0 : Theme.group-gap - Theme.card-gap;
+    spacing: 8px;
+    Text {
+        text: root.text;
+        color: Theme.text-2;
+        font-size: Theme.font-small;
+        font-weight: Theme.weight-strong;
+        horizontal-stretch: 1;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+
+    @children
+}
+
+// One setting: what it is on the left, its control at the right edge.
+export component SettingCard inherits Surface {
+    in property <string> title;
+    in property <string> note;
+    in property <color> note-color: Theme.muted;
+    min-height: Theme.control-height + 16px;
+    accessible-role: groupbox;
+    accessible-label: root.title;
+
+    HorizontalLayout {
+        padding-left: Theme.card-padding;
+        padding-right: Theme.card-padding;
+        padding-top: 7px;
+        padding-bottom: 7px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text {
+                text: root.title;
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+
+            if root.note != "": Text {
+                text: root.note;
+                color: root.note-color;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+            @children
+        }
+    }
+}
+
+// Ochre's mark: an ochre square with a light top edge.
+export component Logo inherits Rectangle {
+    width: 22px;
+    height: 22px;
+    border-radius: 7px;
+    background: Theme.brand;
+
+    Rectangle {
+        x: 4px;
+        y: 1px;
+        width: parent.width - 8px;
+        height: 1px;
+        background: Theme.primary-highlight;
+    }
+}
+
 export component Dot inherits Rectangle {
     in property <Tone> tone;
     width: 8px;
@@ -62,11 +182,14 @@ export component Button inherits Rectangle {
     height: Theme.control-height;
     min-width: label.preferred-width + 18px;
     border-radius: Theme.radius-control;
-    border-width: primary ? 0 : 1px;
-    border-color: Theme.border;
+    border-width: 1px;
+    border-color: primary ? Theme.primary-edge : Theme.border-control;
+    drop-shadow-offset-y: 1px;
+    drop-shadow-blur: 2px;
+    drop-shadow-color: !enabled ? transparent : primary ? Theme.primary-shadow : Theme.control-shadow;
     background: primary
         ? (touch.pressed ? Theme.accent.darker(15%) : touch.has-hover ? Theme.accent.brighter(8%) : Theme.accent)
-        : (touch.pressed ? Theme.pressed : touch.has-hover ? Theme.hover : Theme.card);
+        : (touch.pressed ? Theme.control-pressed : touch.has-hover ? Theme.control-hover : Theme.control);
     opacity: enabled ? 1 : 0.45;
     accessible-role: button;
     accessible-label: text;
@@ -77,13 +200,22 @@ export component Button inherits Rectangle {
         }
     }
 
+    // A 1 px line just inside the top edge.
+    if primary: Rectangle {
+        x: Theme.radius-control * 0.6;
+        y: 1px;
+        width: parent.width - 2 * self.x;
+        height: 1px;
+        background: Theme.primary-highlight;
+    }
+
     label := Text {
         width: parent.width;
         height: parent.height;
         text: root.text;
         color: primary ? Theme.on-accent : Theme.text;
         font-size: Theme.font-small;
-        font-weight: 500;
+        font-weight: Theme.weight-body;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -124,6 +256,39 @@ export component IconButton inherits Rectangle {
     }
 }
 
+// Every page's title row, as tall on every page so the title does not move:
+// the title at the left (after Back on a page inside a page), the page's
+// buttons at the right.
+export component PageHeader inherits HorizontalLayout {
+    in property <string> title;
+    in property <bool> back;
+    callback go-back();
+
+    height: Theme.header-height;
+    spacing: 6px;
+    if root.back: VerticalLayout {
+        alignment: center;
+        Button {
+            text: @tr("Back");
+            clicked => {
+                root.go-back();
+            }
+        }
+    }
+
+    Text {
+        text: root.title;
+        color: Theme.text;
+        font-size: Theme.font-heading;
+        font-weight: Theme.weight-strong;
+        horizontal-stretch: 1;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+
+    @children
+}
+
 // One option of a segmented control; Segmented and the log pickers use it.
 export component SegmentItem inherits Rectangle {
     in property <string> text;
@@ -131,8 +296,13 @@ export component SegmentItem inherits Rectangle {
     callback clicked;
 
     min-width: label.preferred-width + 20px;
-    border-radius: Theme.radius-control;
-    background: active ? Theme.raised : touch.has-hover ? Theme.hover : transparent;
+    border-radius: Theme.radius-control - 2px;
+    background: active ? Theme.control : touch.has-hover ? Theme.hover : transparent;
+    border-width: active ? 1px : 0;
+    border-color: Theme.border-control;
+    drop-shadow-offset-y: active ? 1px : 0;
+    drop-shadow-blur: active ? 2px : 0;
+    drop-shadow-color: active ? Theme.control-shadow : transparent;
     accessible-role: tab;
     accessible-label: text;
     accessible-item-selected: active;
@@ -144,9 +314,9 @@ export component SegmentItem inherits Rectangle {
         width: parent.width;
         height: parent.height;
         text: root.text;
-        color: root.active ? Theme.text : Theme.muted;
+        color: root.active ? Theme.text : Theme.text-2;
         font-size: Theme.font-small;
-        font-weight: root.active ? 600 : Theme.weight-body;
+        font-weight: Theme.weight-body;
         vertical-alignment: center;
         horizontal-alignment: center;
     }
@@ -161,9 +331,9 @@ export component SegmentItem inherits Rectangle {
 
 // The frame around SegmentItems.
 export component SegmentBar inherits Rectangle {
-    height: Theme.control-height + 4px;
-    border-radius: Theme.radius-control + 2px;
-    background: Theme.panel;
+    height: Theme.control-height;
+    border-radius: Theme.radius-control;
+    background: Theme.track;
     border-width: 1px;
     border-color: Theme.border;
     accessible-role: tab-list;
@@ -200,7 +370,7 @@ export component Switch inherits Rectangle {
     border-radius: 9px;
     background: checked ? Theme.accent : touch.has-hover ? Theme.pressed : Theme.hover;
     border-width: checked ? 0 : 1px;
-    border-color: Theme.border;
+    border-color: Theme.border-control;
     accessible-role: switch;
     accessible-label: label;
     accessible-checkable: true;
@@ -232,6 +402,7 @@ export component MemberDots inherits HorizontalLayout {
     in property <[Member]> members;
     spacing: 3px;
     alignment: start;
+    horizontal-stretch: 0;
     for member in root.members: VerticalLayout {
         alignment: center;
         Dot {
@@ -244,15 +415,11 @@ export component MemberDots inherits HorizontalLayout {
 }
 
 // Shown in place of content while the agent is not connected.
-export component AgentBanner inherits Rectangle {
+export component AgentBanner inherits Surface {
     in property <Conn> connection;
     callback start-agent();
 
     height: 44px;
-    border-radius: Theme.radius-card;
-    background: Theme.card;
-    border-width: 1px;
-    border-color: Theme.border;
     HorizontalLayout {
         padding-left: 12px;
         padding-right: 10px;
@@ -287,9 +454,15 @@ export component NavItem inherits Rectangle {
     in property <bool> rail;
     callback clicked;
 
+    // Drawn like the top bar's tabs: the open page raised.
     height: 30px;
     border-radius: Theme.radius-control;
-    background: active ? Theme.selected : touch.has-hover ? Theme.hover : transparent;
+    background: active ? Theme.control : touch.has-hover ? Theme.hover : transparent;
+    border-width: active ? 1px : 0;
+    border-color: Theme.border-control;
+    drop-shadow-offset-y: active ? 1px : 0;
+    drop-shadow-blur: active ? 2px : 0;
+    drop-shadow-color: active ? Theme.control-shadow : transparent;
     accessible-role: tab;
     accessible-label: text;
     accessible-item-selected: active;
@@ -297,31 +470,22 @@ export component NavItem inherits Rectangle {
         clicked();
     }
 
-    if active: Rectangle {
-        x: 0;
-        y: (parent.height - 14px) / 2;
-        width: 3px;
-        height: 14px;
-        border-radius: 1.5px;
-        background: Theme.accent;
-    }
-
     HorizontalLayout {
         padding-left: root.rail ? 0 : 10px;
-        spacing: 10px;
+        spacing: 12px;
         alignment: root.rail ? center : start;
         VerticalLayout {
             alignment: center;
             Icon {
                 icon: root.icon;
-                color: root.active ? Theme.accent : Theme.text-2;
+                color: root.active ? Theme.brand : Theme.text-2;
             }
         }
 
         if !root.rail: Text {
             text: root.text;
             color: root.active ? Theme.text : Theme.text-2;
-            font-weight: root.active ? 600 : Theme.weight-body;
+            font-weight: root.active ? Theme.weight-strong : Theme.weight-body;
             vertical-alignment: center;
         }
     }
@@ -344,7 +508,12 @@ export component TopTab inherits Rectangle {
 
     height: 28px;
     border-radius: Theme.radius-control;
-    background: active ? Theme.selected : touch.has-hover ? Theme.hover : transparent;
+    background: active ? Theme.control : touch.has-hover ? Theme.hover : transparent;
+    border-width: active ? 1px : 0;
+    border-color: Theme.border-control;
+    drop-shadow-offset-y: active ? 1px : 0;
+    drop-shadow-blur: active ? 2px : 0;
+    drop-shadow-color: active ? Theme.control-shadow : transparent;
     accessible-role: tab;
     accessible-label: text;
     accessible-item-selected: active;
@@ -360,25 +529,16 @@ export component TopTab inherits Rectangle {
             alignment: center;
             Icon {
                 icon: root.icon;
-                color: root.active ? Theme.accent : Theme.text-2;
+                color: root.active ? Theme.brand : Theme.text-2;
             }
         }
 
         if !root.compact: Text {
             text: root.text;
             color: root.active ? Theme.text : Theme.text-2;
-            font-weight: root.active ? 600 : Theme.weight-body;
+            font-weight: root.active ? Theme.weight-strong : Theme.weight-body;
             vertical-alignment: center;
         }
-    }
-
-    if active: Rectangle {
-        x: 8px;
-        y: parent.height - 2px;
-        width: parent.width - 16px;
-        height: 2px;
-        border-radius: 1px;
-        background: Theme.accent;
     }
 
     touch := TouchArea {
@@ -395,12 +555,15 @@ export component DropButton inherits Rectangle {
     in property <string> label;
     callback clicked;
 
-    height: Theme.control-height + 4px;
+    height: Theme.control-height;
     min-width: 120px;
     border-radius: Theme.radius-control;
     border-width: 1px;
-    border-color: Theme.border;
-    background: touch.pressed ? Theme.pressed : touch.has-hover ? Theme.hover : Theme.card;
+    border-color: Theme.border-control;
+    drop-shadow-offset-y: 1px;
+    drop-shadow-blur: 2px;
+    drop-shadow-color: Theme.control-shadow;
+    background: touch.pressed ? Theme.control-pressed : touch.has-hover ? Theme.control-hover : Theme.control;
     accessible-role: combobox;
     accessible-label: root.label;
     accessible-value: root.text;
@@ -416,7 +579,7 @@ export component DropButton inherits Rectangle {
             text: root.text;
             color: Theme.text;
             font-size: Theme.font-small;
-            font-weight: 600;
+            font-weight: Theme.weight-body;
             horizontal-stretch: 1;
             overflow: elide;
             vertical-alignment: center;
@@ -440,12 +603,12 @@ export component DropButton inherits Rectangle {
 
 export component MenuFrame inherits Rectangle {
     border-radius: Theme.radius-control + 2px;
-    background: Theme.dark ? #2a221c : #ffffff;
+    background: Theme.popup;
     border-width: 1px;
     border-color: Theme.border;
     drop-shadow-blur: 8px;
     drop-shadow-offset-y: 2px;
-    drop-shadow-color: #00000030;
+    drop-shadow-color: Theme.menu-shadow;
 
     VerticalLayout {
         padding: 3px;
@@ -485,7 +648,7 @@ export component MenuItem inherits Rectangle {
             text: root.text;
             color: Theme.text;
             font-size: Theme.font-small;
-            font-weight: root.active ? 600 : Theme.weight-body;
+            font-weight: root.active ? Theme.weight-strong : Theme.weight-body;
             vertical-alignment: center;
         }
     }
@@ -505,7 +668,7 @@ component CaptionButton inherits Rectangle {
     callback clicked;
 
     width: 46px;
-    background: touch.has-hover ? (root.danger ? #c42b1c : touch.pressed ? Theme.pressed : Theme.hover) : transparent;
+    background: touch.has-hover ? (root.danger ? Theme.close-hover : touch.pressed ? Theme.pressed : Theme.hover) : transparent;
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => {
@@ -514,7 +677,7 @@ component CaptionButton inherits Rectangle {
 
     Icon {
         icon: root.icon;
-        color: root.danger && touch.has-hover ? #ffffff : Theme.text-2;
+        color: root.danger && touch.has-hover ? Theme.on-close : Theme.text-2;
     }
 
     touch := TouchArea {
@@ -567,11 +730,11 @@ export component Field inherits Rectangle {
     callback accepted(string);
     callback edited(string);
 
-    height: Theme.control-height + 6px;
+    height: Theme.control-height;
     border-radius: Theme.radius-control;
     border-width: 1px;
-    border-color: root.invalid ? Theme.bad : input.has-focus ? Theme.accent : Theme.border;
-    background: root.read-only ? Theme.panel : Theme.card;
+    border-color: root.invalid ? Theme.bad : input.has-focus ? Theme.accent : Theme.border-control;
+    background: root.read-only ? Theme.inset : Theme.card;
     clip: true;
 
     if root.text == "" && !input.has-focus: Text {
@@ -801,9 +964,100 @@ export component Badge inherits Rectangle {
     label := Text {
         text: root.text;
         color: Theme.text;
-        font-size: 11px;
-        font-weight: 600;
+        font-size: Theme.font-badge;
+        font-weight: Theme.weight-strong;
         horizontal-alignment: center;
         vertical-alignment: center;
+    }
+}
+
+// A short line under what it concerns, coloured by its tone: a warning, an error.
+export component Message inherits Text {
+    in property <Tone> tone: Tone.bad;
+    color: Theme.tone-color(root.tone);
+    font-size: Theme.font-small;
+    wrap: word-wrap;
+}
+
+// A short explanation under a field or a choice.
+export component Hint inherits Text {
+    color: Theme.muted;
+    font-size: Theme.font-small;
+    wrap: word-wrap;
+}
+
+// A line inside a card (a pool's process, a site's command, a database): lit
+// under the pointer, tinted when chosen.
+export component ListRow inherits Rectangle {
+    in property <bool> selected;
+    out property <bool> has-hover: touch.has-hover;
+    callback clicked;
+
+    height: Theme.row-height - 4px;
+    border-radius: Theme.radius-control;
+    background: root.selected ? Theme.selected : touch.has-hover ? Theme.hover : transparent;
+    accessible-role: list-item;
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// A dialog over the dimmed window, which takes no clicks while it shows.
+export component Modal inherits Rectangle {
+    in property <length> box-width: 440px;
+    in property <length> spacing: 10px;
+
+    background: Theme.scrim;
+    TouchArea { }
+
+    Rectangle {
+        width: Math.min(root.width - 48px, root.box-width);
+        height: Math.min(root.height - 24px, body.preferred-height);
+        border-radius: Theme.radius-card;
+        background: Theme.popup;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 16px;
+        drop-shadow-color: Theme.dialog-shadow;
+        clip: true;
+
+        body := VerticalLayout {
+            padding: 16px;
+            spacing: root.spacing;
+            @children
+        }
+    }
+}
+
+// Commands or a file to read: monospace on the inset, scrolling past its
+// tallest.
+export component CodeBox inherits Rectangle {
+    in property <string> text;
+    in property <length> tallest: 240px;
+
+    height: Math.min(root.tallest, code.preferred-height + 12px);
+    border-radius: Theme.radius-control;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.inset;
+
+    Scroller {
+        x: 8px;
+        y: 6px;
+        width: parent.width - 16px;
+        height: parent.height - 12px;
+        content-height: code.preferred-height;
+        bar-x: self.width;
+        code := Text {
+            width: parent.width;
+            text: root.text;
+            color: Theme.text;
+            font-family: Theme.font-mono;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
     }
 }

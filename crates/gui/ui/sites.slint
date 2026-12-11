@@ -3,13 +3,7 @@
 import { Theme } from "theme.slint";
 import { Texts } from "texts.slint";
 import { Site, SiteState, SiteForm, DomainRow, FormErrors, Conn, Ask, Tone, Panel, NeedRow, Notice, Task } from "types.slint";
-import { BaselineText, AgentBanner, Button, Choice, Dot, Field, Icon, IconButton, Icons, MenuFrame, MenuItem, Scroller, Switch } from "controls.slint";
-
-component GroupTitle inherits Text {
-    color: Theme.text-2;
-    font-size: Theme.font-small;
-    font-weight: 600;
-}
+import { BaselineText, AgentBanner, Button, Choice, CodeBox, Dot, Field, GroupHeading, Icon, IconButton, Icons, MenuFrame, MenuItem, PageHeader, RowCard, Scroller, Switch, Message, Hint } from "controls.slint";
 
 component SiteRow inherits VerticalLayout {
     in property <Site> site;
@@ -31,100 +25,125 @@ component SiteRow inherits VerticalLayout {
     property <string> processes-text: root.site.processes.length == 0 ? "" : root.site.state == SiteState.enabled ? @tr("{}/{} processes running", root.site.processes-running, root.site.processes.length) : @tr("{n} process, off with the site" | "{n} processes, off with the site" % root.site.processes.length);
     property <string> schedules-text: root.site.schedules.length == 0 ? "" : root.site.state != SiteState.enabled && root.site.processes.length == 0 ? @tr("{n} schedule, off with the site" | "{n} schedules, off with the site" % root.site.schedules.length) : @tr("{n} schedule" | "{n} schedules" % root.site.schedules.length);
 
-    if root.site.group-start && !root.first: Rectangle {
-        height: 17px;
-        Rectangle {
-            x: 6px;
-            y: 8px;
-            width: parent.width - 12px;
-            height: 1px;
-            background: Theme.border;
-        }
+    property <bool> extra: root.site.error.code != "" || root.site.warnings.length > 0 || root.processes-text != "" || root.schedules-text != "";
+
+    spacing: Theme.card-gap;
+
+    if root.site.group-start: GroupHeading {
+        text: root.site.group;
+        first: root.first;
     }
 
-    if root.site.group-start: HorizontalLayout {
-        padding-left: 6px;
-        padding-bottom: 2px;
-        GroupTitle {
-            text: root.site.group;
-        }
-    }
-
-    Rectangle {
-        height: Theme.row-height;
-        border-radius: Theme.radius-control;
-        background: touch.has-hover ? Theme.hover : transparent;
+    RowCard {
         accessible-role: list-item;
         accessible-label: root.site.name;
 
-        touch := TouchArea { }
-
-        HorizontalLayout {
-            padding-left: 6px;
-            padding-right: 4px;
-            spacing: 8px;
-            VerticalLayout {
-                alignment: center;
-                Dot {
-                    tone: root.site.tone;
+        VerticalLayout {
+            padding-left: Theme.card-padding;
+            padding-right: 6px;
+            padding-top: 2px;
+            padding-bottom: root.extra ? 8px : 2px;
+            spacing: 2px;
+            HorizontalLayout {
+                height: Theme.row-height;
+                spacing: 8px;
+                VerticalLayout {
+                    alignment: center;
+                    Dot {
+                        tone: root.site.tone;
+                    }
                 }
-            }
 
-            BaselineText {
-                text: root.site.name;
-                color: Theme.text;
-                font-weight: 600;
-                min-width: 70px;
-                max-width: 160px;
-            }
+                BaselineText {
+                    text: root.site.name;
+                    color: Theme.text;
+                    font-weight: Theme.weight-strong;
+                    min-width: 70px;
+                    max-width: 160px;
+                }
 
-            BaselineText {
-                text: root.site.domain == "" ? @tr("no domain") : root.site.more > 0 ? root.site.domain + "  +" + root.site.more : root.site.domain;
-                color: root.site.domain == "" ? Theme.muted : Theme.text-2;
-                horizontal-stretch: 1;
-            }
+                BaselineText {
+                    text: root.site.domain == "" ? @tr("no domain") : root.site.more > 0 ? root.site.domain + "  +" + root.site.more : root.site.domain;
+                    color: root.site.domain == "" ? Theme.muted : Theme.text-2;
+                    horizontal-stretch: 1;
+                }
 
-            BaselineText {
-                text: root.site.php == "" ? "" : "PHP " + root.site.php;
-                color: Theme.muted;
-                font-size: Theme.font-small;
-                min-width: 52px;
-            }
+                BaselineText {
+                    text: root.site.php == "" ? "" : "PHP " + root.site.php;
+                    color: Theme.muted;
+                    font-size: Theme.font-small;
+                    min-width: 52px;
+                }
 
-            VerticalLayout {
-                alignment: center;
-                IconButton {
-                    icon: Icons.open;
-                    label: @tr("Open {}", root.site.name);
-                    opacity: root.site.url == "" ? 0.35 : 1;
-                    clicked => {
-                        if root.site.url != "" {
-                            root.open(root.site.url);
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        icon: Icons.open;
+                        label: @tr("Open {}", root.site.name);
+                        opacity: root.site.url == "" ? 0.35 : 1;
+                        clicked => {
+                            if root.site.url != "" {
+                                root.open(root.site.url);
+                            }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    Switch {
+                        checked: root.site.state == SiteState.enabled;
+                        label: root.site.name;
+                        toggled => {
+                            if root.site.state != SiteState.invalid {
+                                root.enabled(root.site.id, root.site.state != SiteState.enabled);
+                            }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        icon: Icons.more;
+                        label: @tr("More for {}", root.site.name);
+                        clicked => {
+                            menu.show();
                         }
                     }
                 }
             }
 
-            VerticalLayout {
-                alignment: center;
-                Switch {
-                    checked: root.site.state == SiteState.enabled;
-                    label: root.site.name;
-                    toggled => {
-                        if root.site.state != SiteState.invalid {
-                            root.enabled(root.site.id, root.site.state != SiteState.enabled);
-                        }
-                    }
+            // Under the name.
+            if root.extra: VerticalLayout {
+                padding-left: 16px;
+                spacing: 2px;
+                if root.site.error.code != "": Message {
+                    tone: Tone.bad;
+                    text: Texts.notice-text(root.site.error);
                 }
-            }
+                for warning in root.site.warnings: Message {
+                    tone: Tone.warn;
+                    text: Texts.notice-text(warning);
+                }
 
-            VerticalLayout {
-                alignment: center;
-                more := IconButton {
-                    icon: Icons.more;
-                    label: @tr("More for {}", root.site.name);
-                    clicked => {
-                        menu.show();
+                if root.processes-text != "" || root.schedules-text != "": HorizontalLayout {
+                    alignment: start;
+                    Text {
+                        text: root.processes-text == "" ? root.schedules-text : root.schedules-text == "" ? root.processes-text : @tr("{} · {}", root.processes-text, root.schedules-text);
+                        color: commands-link.has-hover ? Theme.text : Theme.text-2;
+                        font-size: Theme.font-small;
+                        accessible-role: button;
+                        accessible-action-default => {
+                            root.open-commands();
+                        }
+
+                        commands-link := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.open-commands();
+                            }
+                        }
                     }
                 }
             }
@@ -132,7 +151,7 @@ component SiteRow inherits VerticalLayout {
 
         menu := PopupWindow {
             x: parent.width - 234px;
-            y: parent.height;
+            y: Theme.row-height + 2px;
             width: 230px;
             MenuFrame {
                 if root.site.state != SiteState.invalid: MenuItem {
@@ -186,47 +205,6 @@ component SiteRow inherits VerticalLayout {
             }
         }
     }
-
-    if root.site.error.code != "" || root.site.warnings.length > 0: VerticalLayout {
-        padding-left: 22px;
-        padding-right: 6px;
-        padding-bottom: 4px;
-        spacing: 2px;
-        if root.site.error.code != "": Text {
-            text: Texts.notice-text(root.site.error);
-            color: Theme.bad;
-            font-size: Theme.font-small;
-            wrap: word-wrap;
-        }
-        for warning in root.site.warnings: Text {
-            text: Texts.notice-text(warning);
-            color: Theme.warn;
-            font-size: Theme.font-small;
-            wrap: word-wrap;
-        }
-    }
-
-    if root.processes-text != "" || root.schedules-text != "": HorizontalLayout {
-        padding-left: 22px;
-        padding-bottom: 4px;
-        alignment: start;
-        Text {
-            text: root.processes-text == "" ? root.schedules-text : root.schedules-text == "" ? root.processes-text : @tr("{} · {}", root.processes-text, root.schedules-text);
-            color: commands-link.has-hover ? Theme.text : Theme.text-2;
-            font-size: Theme.font-small;
-            accessible-role: button;
-            accessible-action-default => {
-                root.open-commands();
-            }
-
-            commands-link := TouchArea {
-                mouse-cursor: pointer;
-                clicked => {
-                    root.open-commands();
-                }
-            }
-        }
-    }
 }
 
 // A label, the control, and the error under it.
@@ -249,11 +227,9 @@ component FormRow inherits VerticalLayout {
 
     if root.error != "": HorizontalLayout {
         padding-left: 106px;
-        Text {
+        Message {
+            tone: Tone.bad;
             text: root.error;
-            color: Theme.bad;
-            font-size: Theme.font-small;
-            wrap: word-wrap;
         }
     }
 }
@@ -287,13 +263,6 @@ component SiteFormPanel inherits Scroller {
         spacing: 10px;
         alignment: start;
 
-        Text {
-            text: root.form.editing ? @tr("Edit {}", root.form.name) : @tr("Add a site");
-            color: Theme.text;
-            font-size: Theme.font-heading;
-            font-weight: 600;
-        }
-
         FormRow {
             label: @tr("Folder");
             error: root.errors.path.code == "" ? "" : Texts.notice-text(root.errors.path);
@@ -322,11 +291,8 @@ component SiteFormPanel inherits Scroller {
             }
         }
 
-        if !root.form.filled: Text {
+        if !root.form.filled: Hint {
             text: @tr("Choose the folder that holds the site, or type its path and press Enter. Ochre reads it and fills in the rest, which you can change before saving.");
-            color: Theme.muted;
-            font-size: Theme.font-small;
-            wrap: word-wrap;
         }
 
         if root.form.filled: FormRow {
@@ -428,11 +394,9 @@ component SiteFormPanel inherits Scroller {
                         }
                     }
 
-                    if domain.warning.code != "": Text {
+                    if domain.warning.code != "": Message {
+                        tone: Tone.warn;
                         text: Texts.notice-text(domain.warning);
-                        color: Theme.warn;
-                        font-size: Theme.font-small;
-                        wrap: word-wrap;
                     }
                 }
 
@@ -497,11 +461,9 @@ component SiteFormPanel inherits Scroller {
                     wrap: word-wrap;
                 }
 
-                if root.form.shared-error.code != "": Text {
+                if root.form.shared-error.code != "": Message {
+                    tone: Tone.bad;
                     text: Texts.notice-text(root.form.shared-error);
-                    color: Theme.bad;
-                    font-size: Theme.font-small;
-                    wrap: word-wrap;
                 }
 
                 for need in root.needs: HorizontalLayout {
@@ -527,11 +489,8 @@ component SiteFormPanel inherits Scroller {
                     }
                 }
 
-                if root.needs.length > 0: Text {
+                if root.needs.length > 0: Hint {
                     text: @tr("Nothing is installed or turned on until you click it.");
-                    color: Theme.muted;
-                    font-size: Theme.font-small;
-                    wrap: word-wrap;
                 }
 
                 if root.task.code != "": Text {
@@ -548,26 +507,9 @@ component SiteFormPanel inherits Scroller {
                     wrap: word-wrap;
                 }
 
-                if root.form.shared-commands != "": Rectangle {
-                    height: Math.min(160px, commands.preferred-height + 12px);
-                    border-radius: Theme.radius-control;
-                    background: Theme.log-bg;
-                    Scroller {
-                        x: 8px;
-                        y: 6px;
-                        width: parent.width - 16px;
-                        height: parent.height - 12px;
-                        content-height: commands.preferred-height;
-                        bar-x: self.width;
-                        commands := Text {
-                            width: parent.width;
-                            text: root.form.shared-commands;
-                            color: Theme.text;
-                            font-family: Theme.font-mono;
-                            font-size: Theme.font-small;
-                            wrap: word-wrap;
-                        }
-                    }
+                if root.form.shared-commands != "": CodeBox {
+                    text: root.form.shared-commands;
+                    tallest: 160px;
                 }
 
                 if root.form.shared-commands != "": HorizontalLayout {
@@ -594,11 +536,9 @@ component SiteFormPanel inherits Scroller {
             }
         }
 
-        if root.errors.general.code != "": Text {
+        if root.errors.general.code != "": Message {
+            tone: Tone.bad;
             text: Texts.notice-text(root.errors.general);
-            color: Theme.bad;
-            font-size: Theme.font-small;
-            wrap: word-wrap;
         }
 
         HorizontalLayout {
@@ -655,21 +595,12 @@ export component Sites inherits VerticalLayout {
     callback panel(Panel);
     callback open-commands();
 
-    padding: 12px;
-    spacing: 8px;
+    padding: Theme.page-padding;
+    spacing: Theme.card-gap;
 
-    if !root.form.open: HorizontalLayout {
-        spacing: 6px;
-        Text {
-            color: Theme.text;
-            text: @tr("Sites");
-            font-size: Theme.font-heading;
-            font-weight: 600;
-            horizontal-stretch: 1;
-            vertical-alignment: center;
-        }
-
-        if root.connection == Conn.connected: VerticalLayout {
+    PageHeader {
+        title: !root.form.open ? @tr("Sites") : root.form.editing ? @tr("Edit {}", root.form.name) : @tr("Add a site");
+        if !root.form.open && root.connection == Conn.connected: VerticalLayout {
             alignment: center;
             Button {
                 text: @tr("Add site");
@@ -740,7 +671,7 @@ export component Sites inherits VerticalLayout {
         rows := VerticalLayout {
             width: parent.width;
             alignment: start;
-            spacing: 2px;
+            spacing: Theme.card-gap;
             for site[index] in root.sites: SiteRow {
                 site: site;
                 first: index == 0;

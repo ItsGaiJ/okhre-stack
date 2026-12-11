@@ -1,52 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { Theme, Appearance } from "theme.slint";
-import { Button, Segmented, SegmentBar, SegmentItem, Switch } from "controls.slint";
+import { Button, GroupHeading, PageHeader, Scroller, Segmented, SegmentBar, SegmentItem, SettingCard, Switch } from "controls.slint";
 import { Ask, Conn, Terminals } from "types.slint";
 import { Texts } from "texts.slint";
-
-component SettingRow inherits HorizontalLayout {
-    in property <string> label;
-    in property <length> label-width: 110px;
-    spacing: 12px;
-    alignment: start;
-    Text {
-        text: root.label;
-        color: Theme.text-2;
-        min-width: root.label-width;
-        vertical-alignment: center;
-    }
-
-    @children
-}
-
-component SwitchLine inherits HorizontalLayout {
-    in-out property <bool> checked;
-    in property <string> text;
-    spacing: 12px;
-    alignment: start;
-    VerticalLayout {
-        alignment: center;
-        Switch {
-            checked: root.checked;
-            label: root.text;
-            toggled => {
-                root.checked = !root.checked;
-            }
-        }
-    }
-
-    Text {
-        text: root.text;
-        color: Theme.text;
-        vertical-alignment: center;
-    }
-}
-
-component Divider inherits Rectangle {
-    height: 1px;
-    background: Theme.border;
-}
 
 export component Settings inherits VerticalLayout {
     in-out property <int> language; // 0 English, 1 French
@@ -66,107 +23,87 @@ export component Settings inherits VerticalLayout {
     callback set-shim(bool);
     callback set-php-default(string);
 
-    padding: 12px;
-    spacing: 10px;
-    alignment: start;
+    padding: Theme.page-padding;
+    spacing: Theme.card-gap;
 
-    Text {
-        color: Theme.text;
-        text: @tr("Settings");
-        font-size: Theme.font-heading;
-        font-weight: 600;
+    PageHeader {
+        title: @tr("Settings");
     }
 
-    SettingRow {
-        label: @tr("Language");
-        Segmented {
-            // Each language under its own name, never translated.
-            options: ["English", "Français"];
-            current <=> root.language;
-            selected(index) => {
-                root.language-selected(index);
+    Scroller {
+        vertical-stretch: 1;
+        content-height: body.preferred-height;
+        body := VerticalLayout {
+            width: parent.width;
+            alignment: start;
+            spacing: Theme.card-gap;
+
+            GroupHeading {
+                text: @tr("General");
+                first: true;
             }
-        }
-    }
 
-    SettingRow {
-        label: @tr("Appearance");
-        Segmented {
-            options: [@tr("System"), @tr("Light"), @tr("Dark")];
-            current: Theme.appearance == Appearance.system ? 0 : Theme.appearance == Appearance.light ? 1 : 2;
-            selected(index) => {
-                Theme.appearance = index == 0 ? Appearance.system : index == 1 ? Appearance.light : Appearance.dark;
-            }
-        }
-    }
-
-    SettingRow {
-        label: @tr("Navigation");
-        Segmented {
-            options: [@tr("Sidebar"), @tr("Top bar")];
-            current <=> root.navigation;
-        }
-    }
-
-    SettingRow {
-        label: @tr("Startup");
-        VerticalLayout {
-            spacing: 4px;
-            HorizontalLayout {
-                spacing: 12px;
-                alignment: start;
-                VerticalLayout {
-                    alignment: center;
-                    Switch {
-                        checked: root.start-with-windows;
-                        label: @tr("Start with Windows");
-                        toggled => {
-                            root.set-start-with-windows(!root.start-with-windows);
-                        }
+            SettingCard {
+                title: @tr("Language");
+                Segmented {
+                    // Each language under its own name, never translated.
+                    options: ["English", "Français"];
+                    current <=> root.language;
+                    selected(index) => {
+                        root.language-selected(index);
                     }
                 }
+            }
 
-                Text {
-                    text: @tr("Start with Windows");
-                    color: Theme.text;
-                    vertical-alignment: center;
+            SettingCard {
+                title: @tr("Appearance");
+                Segmented {
+                    options: [@tr("System"), @tr("Light"), @tr("Dark")];
+                    current: Theme.appearance == Appearance.system ? 0 : Theme.appearance == Appearance.light ? 1 : 2;
+                    selected(index) => {
+                        Theme.appearance = index == 0 ? Appearance.system : index == 1 ? Appearance.light : Appearance.dark;
+                    }
                 }
             }
 
-            Text {
-                text: @tr("When you sign in, Ochre Stack starts in the notification area, with the agent.");
-                color: Theme.muted;
-                font-size: Theme.font-small;
-                wrap: word-wrap;
+            SettingCard {
+                title: @tr("Navigation");
+                Segmented {
+                    options: [@tr("Sidebar"), @tr("Top bar")];
+                    current <=> root.navigation;
+                }
             }
-        }
-    }
 
-    SettingRow {
-        label: @tr("Reset");
-        Button {
-            text: @tr("Reset window settings");
-            clicked => {
-                root.ask({ code: "reset_settings", first: "", tool: "", target: "" });
+            SettingCard {
+                title: @tr("Start with Windows");
+                note: @tr("When you sign in, Ochre Stack starts in the notification area, with the agent.");
+                Switch {
+                    checked: root.start-with-windows;
+                    label: @tr("Start with Windows");
+                    toggled => {
+                        root.set-start-with-windows(!root.start-with-windows);
+                    }
+                }
             }
-        }
-    }
 
-    if root.connection == Conn.connected && root.terminals.known: VerticalLayout {
-        spacing: 10px;
-        Divider { }
+            SettingCard {
+                title: @tr("Reset window settings");
+                Button {
+                    text: @tr("Reset");
+                    clicked => {
+                        root.ask({ code: "reset_settings", first: "", tool: "", target: "" });
+                    }
+                }
+            }
 
-        Text {
-            text: @tr("Terminals");
-            color: Theme.text;
-            font-weight: 600;
-        }
+            if root.connection == Conn.connected && root.terminals.known: GroupHeading {
+                text: @tr("Terminals");
+            }
 
-        HorizontalLayout {
-            spacing: 12px;
-            alignment: start;
-            VerticalLayout {
-                alignment: center;
+            if root.connection == Conn.connected && root.terminals.known: SettingCard {
+                title: @tr("Use Ochre's PHP in terminals");
+                note: Texts.shim-note(root.terminals);
+                note-color: root.terminals.shadowed != "" || !root.terminals.ready ? Theme.warn : Theme.muted;
                 Switch {
                     checked: root.terminals.on;
                     label: @tr("Use Ochre's PHP in terminals");
@@ -178,125 +115,101 @@ export component Settings inherits VerticalLayout {
                 }
             }
 
-            Text {
-                text: @tr("Use Ochre's PHP in terminals");
-                color: Theme.text;
-                vertical-alignment: center;
-            }
-        }
-
-        Text {
-            text: Texts.shim-note(root.terminals);
-            color: root.terminals.shadowed != "" || !root.terminals.ready ? Theme.warn : Theme.muted;
-            font-size: Theme.font-small;
-            wrap: word-wrap;
-        }
-
-        SettingRow {
-            label: @tr("PHP outside sites");
-            label-width: 140px;
-            if root.terminals.php-slots.length > 0: SegmentBar {
-                SegmentItem {
-                    text: @tr("Newest");
-                    active: root.terminals.php-default == "";
-                    clicked => {
-                        if !root.terminals.busy && root.terminals.php-default != "" {
-                            root.set-php-default("");
-                        }
-                    }
-                }
-
-                for slot in root.terminals.php-slots: SegmentItem {
-                    text: slot;
-                    active: root.terminals.php-default == slot;
-                    clicked => {
-                        if !root.terminals.busy && root.terminals.php-default != slot {
-                            root.set-php-default(slot);
-                        }
-                    }
-                }
-            }
-            if root.terminals.php-slots.length == 0: Text {
-                text: @tr("No PHP version is installed.");
-                color: Theme.muted;
-                vertical-alignment: center;
-            }
-        }
-    }
-
-    Divider { }
-
-    Text {
-        text: @tr("Advanced");
-        color: Theme.text;
-        font-weight: 600;
-    }
-
-    // Everything in the section hangs from one guide line, like a pool's
-    // members on the Services page.
-    HorizontalLayout {
-        spacing: 13px;
-        padding-left: 6px;
-        Rectangle {
-            width: 1px;
-            background: Theme.border;
-        }
-
-        VerticalLayout {
-            spacing: 8px;
-            SwitchLine {
-                checked <=> root.advanced;
-                text: @tr("Show individual PHP processes");
-            }
-
-            SwitchLine {
-                checked <=> root.install-from-file;
-                text: @tr("Install from a file");
-            }
-
-            SwitchLine {
-                checked <=> root.maintenance;
-                text: @tr("Show maintenance actions");
-            }
-
-            if root.maintenance: VerticalLayout {
-                spacing: 8px;
-                padding-left: 48px;
-                SettingRow {
-                    label: @tr("Hosts file");
-                    label-width: 80px;
-                    Button {
-                        text: @tr("Remove Ochre's domains");
-                        enabled: root.connection == Conn.connected;
+            if root.connection == Conn.connected && root.terminals.known: SettingCard {
+                title: @tr("PHP outside sites");
+                if root.terminals.php-slots.length > 0: SegmentBar {
+                    SegmentItem {
+                        text: @tr("Newest");
+                        active: root.terminals.php-default == "";
                         clicked => {
-                            root.ask({ code: "clear_hosts", first: "", tool: "", target: "" });
+                            if !root.terminals.busy && root.terminals.php-default != "" {
+                                root.set-php-default("");
+                            }
+                        }
+                    }
+
+                    for slot in root.terminals.php-slots: SegmentItem {
+                        text: slot;
+                        active: root.terminals.php-default == slot;
+                        clicked => {
+                            if !root.terminals.busy && root.terminals.php-default != slot {
+                                root.set-php-default(slot);
+                            }
                         }
                     }
                 }
+                if root.terminals.php-slots.length == 0: Text {
+                    text: @tr("No PHP version is installed.");
+                    color: Theme.muted;
+                }
+            }
 
-                SettingRow {
-                    label: @tr("Local CA");
-                    label-width: 80px;
-                    Button {
-                        text: @tr("Stop trusting");
-                        clicked => {
-                            root.ask({ code: "untrust", first: "", tool: "", target: "" });
-                        }
+            GroupHeading {
+                text: @tr("Advanced");
+            }
+
+            SettingCard {
+                title: @tr("Show individual PHP processes");
+                Switch {
+                    checked: root.advanced;
+                    label: @tr("Show individual PHP processes");
+                    toggled => {
+                        root.advanced = !root.advanced;
                     }
                 }
             }
-        }
-    }
 
-    Divider { }
+            SettingCard {
+                title: @tr("Install from a file");
+                Switch {
+                    checked: root.install-from-file;
+                    label: @tr("Install from a file");
+                    toggled => {
+                        root.install-from-file = !root.install-from-file;
+                    }
+                }
+            }
 
-    SettingRow {
-        label: @tr("About");
-        Text {
-            text: (root.build == "" ? @tr("Ochre Stack {}", root.app-version) : @tr("Ochre Stack {} (build {})", root.app-version, root.build))
-                + "  ·  " + (root.connection == Conn.connected ? @tr("agent {}", root.agent-version) : @tr("agent not running"));
-            color: Theme.text;
-            vertical-alignment: center;
+            SettingCard {
+                title: @tr("Show maintenance actions");
+                Switch {
+                    checked: root.maintenance;
+                    label: @tr("Show maintenance actions");
+                    toggled => {
+                        root.maintenance = !root.maintenance;
+                    }
+                }
+            }
+
+            if root.maintenance: SettingCard {
+                title: @tr("Hosts file");
+                Button {
+                    text: @tr("Remove Ochre's domains");
+                    enabled: root.connection == Conn.connected;
+                    clicked => {
+                        root.ask({ code: "clear_hosts", first: "", tool: "", target: "" });
+                    }
+                }
+            }
+
+            if root.maintenance: SettingCard {
+                title: @tr("Local CA");
+                Button {
+                    text: @tr("Stop trusting");
+                    clicked => {
+                        root.ask({ code: "untrust", first: "", tool: "", target: "" });
+                    }
+                }
+            }
+
+            GroupHeading {
+                text: @tr("About");
+            }
+
+            SettingCard {
+                title: (root.build == "" ? @tr("Ochre Stack {}", root.app-version) : @tr("Ochre Stack {} (build {})", root.app-version, root.build))
+                    + "  ·  " + (root.connection == Conn.connected ? @tr("agent {}", root.agent-version) : @tr("agent not running"));
+            }
         }
     }
 }

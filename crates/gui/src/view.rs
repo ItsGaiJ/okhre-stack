@@ -265,11 +265,6 @@ impl Ui {
                     .map(|row| row.processes.len() + row.schedules.len())
                     .sum(),
             ));
-            window.set_first_command_site(
-                rows.iter()
-                    .position(|row| !row.processes.is_empty() || !row.schedules.is_empty())
-                    .map_or(-1, count),
-            );
             let rows: Vec<ui::Site> = rows.iter().map(site).collect();
             set_rows(&window.get_sites(), rows, |model| window.set_sites(model));
             let chips: Vec<ui::Site> = chips.iter().map(site).collect();

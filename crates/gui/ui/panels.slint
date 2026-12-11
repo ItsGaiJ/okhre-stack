@@ -6,16 +6,8 @@
 
 import { Theme } from "theme.slint";
 import { Texts } from "texts.slint";
-import { Ask, Detail, Notice, Panel, Site } from "types.slint";
-import { Button, Choice, Field, Icon, IconButton, Icons, MenuFrame, MenuItem, Scroller, Switch, DropButton } from "controls.slint";
-
-component PanelNotice inherits Text {
-    in property <Notice> notice;
-    text: Texts.notice-text(root.notice);
-    color: Theme.bad;
-    font-size: Theme.font-small;
-    wrap: word-wrap;
-}
+import { Ask, Detail, Notice, Panel, Site, Tone } from "types.slint";
+import { Button, Choice, CodeBox, DropButton, Field, Hint, Icon, IconButton, Icons, ListRow, Message, MenuFrame, MenuItem, Modal, RowCard, Scroller, Switch } from "controls.slint";
 
 component DetailLine inherits HorizontalLayout {
     in property <Detail> detail;
@@ -35,7 +27,9 @@ component DetailLine inherits HorizontalLayout {
         horizontal-stretch: 1;
         height: Theme.control-height;
         border-radius: Theme.radius-control;
-        background: Theme.log-bg;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.inset;
         if root.detail.value == "": Text {
             x: 8px;
             height: parent.height;
@@ -120,7 +114,7 @@ component ConnectionBody inherits VerticalLayout {
     }
 }
 
-component DatabaseLine inherits Rectangle {
+component DatabaseLine inherits ListRow {
     in property <string> name;
     in property <[string]> clients;
     callback connection(string);
@@ -128,12 +122,7 @@ component DatabaseLine inherits Rectangle {
     callback drop(string);
 
     height: Theme.row-height;
-    border-radius: Theme.radius-control;
-    background: touch.has-hover ? Theme.hover : transparent;
-    accessible-role: list-item;
     accessible-label: root.name;
-
-    touch := TouchArea { }
 
     HorizontalLayout {
         padding-left: 6px;
@@ -141,7 +130,7 @@ component DatabaseLine inherits Rectangle {
         Text {
             text: root.name;
             color: Theme.text;
-            font-weight: 600;
+            font-weight: Theme.weight-strong;
             horizontal-stretch: 1;
             overflow: elide;
             vertical-alignment: center;
@@ -448,11 +437,8 @@ component ProcessBody inherits VerticalLayout {
         }
     }
 
-    Text {
+    Hint {
         text: @tr("Runs in the site's folder with the site's PHP first on its Path. Its output goes to its log.");
-        color: Theme.muted;
-        font-size: Theme.font-small;
-        wrap: word-wrap;
     }
 
     HorizontalLayout {
@@ -565,11 +551,8 @@ component ScheduleBody inherits VerticalLayout {
         }
     }
 
-    if root.panel.when == "custom": Text {
+    if root.panel.when == "custom": Hint {
         text: @tr("Minute, hour, day of month, month, day of week (0 or 7 is Sunday).");
-        color: Theme.muted;
-        font-size: Theme.font-small;
-        wrap: word-wrap;
     }
 
     PanelRow {
@@ -585,11 +568,8 @@ component ScheduleBody inherits VerticalLayout {
         }
     }
 
-    Text {
+    Hint {
         text: @tr("Runs in the site's folder with the site's PHP first on its Path, on this computer's clock, while the site is on. A run still going when the next is due is skipped. Its output goes to the site's schedule log.");
-        color: Theme.muted;
-        font-size: Theme.font-small;
-        wrap: word-wrap;
     }
 
     HorizontalLayout {
@@ -669,40 +649,17 @@ component SharedBody inherits VerticalLayout {
         wrap: word-wrap;
     }
 
-    Rectangle {
-        height: Math.min(240px, code.preferred-height + 12px);
-        border-radius: Theme.radius-control;
-        background: Theme.log-bg;
-        Scroller {
-            x: 8px;
-            y: 6px;
-            width: parent.width - 16px;
-            height: parent.height - 12px;
-            content-height: code.preferred-height;
-            bar-x: self.width;
-            code := Text {
-                width: parent.width;
-                text: root.panel.text;
-                color: Theme.text;
-                font-family: Theme.font-mono;
-                font-size: Theme.font-small;
-                wrap: word-wrap;
-            }
-        }
+    CodeBox {
+        text: root.panel.text;
     }
 
-    if root.panel.note != "": Text {
+    if root.panel.note != "": Message {
+        tone: Tone.warn;
         text: @tr("The env of {} is left out: .ochre.toml never holds it.", root.panel.note);
-        color: Theme.warn;
-        font-size: Theme.font-small;
-        wrap: word-wrap;
     }
 
-    if root.panel.kind == "share": Text {
+    if root.panel.kind == "share": Hint {
         text: @tr("Commit it with the site. Adding the folder on another computer reads it, and runs its commands there only once approved.");
-        color: Theme.muted;
-        font-size: Theme.font-small;
-        wrap: word-wrap;
     }
 
     HorizontalLayout {
@@ -725,16 +682,14 @@ component SharedBody inherits VerticalLayout {
     }
 }
 
-component DataChoice inherits Rectangle {
+component DataChoice inherits RowCard {
     in property <string> text;
     in property <bool> active;
     callback clicked;
 
     min-height: Theme.row-height;
-    border-radius: Theme.radius-control;
-    border-width: 1px;
-    border-color: root.active ? Theme.accent : Theme.border;
-    background: root.active ? Theme.selected : touch.has-hover ? Theme.hover : transparent;
+    selected: root.active;
+    hover: touch.has-hover;
     accessible-role: radio-button;
     accessible-label: root.text;
     accessible-checkable: true;
@@ -797,11 +752,9 @@ component RemoveBody inherits VerticalLayout {
 
     if root.delete-data: VerticalLayout {
         spacing: 4px;
-        Text {
+        Message {
+            tone: Tone.bad;
             text: @tr("This deletes {} and everything in it. Type {} to confirm.", root.panel.folder, root.panel.name);
-            color: Theme.bad;
-            font-size: Theme.font-small;
-            wrap: word-wrap;
         }
 
         Field {
@@ -834,7 +787,7 @@ component RemoveBody inherits VerticalLayout {
     }
 }
 
-export component Panels inherits Rectangle {
+export component Panels inherits Modal {
     in-out property <Panel> panel;
     // An error from the panel's last action.
     in-out property <Notice> notice;
@@ -856,130 +809,112 @@ export component Panels inherits Rectangle {
     // A site's id; replace an existing file.
     callback write-shared(string, bool);
 
-    background: #00000059;
-    TouchArea { }
+    HorizontalLayout {
+        spacing: 6px;
+        Text {
+            text: Texts.panel-title(root.panel);
+            color: Theme.text;
+            font-weight: Theme.weight-strong;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
+            vertical-alignment: center;
+        }
 
-    Rectangle {
-        width: Math.min(parent.width - 48px, 440px);
-        height: Math.min(parent.height - 24px, body.preferred-height);
-        border-radius: Theme.radius-card;
-        background: Theme.dark ? #2a221c : #ffffff;
-        border-width: 1px;
-        border-color: Theme.border;
-        drop-shadow-blur: 16px;
-        drop-shadow-color: #00000040;
-        clip: true;
+        IconButton {
+            icon: Icons.close;
+            label: @tr("Close");
+            clicked => {
+                root.close();
+            }
+        }
+    }
 
-        body := VerticalLayout {
-            padding: 16px;
-            spacing: 10px;
-            HorizontalLayout {
-                spacing: 6px;
-                Text {
-                    text: Texts.panel-title(root.panel);
-                    color: Theme.text;
-                    font-weight: 600;
-                    horizontal-stretch: 1;
-                    wrap: word-wrap;
-                    vertical-alignment: center;
-                }
+    if root.notice.code != "": Message {
+        tone: Tone.bad;
+        text: Texts.notice-text(root.notice);
+    }
 
-                IconButton {
-                    icon: Icons.close;
-                    label: @tr("Close");
-                    clicked => {
-                        root.close();
-                    }
-                }
+    if root.panel.kind == "connection": ConnectionBody {
+        panel <=> root.panel;
+        closed => {
+            root.close();
+        }
+    }
+    if root.panel.kind == "databases": DatabasesBody {
+        panel: root.panel;
+        databases: root.databases;
+        clients: root.db-clients;
+        loading: root.db-loading;
+        create(slot, name) => {
+            root.notice = { code: "", first: "", second: "", action: "", target: "" };
+            root.create-database(slot, name);
+        }
+        connection(slot, name) => {
+            root.connection(slot, name);
+        }
+        open-in(client, slot, name) => {
+            root.open-database(client, slot, name);
+        }
+        ask(question) => {
+            root.ask(question);
+        }
+        closed => {
+            root.close();
+        }
+    }
+    if root.panel.kind == "pool": PoolBody {
+        panel: root.panel;
+        save(slot, min, max, idle) => {
+            root.notice = { code: "", first: "", second: "", action: "", target: "" };
+            root.save-pool(slot, min, max, idle);
+        }
+        closed => {
+            root.close();
+        }
+    }
+    if root.panel.kind == "process": ProcessBody {
+        panel <=> root.panel;
+        sites: root.sites;
+        save(panel) => {
+            root.notice = { code: "", first: "", second: "", action: "", target: "" };
+            root.save-process(panel);
+        }
+        closed => {
+            root.close();
+        }
+    }
+    if root.panel.kind == "schedule": ScheduleBody {
+        panel <=> root.panel;
+        sites: root.sites;
+        save(panel) => {
+            root.notice = { code: "", first: "", second: "", action: "", target: "" };
+            root.save-schedule(panel);
+        }
+        closed => {
+            root.close();
+        }
+    }
+    if root.panel.kind == "approve" || root.panel.kind == "share": SharedBody {
+        panel: root.panel;
+        confirm(panel) => {
+            root.notice = { code: "", first: "", second: "", action: "", target: "" };
+            if panel.kind == "approve" {
+                root.approve-shared(panel.slot, panel.original);
+            } else {
+                root.write-shared(panel.slot, panel.exists);
             }
-
-            if root.notice.code != "": PanelNotice {
-                notice: root.notice;
-            }
-
-            if root.panel.kind == "connection": ConnectionBody {
-                panel <=> root.panel;
-                closed => {
-                    root.close();
-                }
-            }
-            if root.panel.kind == "databases": DatabasesBody {
-                panel: root.panel;
-                databases: root.databases;
-                clients: root.db-clients;
-                loading: root.db-loading;
-                create(slot, name) => {
-                    root.notice = { code: "", first: "", second: "", action: "", target: "" };
-                    root.create-database(slot, name);
-                }
-                connection(slot, name) => {
-                    root.connection(slot, name);
-                }
-                open-in(client, slot, name) => {
-                    root.open-database(client, slot, name);
-                }
-                ask(question) => {
-                    root.ask(question);
-                }
-                closed => {
-                    root.close();
-                }
-            }
-            if root.panel.kind == "pool": PoolBody {
-                panel: root.panel;
-                save(slot, min, max, idle) => {
-                    root.notice = { code: "", first: "", second: "", action: "", target: "" };
-                    root.save-pool(slot, min, max, idle);
-                }
-                closed => {
-                    root.close();
-                }
-            }
-            if root.panel.kind == "process": ProcessBody {
-                panel <=> root.panel;
-                sites: root.sites;
-                save(panel) => {
-                    root.notice = { code: "", first: "", second: "", action: "", target: "" };
-                    root.save-process(panel);
-                }
-                closed => {
-                    root.close();
-                }
-            }
-            if root.panel.kind == "schedule": ScheduleBody {
-                panel <=> root.panel;
-                sites: root.sites;
-                save(panel) => {
-                    root.notice = { code: "", first: "", second: "", action: "", target: "" };
-                    root.save-schedule(panel);
-                }
-                closed => {
-                    root.close();
-                }
-            }
-            if root.panel.kind == "approve" || root.panel.kind == "share": SharedBody {
-                panel: root.panel;
-                confirm(panel) => {
-                    root.notice = { code: "", first: "", second: "", action: "", target: "" };
-                    if panel.kind == "approve" {
-                        root.approve-shared(panel.slot, panel.original);
-                    } else {
-                        root.write-shared(panel.slot, panel.exists);
-                    }
-                }
-                closed => {
-                    root.close();
-                }
-            }
-            if root.panel.kind == "remove_data": RemoveBody {
-                panel: root.panel;
-                remove(tool, slot, delete-data) => {
-                    root.remove-slot(tool, slot, delete-data);
-                }
-                closed => {
-                    root.close();
-                }
-            }
+        }
+        closed => {
+            root.close();
+        }
+    }
+    if root.panel.kind == "remove_data": RemoveBody {
+        panel: root.panel;
+        remove(tool, slot, delete-data) => {
+            root.remove-slot(tool, slot, delete-data);
+        }
+        closed => {
+            root.close();
         }
     }
 

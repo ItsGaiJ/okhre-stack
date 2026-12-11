@@ -3,14 +3,14 @@
 import { Theme } from "theme.slint";
 import { Texts } from "texts.slint";
 import { Group, LogRow, Conn } from "types.slint";
-import { AgentBanner, Dot, DropButton, MenuFrame, MenuItem, SegmentBar, SegmentItem } from "controls.slint";
+import { AgentBanner, Dot, DropButton, MenuFrame, MenuItem, PageHeader, SegmentBar, SegmentItem } from "controls.slint";
 
 // The lines of the followed log; the Logs page and the Services log panel share it.
 export component LogView inherits Rectangle {
     in property <[LogRow]> rows;
     in property <string> target;
 
-    background: Theme.log-bg;
+    background: Theme.inset;
     border-radius: Theme.radius-card;
     border-width: 1px;
     border-color: Theme.border;
@@ -135,19 +135,11 @@ export component Logs inherits VerticalLayout {
     callback select(string);
     callback start-agent();
 
-    padding: 12px;
-    spacing: 8px;
+    padding: Theme.page-padding;
+    spacing: Theme.card-gap;
 
-    HorizontalLayout {
-        spacing: 8px;
-        Text {
-            color: Theme.text;
-            text: @tr("Logs");
-            font-size: Theme.font-heading;
-            font-weight: 600;
-            horizontal-stretch: 1;
-            vertical-alignment: center;
-        }
+    PageHeader {
+        title: @tr("Logs");
 
         if root.groups.length > 0: VerticalLayout {
             alignment: center;

@@ -3,9 +3,9 @@
 import { Theme } from "theme.slint";
 import { Texts } from "texts.slint";
 import { SlotRow, SlotSection, Offer, Task, Conn, Ask, Tone, Notice, Panel } from "types.slint";
-import { AgentBanner, Badge, Button, Dot, IconButton, Icons, ProgressBar, Scroller, Switch } from "controls.slint";
+import { AgentBanner, Badge, Button, Dot, GroupHeading, IconButton, Icons, Message, PageHeader, ProgressBar, RowCard, Scroller, Switch } from "controls.slint";
 
-component SlotLine inherits VerticalLayout {
+component SlotLine inherits RowCard {
     in property <SlotRow> entry;
     in property <bool> busy;
     callback update(string, string);
@@ -16,25 +16,22 @@ component SlotLine inherits VerticalLayout {
     callback allow-php(string, bool);
     callback xdebug(string, bool);
 
-    Rectangle {
-        min-height: Theme.row-height;
-        border-radius: Theme.radius-control;
-        background: touch.has-hover ? Theme.hover : transparent;
-        accessible-role: list-item;
-        accessible-label: root.entry.title;
+    accessible-role: list-item;
+    accessible-label: root.entry.title;
 
-        touch := TouchArea { }
-
+    VerticalLayout {
+        padding-left: Theme.card-padding;
+        padding-right: 6px;
+        padding-top: 2px;
+        padding-bottom: root.entry.tool == "php" || root.entry.warnings.length > 0 ? 8px : 2px;
+        spacing: 2px;
         HorizontalLayout {
-            padding-left: 6px;
-            padding-right: 4px;
-            padding-top: 4px;
-            padding-bottom: 4px;
+            min-height: Theme.row-height;
             spacing: 8px;
             Text {
                 text: root.entry.title;
                 color: Theme.text;
-                font-weight: 600;
+                font-weight: Theme.weight-strong;
                 min-width: 72px;
                 vertical-alignment: center;
             }
@@ -117,80 +114,76 @@ component SlotLine inherits VerticalLayout {
                 }
             }
         }
-    }
 
-    if root.entry.tool == "php": HorizontalLayout {
-        padding-left: 6px;
-        padding-right: 4px;
-        padding-bottom: 4px;
-        spacing: 8px;
-        Text {
-            text: Texts.pool-text(root.entry.min, root.entry.max, root.entry.idle);
-            color: Theme.muted;
-            font-size: Theme.font-small;
-            horizontal-stretch: 1;
-            overflow: elide;
-            vertical-alignment: center;
-        }
+        if root.entry.tool == "php": HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: Texts.pool-text(root.entry.min, root.entry.max, root.entry.idle);
+                color: Theme.muted;
+                font-size: Theme.font-small;
+                horizontal-stretch: 1;
+                overflow: elide;
+                vertical-alignment: center;
+            }
 
-        VerticalLayout {
-            alignment: center;
-            Button {
-                text: @tr("Change");
-                enabled: !root.busy;
-                clicked => {
-                    root.edit-pool(root.entry);
+            VerticalLayout {
+                alignment: center;
+                Button {
+                    text: @tr("Change");
+                    enabled: !root.busy;
+                    clicked => {
+                        root.edit-pool(root.entry);
+                    }
                 }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                Switch {
+                    checked: root.entry.allowed;
+                    label: @tr("Allow without a site");
+                    toggled => {
+                        root.allow-php(root.entry.slot, !root.entry.allowed);
+                    }
+                }
+            }
+
+            Text {
+                text: @tr("Allow without a site");
+                color: Theme.text-2;
+                font-size: Theme.font-small;
+                vertical-alignment: center;
+            }
+
+            VerticalLayout {
+                alignment: center;
+                Switch {
+                    checked: root.entry.xdebug != "";
+                    label: @tr("Xdebug");
+                    toggled => {
+                        root.xdebug(root.entry.slot, root.entry.xdebug == "");
+                    }
+                }
+            }
+
+            Text {
+                text: root.entry.xdebug == "" ? @tr("Xdebug") : @tr("Xdebug {}", root.entry.xdebug);
+                color: Theme.text-2;
+                font-size: Theme.font-small;
+                vertical-alignment: center;
             }
         }
 
-        VerticalLayout {
-            alignment: center;
-            Switch {
-                checked: root.entry.allowed;
-                label: @tr("Allow without a site");
-                toggled => {
-                    root.allow-php(root.entry.slot, !root.entry.allowed);
-                }
-            }
+        for warning in root.entry.warnings: Message {
+            tone: Tone.warn;
+            text: Texts.notice-text(warning);
         }
-
-        Text {
-            text: @tr("Allow without a site");
-            color: Theme.text-2;
-            font-size: Theme.font-small;
-            vertical-alignment: center;
-        }
-
-        VerticalLayout {
-            alignment: center;
-            Switch {
-                checked: root.entry.xdebug != "";
-                label: @tr("Xdebug");
-                toggled => {
-                    root.xdebug(root.entry.slot, root.entry.xdebug == "");
-                }
-            }
-        }
-
-        Text {
-            text: root.entry.xdebug == "" ? @tr("Xdebug") : @tr("Xdebug {}", root.entry.xdebug);
-            color: Theme.text-2;
-            font-size: Theme.font-small;
-            vertical-alignment: center;
-        }
-    }
-
-    for warning in root.entry.warnings: Text {
-        text: Texts.notice-text(warning);
-        color: Theme.warn;
-        font-size: Theme.font-small;
-        wrap: word-wrap;
     }
 }
 
 component SlotGroup inherits VerticalLayout {
     in property <SlotSection> section;
+    in property <bool> first;
     in property <bool> busy;
     callback install-version(string);
     callback update(string, string);
@@ -201,31 +194,34 @@ component SlotGroup inherits VerticalLayout {
     callback allow-php(string, bool);
     callback xdebug(string, bool);
 
-    spacing: 4px;
+    spacing: Theme.card-gap;
 
-    HorizontalLayout {
-        spacing: 10px;
-        alignment: start;
-        Text {
-            text: root.section.title;
-            color: Theme.text;
-            font-size: Theme.font-heading;
-            font-weight: 700;
-            vertical-alignment: center;
-        }
-
-        Button {
-            text: @tr("Install a version");
-            enabled: !root.busy;
-            clicked => {
-                root.install-version(root.section.tool);
+    GroupHeading {
+        text: root.section.title;
+        first: root.first;
+        VerticalLayout {
+            alignment: center;
+            Button {
+                text: @tr("Install a version");
+                enabled: !root.busy;
+                clicked => {
+                    root.install-version(root.section.tool);
+                }
             }
         }
     }
 
-    if root.section.slots.length == 0: Text {
-        text: Texts.nothing-installed(root.section.tool, root.section.title);
-        color: Theme.muted;
+    if root.section.slots.length == 0: RowCard {
+        height: Theme.row-height + 4px;
+        HorizontalLayout {
+            padding-left: Theme.card-padding;
+            padding-right: Theme.card-padding;
+            Text {
+                text: Texts.nothing-installed(root.section.tool, root.section.title);
+                color: Theme.muted;
+                vertical-alignment: center;
+            }
+        }
     }
     for row in root.section.slots: SlotLine {
         entry: row;
@@ -254,20 +250,20 @@ component SlotGroup inherits VerticalLayout {
     }
 }
 
-component OfferLine inherits Rectangle {
+component OfferLine inherits RowCard {
     in property <Offer> offer;
     in property <bool> busy;
     callback install(Offer);
 
-    height: Theme.row-height;
+    height: Theme.row-height + 4px;
     HorizontalLayout {
-        padding-left: 6px;
-        padding-right: 4px;
+        padding-left: Theme.card-padding;
+        padding-right: 6px;
         spacing: 8px;
         Text {
             text: root.offer.title;
             color: Theme.text;
-            font-weight: 600;
+            font-weight: Theme.weight-strong;
             min-width: 72px;
             vertical-alignment: center;
         }
@@ -352,20 +348,15 @@ export component Versions inherits VerticalLayout {
 
     property <bool> busy: root.task.code != "";
 
-    padding: 12px;
-    spacing: 8px;
+    padding: Theme.page-padding;
+    spacing: Theme.card-gap;
     alignment: start;
 
-    HorizontalLayout {
-        spacing: 8px;
-        if root.offers-tool != "": VerticalLayout {
-            alignment: center;
-            Button {
-                text: @tr("Back");
-                clicked => {
-                    root.offers-tool = "";
-                }
-            }
+    PageHeader {
+        title: root.offers-tool == "" ? @tr("Versions") : Texts.install-title(root.offers-tool);
+        back: root.offers-tool != "";
+        go-back => {
+            root.offers-tool = "";
         }
         // Settings > Advanced > Install from a file.
         if root.offers-tool != "" && root.from-file: VerticalLayout {
@@ -378,16 +369,6 @@ export component Versions inherits VerticalLayout {
                 }
             }
         }
-
-        Text {
-            color: Theme.text;
-            text: root.offers-tool == "" ? @tr("Versions") : Texts.install-title(root.offers-tool);
-            font-size: Theme.font-heading;
-            font-weight: 600;
-            horizontal-stretch: 1;
-            vertical-alignment: center;
-        }
-
         if root.maintenance && root.connection == Conn.connected && root.offers-tool == "": VerticalLayout {
             alignment: center;
             Button {
@@ -441,16 +422,12 @@ export component Versions inherits VerticalLayout {
         }
     }
 
-    if !root.busy && root.result.code != "": Rectangle {
-        border-radius: Theme.radius-control;
-        border-width: 1px;
-        border-color: Theme.border;
-        background: Theme.card;
+    if !root.busy && root.result.code != "": RowCard {
         HorizontalLayout {
-            padding-left: 10px;
-            padding-right: 4px;
-            padding-top: 4px;
-            padding-bottom: 4px;
+            padding-left: Theme.card-padding;
+            padding-right: 6px;
+            padding-top: 6px;
+            padding-bottom: 6px;
             spacing: 8px;
             VerticalLayout {
                 alignment: center;
@@ -485,17 +462,13 @@ export component Versions inherits VerticalLayout {
         content-height: lists.preferred-height;
         lists := VerticalLayout {
             width: parent.width;
-            spacing: 12px;
+            spacing: Theme.card-gap;
             alignment: start;
 
             for section[index] in root.sections: VerticalLayout {
-                spacing: 12px;
-                if index > 0: Rectangle {
-                    height: 1px;
-                    background: Theme.border;
-                }
                 SlotGroup {
                     section: section;
+                    first: index == 0;
                     busy: root.busy;
                     install-version(tool) => {
                         root.offers-tool = tool;
@@ -537,6 +510,7 @@ export component Versions inherits VerticalLayout {
         offer-list := VerticalLayout {
             width: parent.width;
             alignment: start;
+            spacing: Theme.card-gap;
             if root.offers.length == 0 && !root.busy: Text {
                 text: @tr("Nothing on offer could be read.");
                 color: Theme.muted;
