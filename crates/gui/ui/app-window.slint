@@ -212,20 +212,20 @@ export component AppWindow inherits Window {
         y: 0;
         width: root.width;
         height: root.height;
-        // A panel that floats 8px in from the window's edges, on the same
-        // track as the top bar's tabs.
+        // The style decides whether the sidebar floats in from the window's
+        // edges or sits flush with them; its width stays the same.
         if root.navigation == 0: Rectangle {
             width: (root.rail ? 44px : 176px) + 8px;
 
             Rectangle {
-                x: 8px;
-                y: 8px;
-                width: parent.width - 8px;
-                height: parent.height - 16px;
-                border-radius: Theme.radius-card;
-                background: Theme.track;
+                x: Theme.side-inset;
+                y: Theme.side-inset;
+                width: parent.width - Theme.side-inset;
+                height: parent.height - 2 * Theme.side-inset;
+                border-radius: Theme.side-radius;
+                background: Theme.side;
                 border-width: 1px;
-                border-color: Theme.border;
+                border-color: Theme.side-edge;
 
                 VerticalLayout {
                     padding: root.side-padding;
@@ -339,7 +339,12 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
+            }
 
+            Rectangle {
+                x: parent.width - 1px;
+                width: 1px;
+                background: Theme.side-line;
             }
         }
 

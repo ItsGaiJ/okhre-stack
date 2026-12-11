@@ -1,46 +1,74 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Every colour and size the views use. Switching style, light/dark or density
-// means changing these values, never the components.
+// means changing these values, never the components. Styles change colours,
+// edges, corners and shadows only, never a size, so nothing moves.
 
 import { Palette } from "std-widgets.slint";
 import { Tone } from "types.slint";
 
 export enum Appearance { system, light, dark }
 
+// Ochre, the default; Flat, the look before Ochre: no shadows or highlights,
+// one edge for everything, a flush sidebar and underlined tabs.
+export enum Style { ochre, flat }
+
 export global Theme {
     in-out property <Appearance> appearance: Appearance.system;
+    in-out property <Style> style: Style.ochre;
     out property <bool> dark: appearance == Appearance.system ? Palette.color-scheme == ColorScheme.dark : appearance == Appearance.dark;
+    property <bool> flat: style == Style.flat;
 
     out property <color> window: dark ? #1d1713 : #f6f2ee;
     out property <color> panel: dark ? #fff5eb0b : #ffffffb8;
     out property <color> card: dark ? #fff5eb0d : #ffffff;
     // Buttons, drop-down buttons, the chosen segment or tab: everything you
     // click shares one fill, edge and shadow, so they all read as one kind.
-    out property <color> control: dark ? #fff5eb14 : #ffffff;
-    out property <color> control-hover: dark ? #fff5eb1f : #f3eee9;
-    out property <color> control-pressed: dark ? #fff5eb29 : #ebe4dd;
-    out property <color> control-shadow: dark ? #00000040 : #3c230f1a;
+    out property <color> control: flat ? card : dark ? #fff5eb14 : #ffffff;
+    out property <color> control-hover: flat ? hover : dark ? #fff5eb1f : #f3eee9;
+    out property <color> control-pressed: flat ? pressed : dark ? #fff5eb29 : #ebe4dd;
+    out property <color> control-shadow: flat ? transparent : dark ? #00000040 : #3c230f1a;
     // Menus and dialogs, above everything else.
     out property <color> popup: dark ? #2a221c : #ffffff;
     // Cards, panels and dividers; the controls you click have a firmer edge.
-    out property <color> border: dark ? #fff5eb14 : #3c230f14;
-    out property <color> border-control: dark ? #fff5eb1a : #3c230f1f;
-    // Behind segmented choices and the top bar's tabs.
-    out property <color> track: dark ? #fff5eb0a : #3c230f0d;
+    out property <color> border: flat ? (dark ? #fff5eb17 : #3c230f1a) : dark ? #fff5eb14 : #3c230f14;
+    out property <color> border-control: flat ? border : dark ? #fff5eb1a : #3c230f1f;
+    // Behind segmented choices.
+    out property <color> track: flat ? panel : dark ? #fff5eb0a : #3c230f0d;
+    // The chosen segment: raised, or tinted like the open page's tab.
+    out property <color> segment: flat ? selected : control;
+    out property <color> segment-edge: flat ? transparent : border-control;
+    // The open page's tab, in the top bar or the sidebar: raised like a
+    // button, or tinted with an accent bar (`tab-mark`) under or beside it.
+    out property <color> tab: flat ? selected : control;
+    out property <color> tab-edge: flat ? transparent : border-control;
+    out property <color> tab-shadow: flat ? transparent : control-shadow;
+    out property <color> tab-mark: flat ? accent : transparent;
+    out property <color> tab-icon: flat ? accent : brand;
+    // Behind the top bar's tabs.
+    out property <color> tab-track: flat ? transparent : track;
+    out property <color> tab-track-edge: flat ? transparent : border;
+    // The sidebar: a panel inset from the window's edges, or flush with them
+    // and a line along its right side.
+    out property <color> side: flat ? panel : track;
+    out property <color> side-edge: flat ? transparent : border;
+    out property <color> side-line: flat ? border : transparent;
+    out property <length> side-inset: flat ? 0px : 8px;
+    out property <length> side-radius: flat ? 0px : radius-card;
     out property <color> hover: dark ? #fff5eb12 : #3c230f0d;
     out property <color> pressed: dark ? #fff5eb1f : #3c230f1a;
-    out property <color> selected: #f28c281f;
-    out property <color> card-selected: dark ? #f28c2812 : #fffaf5;
+    out property <color> selected: flat && !dark ? #a34e0a17 : #f28c281f;
+    out property <color> card-selected: flat ? card : dark ? #f28c2812 : #fffaf5;
     // A card you can click, under the pointer.
     out property <color> card-hover: dark ? #fff5eb14 : #fdfaf7;
     // Cards: a soft shadow under them in light mode, a faint line along their
     // top edge in dark mode, where a shadow would not show.
-    out property <color> card-shadow: dark ? transparent : #3c230f0d;
-    out property <color> card-highlight: dark ? #ffffff0a : transparent;
-    out property <color> primary-highlight: #ffffff4d;
-    out property <color> primary-edge: #ffffff29;
-    out property <color> primary-shadow: #0000004d;
+    out property <color> card-shadow: flat || dark ? transparent : #3c230f0d;
+    out property <color> card-highlight: !flat && dark ? #ffffff0a : transparent;
+    // The primary button's and the logo's top edge.
+    out property <color> primary-highlight: flat ? transparent : #ffffff4d;
+    out property <color> primary-edge: flat ? transparent : #ffffff29;
+    out property <color> primary-shadow: flat ? transparent : #0000004d;
     out property <color> text: dark ? #f5ede6 : #1f1712;
     out property <color> text-2: dark ? #d8ccc0 : #4a3b30;
     out property <color> muted: dark ? #b8aa9c : #66554a;
@@ -69,8 +97,8 @@ export global Theme {
     out property <color> bad: dark ? #f2705f : #d64535;
     out property <color> off: dark ? #8a7c70 : #9a8a7c;
 
-    out property <length> radius-control: 8px;
-    out property <length> radius-card: 12px;
+    out property <length> radius-control: flat ? 6px : 8px;
+    out property <length> radius-card: flat ? 10px : 12px;
     out property <length> row-height: 32px;
     out property <length> control-height: 24px;
     // Every page's title row, so the title sits at the same height on each.
