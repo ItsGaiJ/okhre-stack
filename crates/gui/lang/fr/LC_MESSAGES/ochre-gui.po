@@ -62,6 +62,15 @@ msgstr "Lancer l'agent"
 msgid "Language"
 msgstr "Langue"
 
+msgid "Style"
+msgstr "Style"
+
+msgid "Ochre"
+msgstr "Ocre"
+
+msgid "Flat"
+msgstr "Plat"
+
 msgid "Appearance"
 msgstr "Apparence"
 

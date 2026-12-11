@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { Theme, Appearance } from "theme.slint";
+import { Theme, Appearance, Style } from "theme.slint";
 import { Button, GroupHeading, PageHeader, Scroller, Segmented, SegmentBar, SegmentItem, SettingCard, Switch } from "controls.slint";
 import { Ask, Conn, Terminals } from "types.slint";
 import { Texts } from "texts.slint";
@@ -8,6 +8,7 @@ import { Texts } from "texts.slint";
 export component Settings inherits VerticalLayout {
     in-out property <int> language; // 0 English, 1 French
     in-out property <int> navigation; // 0 sidebar, 1 top bar
+    in-out property <bool> style-chosen;
     in-out property <bool> advanced;
     in-out property <bool> maintenance;
     in-out property <bool> install-from-file;
@@ -51,6 +52,18 @@ export component Settings inherits VerticalLayout {
                     current <=> root.language;
                     selected(index) => {
                         root.language-selected(index);
+                    }
+                }
+            }
+
+            SettingCard {
+                title: @tr("Style");
+                Segmented {
+                    options: [@tr("Ochre"), @tr("Flat")];
+                    current: Theme.style == Style.flat ? 1 : 0;
+                    selected(index) => {
+                        Theme.style = index == 1 ? Style.flat : Style.ochre;
+                        root.style-chosen = true;
                     }
                 }
             }

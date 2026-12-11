@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { Theme, Appearance } from "theme.slint";
+import { Theme, Appearance, Style } from "theme.slint";
 import { Texts } from "texts.slint";
 import { Group, Conn, Notice, Tone, SvcState, Member, Summary, LogRow, Site, SiteState, SiteForm, DomainRow, FormErrors, SlotRow, SlotSection, Offer, Task, Ask, Panel, Idle, Terminals, NeedRow } from "types.slint";
 import { Button, Dot, Icons, IconButton, Logo, Modal, NavItem, TabTrack, TopTab, WindowButtons } from "controls.slint";
@@ -153,7 +153,10 @@ export component AppWindow inherits Window {
     in-out property <bool> install-from-file;
     in property <Terminals> terminals;
     in-out property <bool> rail-wanted;
+    // False until the user picks a style; gui.toml then keeps it.
+    in-out property <bool> style-chosen;
     property <Appearance> appearance: Theme.appearance;
+    property <Style> style: Theme.style;
     // Inside the sidebar's panel.
     property <length> side-padding: root.rail ? 6px : 8px;
     property <bool> showing-error: root.notice.code != "";
@@ -185,6 +188,9 @@ export component AppWindow inherits Window {
         root.settings-changed();
     }
     changed appearance => {
+        root.settings-changed();
+    }
+    changed style => {
         root.settings-changed();
     }
     // Below these widths the sidebar shrinks to icons, and top tabs lose their text.
@@ -831,6 +837,7 @@ export component AppWindow inherits Window {
                 vertical-stretch: 1;
                 language <=> root.language;
                 navigation <=> root.navigation;
+                style-chosen <=> root.style-chosen;
                 advanced <=> root.advanced;
                 maintenance <=> root.maintenance;
                 install-from-file <=> root.install-from-file;

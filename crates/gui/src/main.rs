@@ -228,7 +228,7 @@ fn connect_autostart(window: &AppWindow) {
 }
 
 fn apply_settings(window: &AppWindow, settings: &Settings) {
-    use crate::settings::{Appearance, Navigation, ServicesView};
+    use crate::settings::{Appearance, Navigation, ServicesView, Style};
     let index = LANGUAGES
         .iter()
         .position(|code| *code == settings.language)
@@ -237,13 +237,17 @@ fn apply_settings(window: &AppWindow, settings: &Settings) {
         tracing::warn!("cannot select the {} translation: {err}", LANGUAGES[index]);
     }
     window.set_language(i32::try_from(index).unwrap_or(0));
-    window
-        .global::<ui::Theme>()
-        .set_appearance(match settings.appearance {
-            Appearance::System => ui::Appearance::System,
-            Appearance::Light => ui::Appearance::Light,
-            Appearance::Dark => ui::Appearance::Dark,
-        });
+    let theme = window.global::<ui::Theme>();
+    theme.set_appearance(match settings.appearance {
+        Appearance::System => ui::Appearance::System,
+        Appearance::Light => ui::Appearance::Light,
+        Appearance::Dark => ui::Appearance::Dark,
+    });
+    theme.set_style(match settings.style.unwrap_or_default() {
+        Style::Ochre => ui::Style::Ochre,
+        Style::Flat => ui::Style::Flat,
+    });
+    window.set_style_chosen(settings.style.is_some());
     window.set_navigation(match settings.navigation {
         Navigation::Sidebar => 0,
         Navigation::TopBar => 1,
@@ -274,7 +278,8 @@ fn allowed_php(window: &AppWindow) -> Vec<String> {
 }
 
 fn read_settings(window: &AppWindow) -> Settings {
-    use crate::settings::{Appearance, Navigation, ServicesView};
+    use crate::settings::{Appearance, Navigation, ServicesView, Style};
+    let theme = window.global::<ui::Theme>();
     let language = usize::try_from(window.get_language())
         .ok()
         .and_then(|index| LANGUAGES.get(index))
@@ -282,11 +287,15 @@ fn read_settings(window: &AppWindow) -> Settings {
         .unwrap_or(LANGUAGES[0]);
     Settings {
         language: language.to_owned(),
-        appearance: match window.global::<ui::Theme>().get_appearance() {
+        appearance: match theme.get_appearance() {
             ui::Appearance::System => Appearance::System,
             ui::Appearance::Light => Appearance::Light,
             ui::Appearance::Dark => Appearance::Dark,
         },
+        style: window.get_style_chosen().then(|| match theme.get_style() {
+            ui::Style::Ochre => Style::Ochre,
+            ui::Style::Flat => Style::Flat,
+        }),
         navigation: if window.get_navigation() == 1 {
             Navigation::TopBar
         } else {

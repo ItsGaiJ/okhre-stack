@@ -17,6 +17,15 @@ pub enum Appearance {
     Dark,
 }
 
+/// Ochre, the default, or Flat, the look before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Style {
+    #[default]
+    Ochre,
+    Flat,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Navigation {
@@ -39,6 +48,9 @@ pub struct Settings {
     /// A bundled translation: "en" or "fr".
     pub language: String,
     pub appearance: Appearance,
+    /// None until the user picks a style; Ochre is shown meanwhile.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style: Option<Style>,
     pub navigation: Navigation,
     pub services_view: ServicesView,
     /// Settings › Advanced › Show individual PHP processes.
@@ -59,6 +71,7 @@ impl Default for Settings {
         Settings {
             language: "en".to_owned(),
             appearance: Appearance::default(),
+            style: None,
             navigation: Navigation::default(),
             services_view: ServicesView::default(),
             advanced: false,
@@ -116,6 +129,7 @@ mod tests {
         let settings = Settings {
             language: "fr".to_owned(),
             appearance: Appearance::Dark,
+            style: Some(Style::Flat),
             navigation: Navigation::TopBar,
             services_view: ServicesView::Cards,
             advanced: true,
@@ -126,6 +140,7 @@ mod tests {
         };
         let text = toml::to_string(&settings).unwrap();
         assert!(text.contains("navigation = \"top-bar\""), "{text}");
+        assert!(text.contains("style = \"flat\""), "{text}");
         assert_eq!(parse(&text).unwrap(), settings);
     }
 
@@ -135,6 +150,8 @@ mod tests {
         assert_eq!(settings.appearance, Appearance::Light);
         assert_eq!(settings.language, "en");
         assert_eq!(settings.navigation, Navigation::Sidebar);
+        assert_eq!(settings.style, None);
+        assert!(!toml::to_string(&settings).unwrap().contains("style"));
     }
 
     #[test]
