@@ -625,6 +625,9 @@ export component Services inherits VerticalLayout {
 
     // Whether any group is on; decides between Stop all / Restart all and Start all.
     in property <bool> any-on;
+    // The service the log panel follows is marked only while the panel shows.
+    property <string> shown-target: root.log-open ? root.log-target : "";
+    property <string> shown-filter: root.log-open ? root.log-filter : "";
     property <length> card-min: 190px;
     property <length> card-height: 112px;
     property <length> gap: 8px;
@@ -729,8 +732,8 @@ export component Services inherits VerticalLayout {
                     group: group;
                     first: index == 0;
                     advanced: root.advanced;
-                    log-target: root.log-target;
-                    log-filter: root.log-filter;
+                    log-target: root.shown-target;
+                    log-filter: root.shown-filter;
                     act(action, target) => {
                         root.act(action, target);
                     }
@@ -759,8 +762,8 @@ export component Services inherits VerticalLayout {
                     group: group;
                     first: index == 0;
                     advanced: root.advanced;
-                    log-target: root.log-target;
-                    log-filter: root.log-filter;
+                    log-target: root.shown-target;
+                    log-filter: root.shown-filter;
                     act(action, target) => {
                         root.act(action, target);
                     }
@@ -809,7 +812,7 @@ export component Services inherits VerticalLayout {
                         width: grid.card-width;
                         height: root.card-height;
                         group: group;
-                        selected: root.log-target == group.name;
+                        selected: root.shown-target == group.name;
                         act(action, target) => {
                             root.act(action, target);
                         }
@@ -838,7 +841,7 @@ export component Services inherits VerticalLayout {
                         width: grid.card-width;
                         height: root.card-height;
                         group: group;
-                        selected: root.log-target == group.name;
+                        selected: root.shown-target == group.name;
                         act(action, target) => {
                             root.act(action, target);
                         }
