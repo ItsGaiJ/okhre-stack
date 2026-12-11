@@ -61,6 +61,16 @@ export global Theme {
     out property <color> card-selected: flat ? card : dark ? #f28c2812 : #fffaf5;
     // A card you can click, under the pointer.
     out property <color> card-hover: dark ? #fff5eb14 : #fdfaf7;
+    // List rows and settings: cards, or bare on the page, tinted under the
+    // pointer and when chosen. Tiles in a grid stay cards.
+    out property <color> row: flat ? transparent : card;
+    out property <color> row-hover: flat ? hover : card-hover;
+    out property <color> row-selected: flat ? selected : card-selected;
+    out property <color> row-edge: flat ? transparent : border;
+    out property <color> row-edge-hover: flat ? transparent : border-control;
+    out property <color> row-edge-selected: flat ? transparent : accent;
+    // Between two groups of rows, when the rows are bare.
+    out property <color> group-line: flat ? border : transparent;
     // Cards: a soft shadow under them in light mode, a faint line along their
     // top edge in dark mode, where a shadow would not show.
     out property <color> card-shadow: flat || dark ? transparent : #3c230f0d;
@@ -99,6 +109,7 @@ export global Theme {
 
     out property <length> radius-control: flat ? 6px : 8px;
     out property <length> radius-card: flat ? 10px : 12px;
+    out property <length> radius-row: flat ? radius-control : radius-card;
     out property <length> row-height: 32px;
     out property <length> control-height: 24px;
     // Every page's title row, so the title sits at the same height on each.

@@ -161,6 +161,7 @@ export component Overview inherits VerticalLayout {
                 property <int> columns: Math.max(1, Math.floor((self.width + Theme.card-gap) / (chip-width + Theme.card-gap)));
                 height: Math.ceil(root.sites.length / columns) * root.chip-pitch - Theme.card-gap;
                 for site[index] in root.sites: RowCard {
+                    tile: true;
                     x: Math.mod(index, columns) * (chip-width + Theme.card-gap);
                     y: Math.floor(index / columns) * root.chip-pitch;
                     width: chip-width;
@@ -226,6 +227,7 @@ export component Overview inherits VerticalLayout {
                 }
 
                 for group[index] in root.summary.active: RowCard {
+                    tile: true;
                     x: Math.mod(index, columns) * (chip-width + Theme.card-gap);
                     y: Math.floor(index / columns) * root.chip-pitch;
                     width: chip-width;

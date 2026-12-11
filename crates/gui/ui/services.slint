@@ -416,6 +416,7 @@ component IdleCard inherits RowCard {
     in property <Idle> idle;
     callback run(string);
 
+    tile: true;
     accessible-role: list-item;
     accessible-label: root.idle.title;
 
@@ -471,6 +472,7 @@ component Card inherits RowCard {
     callback logs(string);
     callback service-act(string, Group);
 
+    tile: true;
     hover: touch.has-hover;
     accessible-role: list-item;
     accessible-label: root.group.title;

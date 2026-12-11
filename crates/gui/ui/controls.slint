@@ -84,28 +84,42 @@ export component RowCard inherits Surface {
     in property <bool> selected;
     // It reacts to a click: lit under the pointer.
     in property <bool> hover;
-    background: root.selected ? Theme.card-selected : root.hover ? Theme.card-hover : Theme.card;
-    border-color: root.selected ? Theme.accent : root.hover ? Theme.border-control : Theme.border;
+    // A tile in a grid or a choice in a dialog: a card in every style.
+    in property <bool> tile;
+    border-radius: root.tile ? Theme.radius-card : Theme.radius-row;
+    background: root.tile ? (root.selected ? Theme.card-selected : root.hover ? Theme.card-hover : Theme.card) : (root.selected ? Theme.row-selected : root.hover ? Theme.row-hover : Theme.row);
+    border-color: root.tile ? (root.selected ? Theme.accent : root.hover ? Theme.border-control : Theme.border) : (root.selected ? Theme.row-edge-selected : root.hover ? Theme.row-edge-hover : Theme.row-edge);
 }
 
 // Above a group of cards: a project folder, Running, a tool.
-export component GroupHeading inherits HorizontalLayout {
+export component GroupHeading inherits VerticalLayout {
     in property <string> text;
     // The first group of the list: no room above it.
     in property <bool> first;
-    padding-top: root.first ? 0 : Theme.group-gap - Theme.card-gap;
-    spacing: 8px;
-    Text {
-        text: root.text;
-        color: Theme.text-2;
-        font-size: Theme.font-small;
-        font-weight: Theme.weight-strong;
-        horizontal-stretch: 1;
-        overflow: elide;
-        vertical-alignment: center;
+    if !root.first: Rectangle {
+        height: Theme.group-gap - Theme.card-gap;
+        // Halfway between the card above and this heading.
+        Rectangle {
+            y: Theme.group-gap / 2 - Theme.card-gap;
+            height: 1px;
+            background: Theme.group-line;
+        }
     }
 
-    @children
+    HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: root.text;
+            color: Theme.text-2;
+            font-size: Theme.font-small;
+            font-weight: Theme.weight-strong;
+            horizontal-stretch: 1;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+
+        @children
+    }
 }
 
 // One setting: what it is on the left, its control at the right edge.
@@ -114,6 +128,9 @@ export component SettingCard inherits Surface {
     in property <string> note;
     in property <color> note-color: Theme.muted;
     min-height: Theme.control-height + 16px;
+    border-radius: Theme.radius-row;
+    background: Theme.row;
+    border-color: Theme.row-edge;
     accessible-role: groupbox;
     accessible-label: root.title;
 
