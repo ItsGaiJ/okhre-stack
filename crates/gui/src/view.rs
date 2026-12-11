@@ -250,9 +250,11 @@ impl Ui {
         });
     }
 
-    pub fn status_notice(&self, notice: Option<NoticeView>) {
+    /// One per page, by page number.
+    pub fn status_notices(&self, notices: Vec<NoticeView>) {
         self.apply(move |window| {
-            window.set_status_notice(notice.map(ui_notice).unwrap_or_default());
+            let notices: Vec<ui::Notice> = notices.into_iter().map(ui_notice).collect();
+            window.set_status_notices(ModelRc::from(Rc::new(VecModel::from(notices))));
         });
     }
 
@@ -554,6 +556,17 @@ fn set_rows<T: Clone + 'static>(
 fn strings(values: Vec<String>) -> ModelRc<SharedString> {
     let values: Vec<SharedString> = values.into_iter().map(SharedString::from).collect();
     ModelRc::from(Rc::new(VecModel::from(values)))
+}
+
+/// A notice the window sends back, such as the one the user closed.
+pub fn notice_view(notice: ui::Notice) -> NoticeView {
+    NoticeView {
+        code: notice.code.into(),
+        first: notice.first.into(),
+        second: notice.second.into(),
+        action: notice.action.into(),
+        target: notice.target.into(),
+    }
 }
 
 pub fn ui_notice(notice: NoticeView) -> ui::Notice {

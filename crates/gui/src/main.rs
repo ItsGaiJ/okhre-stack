@@ -684,7 +684,9 @@ fn connect_sites(window: &AppWindow, commands: &UnboundedSender<UiCommand>) {
         });
     });
     let to_backend = sender(commands);
-    window.on_dismiss_status(move || to_backend(UiCommand::DismissStatus));
+    window.on_dismiss_status(move |notice| {
+        to_backend(UiCommand::DismissStatus(view::notice_view(notice)));
+    });
 }
 
 fn connect_versions(window: &AppWindow, commands: &UnboundedSender<UiCommand>) {

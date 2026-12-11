@@ -116,7 +116,8 @@ pub enum UiCommand {
     /// Removes every CA Ochre made from the user's root store.
     Untrust,
     Rescan,
-    DismissStatus,
+    /// Closes a page's status notice until its content changes.
+    DismissStatus(NoticeView),
     CheckUpdates,
     ShowOffers(Tool),
     Install {
@@ -604,13 +605,11 @@ impl Backend {
                 self.start_task("rescanning", String::new());
                 self.spawn_task(caller, Call::SlotRescan, rescanned_result);
             }
-            UiCommand::DismissStatus => {
-                if let Some(shown) = self.status_notice(&[]) {
-                    if shown.code == "slot_rolled_back" {
-                        self.agent.rolled_back = None;
-                    } else {
-                        self.agent.dismissed.push(shown);
-                    }
+            UiCommand::DismissStatus(shown) => {
+                if shown.code == "slot_rolled_back" {
+                    self.agent.rolled_back = None;
+                } else {
+                    self.agent.dismissed.push(shown);
                 }
                 self.push_status_notice();
             }
@@ -1753,7 +1752,7 @@ impl Backend {
         groups
     }
 
-    fn status_notice(&self, dismissed: &[NoticeView]) -> Option<NoticeView> {
+    fn page_notices(&self) -> Vec<NoticeView> {
         let groups = self.groups();
         let idle_domains: Vec<String> = self
             .agent
@@ -1770,12 +1769,11 @@ impl Backend {
             groups: &groups,
             rolled_back: self.agent.rolled_back.as_ref(),
         };
-        notices::status_notice(&facts, dismissed)
+        notices::page_notices(&facts, &self.agent.dismissed)
     }
 
     fn push_status_notice(&self) {
-        self.ui
-            .status_notice(self.status_notice(&self.agent.dismissed));
+        self.ui.status_notices(self.page_notices());
     }
 
     /// Without a caller only the choice is kept; the next session loads it.

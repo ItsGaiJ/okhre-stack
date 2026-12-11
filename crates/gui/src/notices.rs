@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The notice bar's status line: the most important thing the user can fix,
-//! one at a time. Errors from the user's own actions show above it; see
-//! `view::Ui::notice`.
+//! one at a time, on the page it concerns. Errors from the user's own actions
+//! show above it; see `view::Ui::notice`.
 
 use ochre_proto::{ErrorCode, HostsStatus, TlsStatus, WarningCode};
 
@@ -28,13 +28,35 @@ pub struct Facts<'a> {
     pub rolled_back: Option<&'a RolledBack>,
 }
 
-/// Most important first: the hosts file, the CA, a service another program
-/// keeps from starting, a service to restart, a rollback. `dismissed` holds what the user closed; a notice whose content
-/// changed shows again.
-pub fn status_notice(facts: &Facts, dismissed: &[NoticeView]) -> Option<NoticeView> {
-    candidates(facts)
-        .into_iter()
-        .find(|notice| !dismissed.contains(notice))
+/// The window's pages, by `page` in app-window.slint.
+const SITES: usize = 1;
+const SERVICES: usize = 2;
+const VERSIONS: usize = 4;
+const PAGES: usize = 7;
+
+/// The page a status notice concerns.
+fn page(code: &str) -> usize {
+    match code {
+        "service_blocked" | "service_blocked_unknown" | "restart_required" => SERVICES,
+        "slot_rolled_back" => VERSIONS,
+        // The hosts file and the CA serve the sites.
+        _ => SITES,
+    }
+}
+
+/// For each page, by number, its most important notice: the hosts file, the
+/// CA, a service another program keeps from starting, a service to restart, a
+/// rollback. An empty notice where a page has none. `dismissed` holds what the
+/// user closed; a notice whose content changed shows again.
+pub fn page_notices(facts: &Facts, dismissed: &[NoticeView]) -> Vec<NoticeView> {
+    let mut out = vec![NoticeView::default(); PAGES];
+    for notice in candidates(facts) {
+        let shown = &mut out[page(&notice.code)];
+        if shown.code.is_empty() && !dismissed.contains(&notice) {
+            *shown = notice;
+        }
+    }
+    out
 }
 
 fn candidates(facts: &Facts) -> Vec<NoticeView> {
@@ -125,6 +147,12 @@ mod tests {
     use crate::state::Tone;
     use ochre_proto::Warning;
 
+    /// The notice the page shows, if any.
+    fn on(page: usize, facts: &Facts, dismissed: &[NoticeView]) -> Option<NoticeView> {
+        let notice = page_notices(facts, dismissed).swap_remove(page);
+        (!notice.code.is_empty()).then_some(notice)
+    }
+
     fn hosts(missing: &[&str], extra: &[&str]) -> HostsStatus {
         HostsStatus {
             in_sync: missing.is_empty() && extra.is_empty(),
@@ -171,7 +199,7 @@ mod tests {
     }
 
     #[test]
-    fn the_most_important_comes_first_and_dismissed_ones_step_aside() {
+    fn each_page_shows_its_most_important_and_dismissed_ones_step_aside() {
         let out_of_sync = hosts(&["shop.test", "blog.test"], &[]);
         let untrusted = tls(false);
         let groups = [pool_to_restart()];
@@ -182,27 +210,31 @@ mod tests {
             groups: &groups,
             rolled_back: None,
         };
-        let first = status_notice(&facts, &[]).unwrap();
+        let first = on(SITES, &facts, &[]).unwrap();
         assert_eq!(first.code, "hosts_out_of_sync");
         assert_eq!(first.first, "shop.test, blog.test");
         assert_eq!(first.action, "update_hosts");
 
-        let second = status_notice(&facts, std::slice::from_ref(&first)).unwrap();
+        let second = on(SITES, &facts, std::slice::from_ref(&first)).unwrap();
         assert_eq!(second.code, "ca_not_trusted");
-        let third = status_notice(&facts, &[first.clone(), second.clone()]).unwrap();
+        assert_eq!(on(SITES, &facts, &[first.clone(), second.clone()]), None);
+
+        // Services has its own, whatever Sites shows.
+        let restart = on(SERVICES, &facts, &[]).unwrap();
         assert_eq!(
             (
-                third.code.as_str(),
-                third.first.as_str(),
-                third.second.as_str()
+                restart.code.as_str(),
+                restart.first.as_str(),
+                restart.second.as_str()
             ),
             ("restart_required", "PHP 8.4", "max_requests")
         );
         assert_eq!(
-            (third.action.as_str(), third.target.as_str()),
+            (restart.action.as_str(), restart.target.as_str()),
             ("restart", "php84")
         );
-        assert_eq!(status_notice(&facts, &[first, second, third]), None);
+        assert_eq!(on(SERVICES, &facts, &[first, second, restart]), None);
+        assert_eq!(on(0, &facts, &[]), None);
     }
 
     #[test]
@@ -230,7 +262,7 @@ mod tests {
                 groups: &groups,
                 rolled_back: None,
             };
-            status_notice(&facts, &[]).unwrap()
+            on(SERVICES, &facts, &[]).unwrap()
         };
         assert_eq!(
             notice(blocked(Some("MailHog.exe"))),
@@ -253,7 +285,7 @@ mod tests {
                 groups: &[],
                 rolled_back: None,
             };
-            status_notice(&facts, &[])
+            on(SITES, &facts, &[])
         };
         assert_eq!(
             notice(&["Shop.test".to_owned()]).map(|notice| notice.first),
@@ -275,13 +307,13 @@ mod tests {
             groups: &[],
             rolled_back: None,
         };
-        let dismissed = status_notice(&facts(&before), &[]).unwrap();
+        let dismissed = on(SITES, &facts(&before), &[]).unwrap();
         assert_eq!(
-            status_notice(&facts(&before), std::slice::from_ref(&dismissed)),
+            on(SITES, &facts(&before), std::slice::from_ref(&dismissed)),
             None
         );
         let after = hosts(&["shop.test", "blog.test"], &[]);
-        assert!(status_notice(&facts(&after), &[dismissed]).is_some());
+        assert!(on(SITES, &facts(&after), &[dismissed]).is_some());
     }
 
     #[test]
@@ -299,12 +331,12 @@ mod tests {
             groups: &[],
             rolled_back: Some(&rolled),
         };
-        let notice = status_notice(&facts, &[]).unwrap();
+        let notice = on(SITES, &facts, &[]).unwrap();
         assert_eq!(
             (notice.code.as_str(), notice.first.as_str()),
             ("hosts_extra", "old.test")
         );
-        let notice = status_notice(&facts, &[notice]).unwrap();
+        let notice = on(VERSIONS, &facts, &[]).unwrap();
         assert_eq!(
             (
                 notice.code.as_str(),

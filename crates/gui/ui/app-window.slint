@@ -41,10 +41,12 @@ export component AppWindow inherits Window {
     in property <string> log-filter;
     in property <Group> log-group;
     in property <[LogRow]> log-rows;
-    // An error from the user's last action; shown before the status notice.
+    // An error from the user's last action; shown before the status notice
+    // until the user goes to another page.
     in-out property <Notice> notice;
-    // The most important thing to fix, from the agent's state.
-    in property <Notice> status-notice;
+    // For each page, by number, the most important thing to fix there, from
+    // the agent's state; an empty code where there is none.
+    in property <[Notice]> status-notices;
     in-out property <int> language;
     in property <[Site]> sites;
     // Sites that answer, for the Overview.
@@ -107,7 +109,7 @@ export component AppWindow inherits Window {
     callback remove-schedule(string, string);
     callback run-schedule(string, int);
     callback notice-action(string, string);
-    callback dismiss-status();
+    callback dismiss-status(Notice);
     callback check-updates();
     callback rescan();
     callback show-offers(string);
@@ -153,7 +155,12 @@ export component AppWindow inherits Window {
     in property <Terminals> terminals;
     in-out property <bool> rail-wanted;
     property <Appearance> appearance: Theme.appearance;
-    property <Notice> shown-notice: root.notice.code != "" ? root.notice : root.connection == Conn.connected ? root.status-notice : { code: "", first: "", second: "", action: "", target: "" };
+    property <bool> showing-error: root.notice.code != "";
+    property <Notice> shown-notice: root.showing-error ? root.notice : root.connection == Conn.connected ? root.status-notices[root.page] : { code: "", first: "", second: "", action: "", target: "" };
+
+    changed page => {
+        root.notice = { code: "", first: "", second: "", action: "", target: "" };
+    }
 
     changed language => {
         root.settings-changed();
@@ -535,7 +542,7 @@ export component AppWindow inherits Window {
                     VerticalLayout {
                         alignment: center;
                         Dot {
-                            tone: root.notice.code != "" ? Tone.bad : Tone.warn;
+                            tone: root.showing-error ? Tone.bad : Tone.warn;
                         }
                     }
 
@@ -577,10 +584,10 @@ export component AppWindow inherits Window {
                             icon: Icons.close;
                             label: @tr("Dismiss");
                             clicked => {
-                                if root.notice.code != "" {
+                                if root.showing-error {
                                     root.notice = { code: "", first: "", second: "", action: "", target: "" };
                                 } else {
-                                    root.dismiss-status();
+                                    root.dismiss-status(root.shown-notice);
                                 }
                             }
                         }
