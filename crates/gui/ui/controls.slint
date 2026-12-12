@@ -1174,7 +1174,8 @@ export component ListRow inherits Rectangle {
     }
 }
 
-// A dialog over the dimmed window, which takes no clicks while it shows.
+// A dialog over the dimmed window, which takes no clicks while it shows. One
+// taller than the window shrinks its CodeBox first, then scrolls.
 export component Modal inherits Rectangle {
     in property <length> box-width: 440px;
     in property <length> spacing: 10px;
@@ -1182,7 +1183,7 @@ export component Modal inherits Rectangle {
     background: Theme.scrim;
     TouchArea { }
 
-    Rectangle {
+    box := Rectangle {
         width: Math.min(root.width - 48px, root.box-width);
         height: Math.min(root.height - 24px, body.preferred-height);
         border-radius: Theme.radius-card;
@@ -1199,10 +1200,18 @@ export component Modal inherits Rectangle {
             radius: Theme.radius-card;
         }
 
-        body := VerticalLayout {
-            padding: 16px;
-            spacing: root.spacing;
-            @children
+        Scroller {
+            width: parent.width;
+            height: parent.height;
+            content-height: body.height;
+            bar-x: self.width - 10px;
+            body := VerticalLayout {
+                width: box.width;
+                height: Math.max(box.height, self.min-height);
+                padding: 16px;
+                spacing: root.spacing;
+                @children
+            }
         }
     }
 }
@@ -1213,7 +1222,9 @@ export component CodeBox inherits Rectangle {
     in property <string> text;
     in property <length> tallest: 240px;
 
-    height: Math.min(root.tallest, code.preferred-height + 12px);
+    preferred-height: Math.min(root.tallest, code.preferred-height + 12px);
+    max-height: self.preferred-height;
+    min-height: Math.min(80px, self.preferred-height);
     border-radius: Theme.radius-control;
     border-width: 1px;
     border-color: Theme.border;
