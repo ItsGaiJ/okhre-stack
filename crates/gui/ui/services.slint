@@ -23,7 +23,7 @@ component Actions inherits HorizontalLayout {
     // open, connection or databases.
     callback menu(string);
 
-    spacing: 6px;
+    spacing: Theme.control-gap;
     alignment: end;
     // A service switched on that failed is retried with it.
     if root.on || (root.run-switch && root.run): VerticalLayout {
@@ -120,8 +120,8 @@ component MemberRow inherits ListRow {
     // Indented under the pool; the shorter name column keeps the state
     // column in line with the row above.
     HorizontalLayout {
-        padding-left: 48px;
-        spacing: 8px;
+        padding-left: Theme.row-indent;
+        spacing: Theme.row-gap;
         VerticalLayout {
             alignment: center;
             Dot {
@@ -187,9 +187,9 @@ component GroupRow inherits RowCard {
 
     VerticalLayout {
         padding-left: Theme.card-padding;
-        padding-right: 6px;
+        padding-right: Theme.row-end;
         padding-top: 2px;
-        padding-bottom: root.extra || (root.expandable && root.group.expanded) ? 6px : 2px;
+        padding-bottom: root.extra || (root.expandable && root.group.expanded) ? Theme.row-end : 2px;
         spacing: 2px;
         Rectangle {
             height: Theme.row-height;
@@ -217,7 +217,7 @@ component GroupRow inherits RowCard {
             }
 
             HorizontalLayout {
-                spacing: 8px;
+                spacing: Theme.row-gap;
                 if root.advanced: VerticalLayout {
                     alignment: center;
                     width: 16px;
@@ -302,7 +302,7 @@ component GroupRow inherits RowCard {
 
         // In line with the title.
         if !root.ports-fit && root.group.port-low > 0: HorizontalLayout {
-            padding-left: root.advanced ? 40px : 16px;
+            padding-left: root.advanced ? 24px + 2 * Theme.row-gap : 8px + Theme.row-gap;
             Text {
                 text: Texts.ports(root.group);
                 color: Theme.muted;
@@ -312,7 +312,7 @@ component GroupRow inherits RowCard {
         }
 
         if root.group.error.code != "" || root.group.warnings.length > 0: VerticalLayout {
-            padding-left: root.advanced ? 40px : 16px;
+            padding-left: root.advanced ? 24px + 2 * Theme.row-gap : 8px + Theme.row-gap;
             spacing: 2px;
             if root.group.error.code != "": Message {
                 tone: Tone.bad;
@@ -363,13 +363,13 @@ component IdleRow inherits RowCard {
 
     HorizontalLayout {
         padding-left: Theme.card-padding;
-        padding-right: 6px;
+        padding-right: Theme.row-end;
         padding-top: 2px;
         padding-bottom: 2px;
         Rectangle {
             height: Theme.row-height;
             HorizontalLayout {
-                spacing: 8px;
+                spacing: Theme.row-gap;
                 if root.advanced: Rectangle {
                     width: 16px;
                 }
@@ -422,9 +422,9 @@ component IdleCard inherits RowCard {
 
     VerticalLayout {
         padding: Theme.card-padding;
-        spacing: 6px;
+        spacing: Theme.control-gap;
         HorizontalLayout {
-            spacing: 8px;
+            spacing: Theme.row-gap;
             VerticalLayout {
                 alignment: center;
                 Dot {
@@ -489,9 +489,9 @@ component Card inherits RowCard {
 
     VerticalLayout {
         padding: Theme.card-padding;
-        spacing: 6px;
+        spacing: Theme.control-gap;
         HorizontalLayout {
-            spacing: 8px;
+            spacing: Theme.row-gap;
             VerticalLayout {
                 alignment: center;
                 Dot {
@@ -517,7 +517,7 @@ component Card inherits RowCard {
         }
 
         HorizontalLayout {
-            spacing: 8px;
+            spacing: Theme.row-gap;
             // A card has room for one line: what stops the service comes first.
             Text {
                 text: root.group.error.code != "" ? Texts.notice-text(root.group.error) : root.group.warnings.length > 0 ? Texts.notice-text(root.group.warnings[0]) : Texts.group-state(root.group) + (root.group.restarts > 0 ? "  ·  " + Texts.restarts(root.group.restarts) : "");
@@ -595,8 +595,8 @@ export component Services inherits VerticalLayout {
     // The service the log panel follows is marked only while the panel shows.
     property <string> shown-target: root.log-open ? root.log-target : "";
     property <string> shown-filter: root.log-open ? root.log-filter : "";
-    property <length> card-min: 190px;
-    property <length> card-height: 112px;
+    property <length> card-min: Theme.tile-width;
+    property <length> card-height: Theme.tile-height;
     property <length> gap: Theme.card-gap;
 
     padding: Theme.page-padding;
@@ -654,7 +654,7 @@ export component Services inherits VerticalLayout {
     }
 
     if root.connection == Conn.connected && root.running.length + root.off.length + root.idle.length == 0: HorizontalLayout {
-        spacing: 10px;
+        spacing: Theme.form-gap;
         Text {
             text: root.installed ? @tr("Nothing runs yet. PHP and nginx start on their own while an enabled site needs them.") : @tr("Nothing runs yet. Install PHP and nginx, then add a site: they start while a site needs them.");
             color: Theme.muted;
@@ -834,7 +834,7 @@ export component Services inherits VerticalLayout {
         VerticalLayout {
             spacing: 4px;
             HorizontalLayout {
-                spacing: 6px;
+                spacing: Theme.control-gap;
                 VerticalLayout {
                     alignment: center;
                     Icon {

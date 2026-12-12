@@ -66,7 +66,7 @@ export component Surface inherits Rectangle {
 
 // The track that holds the top bar's tabs.
 export component TabTrack inherits Rectangle {
-    height: 34px;
+    height: Theme.tab-height + 6px;
     border-radius: Theme.radius-control + 2px;
     background: Theme.tab-track;
     border-width: 1px;
@@ -159,7 +159,7 @@ export component GroupHeading inherits VerticalLayout {
     }
 
     HorizontalLayout {
-        spacing: 8px;
+        spacing: Theme.row-gap;
         Text {
             text: root.text;
             color: Theme.text-2;
@@ -179,15 +179,15 @@ export component SettingCard inherits RowCard {
     in property <string> title;
     in property <string> note;
     in property <color> note-color: Theme.muted;
-    min-height: Theme.control-height + 16px;
+    min-height: Theme.row-height + 8px;
     accessible-role: groupbox;
     accessible-label: root.title;
 
     HorizontalLayout {
         padding-left: Theme.card-padding;
         padding-right: Theme.card-padding;
-        padding-top: 7px;
-        padding-bottom: 7px;
+        padding-top: Theme.setting-padding;
+        padding-bottom: Theme.setting-padding;
         spacing: 12px;
         VerticalLayout {
             alignment: center;
@@ -311,7 +311,7 @@ export component Button inherits Rectangle {
     callback clicked;
 
     height: Theme.control-height;
-    min-width: label.preferred-width + 18px;
+    min-width: label.preferred-width + Theme.button-padding;
     border-radius: Theme.radius-control;
     border-width: 1px;
     border-color: primary ? Theme.primary-edge : Theme.control-edge;
@@ -392,7 +392,7 @@ export component PageHeader inherits HorizontalLayout {
     callback go-back();
 
     height: Theme.header-height;
-    spacing: 6px;
+    spacing: Theme.control-gap;
     if root.back: VerticalLayout {
         alignment: center;
         Button {
@@ -422,7 +422,7 @@ export component SegmentItem inherits Rectangle {
     in property <bool> active;
     callback clicked;
 
-    min-width: label.preferred-width + 20px;
+    min-width: label.preferred-width + Theme.button-padding + 2px;
     border-radius: Theme.radius-control - 2px;
     background: active ? Theme.segment : touch.has-hover ? Theme.hover : transparent;
     border-width: active ? 1px : 0;
@@ -492,9 +492,9 @@ export component Switch inherits Rectangle {
     in property <string> label;
     callback toggled;
 
-    width: 30px;
-    height: 18px;
-    border-radius: 9px;
+    width: Theme.switch-width;
+    height: Theme.switch-height;
+    border-radius: self.height / 2;
     background: checked ? Theme.switch-on : touch.has-hover ? Theme.pressed : Theme.hover;
     border-width: checked ? 0 : 1px;
     border-color: Theme.border-control;
@@ -517,9 +517,9 @@ export component Switch inherits Rectangle {
     Rectangle {
         x: root.checked ? root.width - self.width - 3px : 3px;
         y: (root.height - self.height) / 2;
-        width: 12px;
-        height: 12px;
-        border-radius: 6px;
+        width: root.height - 6px;
+        height: self.width;
+        border-radius: self.width / 2;
         background: root.checked ? Theme.switch-knob : Theme.muted;
         animate x { duration: 120ms; }
     }
@@ -554,11 +554,11 @@ export component AgentBanner inherits Surface {
     in property <Conn> connection;
     callback start-agent();
 
-    height: 44px;
+    height: Theme.row-height + 12px;
     HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 10px;
-        spacing: 8px;
+        padding-left: Theme.page-padding;
+        padding-right: Theme.card-padding;
+        spacing: Theme.row-gap;
         Text {
             text: root.connection == Conn.connecting ? @tr("Connecting to the agent…")
                 : root.connection == Conn.starting-agent ? @tr("Starting the agent…")
@@ -590,7 +590,7 @@ export component NavItem inherits Rectangle {
     callback clicked;
 
     // Drawn like the top bar's tabs.
-    height: 30px;
+    height: Theme.nav-height;
     border-radius: Theme.radius-control;
     background: active ? Theme.tab : touch.has-hover ? Theme.hover : transparent;
     border-width: active ? 1px : 0;
@@ -619,7 +619,7 @@ export component NavItem inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: root.rail ? 0 : 10px;
+        padding-left: root.rail ? 0 : Theme.row-gap + 2px;
         spacing: 12px;
         alignment: root.rail ? center : start;
         VerticalLayout {
@@ -654,7 +654,7 @@ export component TopTab inherits Rectangle {
     in property <bool> compact;
     callback clicked;
 
-    height: 28px;
+    height: Theme.tab-height;
     border-radius: Theme.radius-control;
     background: active ? Theme.tab : touch.has-hover ? Theme.hover : transparent;
     border-width: active ? 1px : 0;
@@ -670,9 +670,9 @@ export component TopTab inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: root.compact ? 7px : 10px;
-        padding-right: root.compact ? 7px : 12px;
-        spacing: 6px;
+        padding-left: root.compact ? (Theme.tab-height - 14px) / 2 : Theme.card-padding;
+        padding-right: root.compact ? (Theme.tab-height - 14px) / 2 : Theme.card-padding + 2px;
+        spacing: Theme.control-gap;
         VerticalLayout {
             alignment: center;
             Icon {
@@ -1178,7 +1178,7 @@ export component ListRow inherits Rectangle {
 // taller than the window shrinks its CodeBox first, then scrolls.
 export component Modal inherits Rectangle {
     in property <length> box-width: 440px;
-    in property <length> spacing: 10px;
+    in property <length> spacing: Theme.form-gap;
 
     background: Theme.scrim;
     TouchArea { }
@@ -1208,7 +1208,7 @@ export component Modal inherits Rectangle {
             body := VerticalLayout {
                 width: box.width;
                 height: Math.max(box.height, self.min-height);
-                padding: 16px;
+                padding: Theme.dialog-padding;
                 spacing: root.spacing;
                 @children
             }

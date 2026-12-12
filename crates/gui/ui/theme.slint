@@ -15,6 +15,10 @@ export enum Appearance { system, light, dark }
 // Glass: translucent panels over warm glows, pill buttons, highlight lines.
 export enum Style { ochre, flat, crisp, glass }
 
+// How much room rows, controls and the gaps between them take, the same in
+// every style; the text keeps its size.
+export enum Density { compact, comfortable }
+
 // What `Theme.look-of` gives; each value is explained at the Theme property of
 // the same name.
 export struct Look {
@@ -55,10 +59,12 @@ export struct Look {
 export global Theme {
     in-out property <Appearance> appearance: Appearance.system;
     in-out property <Style> style: Style.ochre;
+    in-out property <Density> density: Density.compact;
     out property <bool> dark: appearance == Appearance.system ? Palette.color-scheme == ColorScheme.dark : appearance == Appearance.dark;
     property <bool> flat: style == Style.flat;
     property <bool> crisp: style == Style.crisp;
     property <bool> glass: style == Style.glass;
+    property <bool> roomy: density == Density.comfortable;
     property <Look> look: look-of(style);
 
     // The values that tell one style from another at a glance, for any style:
@@ -236,7 +242,7 @@ export global Theme {
     // the page's own. The card drops into the page's top padding, so the page
     // sits at the same height in every style.
     out property <length> notice-inset: flat ? 0px : page-padding;
-    out property <length> notice-drop: flat ? 0px : 6px;
+    out property <length> notice-drop: flat ? 0px : page-padding / 2;
     out property <length> notice-radius: flat ? 0px : radius-card;
 
     // Dots, badges and marks.
@@ -252,16 +258,46 @@ export global Theme {
     out property <length> radius-control: look.radius-control;
     out property <length> radius-card: look.radius-card;
     out property <length> radius-row: look.radius-row;
-    out property <length> row-height: 32px;
-    out property <length> control-height: 24px;
+
+    // Sizes, by density.
+    out property <length> row-height: roomy ? 40px : 32px;
+    // Between the parts of a row or a line, and after its last button.
+    out property <length> row-gap: roomy ? 10px : 8px;
+    out property <length> row-end: roomy ? 8px : 6px;
+    // Where a row inside a card starts (a pool's process, a site's command):
+    // past the card's chevron, dot and gaps, so both rows' columns line up.
+    out property <length> row-indent: 40px + row-gap;
+    out property <length> control-height: roomy ? 28px : 24px;
+    // Between two buttons.
+    out property <length> control-gap: roomy ? 8px : 6px;
+    // What a button adds to its text's width, both sides.
+    out property <length> button-padding: roomy ? 24px : 18px;
+    out property <length> switch-width: roomy ? 38px : 30px;
+    out property <length> switch-height: roomy ? 22px : 18px;
     // Every page's title row, so the title sits at the same height on each.
-    out property <length> header-height: 28px;
-    out property <length> page-padding: 12px;
+    out property <length> header-height: roomy ? 32px : 28px;
+    out property <length> page-padding: roomy ? 16px : 12px;
     // Between two cards of a list, and inside a card.
-    out property <length> card-gap: 6px;
-    out property <length> card-padding: 10px;
+    out property <length> card-gap: roomy ? 8px : 6px;
+    out property <length> card-padding: roomy ? 14px : 10px;
+    // Above and below a setting's text.
+    out property <length> setting-padding: roomy ? 9px : 7px;
     // Above a group of cards (a project folder, Running, a tool).
-    out property <length> group-gap: 14px;
+    out property <length> group-gap: roomy ? 18px : 14px;
+    // A service in the Cards view; the columns share the width past this.
+    out property <length> tile-width: roomy ? 206px : 190px;
+    out property <length> tile-height: roomy ? 130px : 112px;
+    out property <length> dialog-padding: roomy ? 20px : 16px;
+    // Between the lines of a form or a dialog.
+    out property <length> form-gap: roomy ? 12px : 10px;
+    // The page names keep their size, so the open sidebar keeps its width.
+    out property <length> side-width: 176px;
+    out property <length> rail-width: roomy ? 50px : 44px;
+    out property <length> nav-height: roomy ? 36px : 30px;
+    out property <length> bar-height: roomy ? 46px : 40px;
+    out property <length> tab-height: roomy ? 32px : 28px;
+    out property <length> footer-height: roomy ? 28px : 24px;
+
     out property <length> font-body: 13px;
     out property <length> font-small: 12px;
     out property <length> font-heading: 15px;

@@ -14,7 +14,7 @@ component DetailLine inherits HorizontalLayout {
     in property <bool> copied;
     callback copy();
 
-    spacing: 8px;
+    spacing: Theme.row-gap;
     Text {
         width: 110px;
         text: Texts.detail-label(root.detail.label);
@@ -75,7 +75,7 @@ component ConnectionBody inherits VerticalLayout {
     callback closed();
     property <int> copied: -1;
 
-    spacing: 10px;
+    spacing: Theme.form-gap;
     Text {
         text: @tr("Use these to connect a project or an app.");
         color: Theme.text-2;
@@ -84,7 +84,7 @@ component ConnectionBody inherits VerticalLayout {
     }
 
     VerticalLayout {
-        spacing: 6px;
+        spacing: Theme.control-gap;
         for detail[index] in root.panel.details: DetailLine {
             detail: detail;
             copied: root.copied == index;
@@ -95,7 +95,7 @@ component ConnectionBody inherits VerticalLayout {
     }
 
     HorizontalLayout {
-        spacing: 6px;
+        spacing: Theme.control-gap;
         alignment: end;
         if root.panel.back: Button {
             text: @tr("Back");
@@ -125,8 +125,8 @@ component DatabaseLine inherits ListRow {
     accessible-label: root.name;
 
     HorizontalLayout {
-        padding-left: 6px;
-        spacing: 6px;
+        padding-left: Theme.row-end;
+        spacing: Theme.control-gap;
         Text {
             text: root.name;
             color: Theme.text;
@@ -194,9 +194,9 @@ component DatabasesBody inherits VerticalLayout {
     callback ask(Ask);
     callback closed();
 
-    spacing: 10px;
+    spacing: Theme.form-gap;
     HorizontalLayout {
-        spacing: 6px;
+        spacing: Theme.control-gap;
         name := Field {
             placeholder: @tr("new_database");
             label: @tr("New database name");
@@ -263,7 +263,7 @@ component NumberRow inherits HorizontalLayout {
     in property <string> label;
     in-out property <string> text;
 
-    spacing: 8px;
+    spacing: Theme.row-gap;
     Text {
         text: root.label;
         color: Theme.text-2;
@@ -282,7 +282,7 @@ component NumberRow inherits HorizontalLayout {
 // A label on the left, the control on the right.
 component PanelRow inherits HorizontalLayout {
     in property <string> label;
-    spacing: 8px;
+    spacing: Theme.row-gap;
     Text {
         text: root.label;
         color: Theme.text-2;
@@ -347,7 +347,7 @@ component ProcessBody inherits VerticalLayout {
     callback save(Panel);
     callback closed();
 
-    spacing: 8px;
+    spacing: Theme.row-gap;
     // Editing keeps the process in its site; opened from a site, the title names it.
     if root.panel.original == "" && !root.panel.fixed-site: PanelRow {
         label: @tr("Site");
@@ -417,7 +417,7 @@ component ProcessBody inherits VerticalLayout {
     }
 
     HorizontalLayout {
-        spacing: 8px;
+        spacing: Theme.row-gap;
         VerticalLayout {
             alignment: center;
             Switch {
@@ -443,7 +443,7 @@ component ProcessBody inherits VerticalLayout {
     }
 
     HorizontalLayout {
-        spacing: 6px;
+        spacing: Theme.control-gap;
         alignment: end;
         Button {
             text: @tr("Cancel");
@@ -469,7 +469,7 @@ component ScheduleBody inherits VerticalLayout {
     callback save(Panel);
     callback closed();
 
-    spacing: 8px;
+    spacing: Theme.row-gap;
     // Editing keeps the schedule in its site; opened from a site, the title names it.
     if root.panel.original == "" && !root.panel.fixed-site: PanelRow {
         label: @tr("Site");
@@ -574,7 +574,7 @@ component ScheduleBody inherits VerticalLayout {
     }
 
     HorizontalLayout {
-        spacing: 6px;
+        spacing: Theme.control-gap;
         alignment: end;
         Button {
             text: @tr("Cancel");
@@ -599,7 +599,7 @@ component PoolBody inherits VerticalLayout {
     callback save(string, string, string, string);
     callback closed();
 
-    spacing: 8px;
+    spacing: Theme.row-gap;
     min := NumberRow {
         label: @tr("Fewest processes, always running");
         text: root.panel.min;
@@ -616,7 +616,7 @@ component PoolBody inherits VerticalLayout {
     }
 
     HorizontalLayout {
-        spacing: 6px;
+        spacing: Theme.control-gap;
         alignment: end;
         Button {
             text: @tr("Cancel");
@@ -642,7 +642,7 @@ component SharedBody inherits VerticalLayout {
     callback confirm(Panel);
     callback closed();
 
-    spacing: 8px;
+    spacing: Theme.row-gap;
     Text {
         text: root.panel.kind == "approve" ? @tr("From {}. They run only once you approve them, and stop when the file changes them, until you approve them again.", root.panel.folder) : root.panel.exists ? @tr("{} is already there. Replace it with:", root.panel.folder) : @tr("Writes {}:", root.panel.folder);
         color: Theme.text-2;
@@ -664,7 +664,7 @@ component SharedBody inherits VerticalLayout {
     }
 
     HorizontalLayout {
-        spacing: 6px;
+        spacing: Theme.control-gap;
         alignment: end;
         Button {
             text: @tr("Cancel");
@@ -708,8 +708,8 @@ component DataChoice inherits RowCard {
     }
 
     HorizontalLayout {
-        padding: 6px;
-        spacing: 6px;
+        padding: Theme.control-gap;
+        spacing: Theme.control-gap;
         Rectangle {
             width: 16px;
             if root.active: Icon {
@@ -735,7 +735,7 @@ component RemoveBody inherits VerticalLayout {
     property <bool> delete-data;
     property <string> typed;
 
-    spacing: 8px;
+    spacing: Theme.row-gap;
     DataChoice {
         text: @tr("Keep its data in {}", root.panel.folder);
         active: !root.delete-data;
@@ -768,7 +768,7 @@ component RemoveBody inherits VerticalLayout {
     }
 
     HorizontalLayout {
-        spacing: 6px;
+        spacing: Theme.control-gap;
         alignment: end;
         Button {
             text: @tr("Cancel");
@@ -812,7 +812,7 @@ export component Panels inherits Modal {
     callback write-shared(string, bool);
 
     HorizontalLayout {
-        spacing: 6px;
+        spacing: Theme.control-gap;
         Text {
             text: Texts.panel-title(root.panel);
             color: Theme.text;

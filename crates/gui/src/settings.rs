@@ -28,6 +28,15 @@ pub enum Style {
     Glass,
 }
 
+/// The room rows and controls take, the same in every style.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Density {
+    #[default]
+    Compact,
+    Comfortable,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Navigation {
@@ -53,6 +62,7 @@ pub struct Settings {
     /// None until the user picks a style; Ochre is shown meanwhile.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub style: Option<Style>,
+    pub density: Density,
     pub navigation: Navigation,
     pub services_view: ServicesView,
     /// Settings › Advanced › Show individual PHP processes.
@@ -74,6 +84,7 @@ impl Default for Settings {
             language: "en".to_owned(),
             appearance: Appearance::default(),
             style: None,
+            density: Density::default(),
             navigation: Navigation::default(),
             services_view: ServicesView::default(),
             advanced: false,
@@ -132,6 +143,7 @@ mod tests {
             language: "fr".to_owned(),
             appearance: Appearance::Dark,
             style: Some(Style::Flat),
+            density: Density::Comfortable,
             navigation: Navigation::TopBar,
             services_view: ServicesView::Cards,
             advanced: true,
@@ -143,6 +155,7 @@ mod tests {
         let text = toml::to_string(&settings).unwrap();
         assert!(text.contains("navigation = \"top-bar\""), "{text}");
         assert!(text.contains("style = \"flat\""), "{text}");
+        assert!(text.contains("density = \"comfortable\""), "{text}");
         assert_eq!(parse(&text).unwrap(), settings);
     }
 
@@ -153,6 +166,7 @@ mod tests {
         assert_eq!(settings.language, "en");
         assert_eq!(settings.navigation, Navigation::Sidebar);
         assert_eq!(settings.style, None);
+        assert_eq!(settings.density, Density::Compact);
         assert!(!toml::to_string(&settings).unwrap().contains("style"));
     }
 

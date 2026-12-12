@@ -236,6 +236,15 @@ msgstr "Tout redémarrer"
 msgid "Start all"
 msgstr "Tout démarrer"
 
+msgid "Density"
+msgstr "Densité"
+
+msgid "Compact"
+msgstr "Compacte"
+
+msgid "Comfortable"
+msgstr "Aérée"
+
 msgid "Navigation"
 msgstr "Navigation"
 

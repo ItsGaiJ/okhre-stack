@@ -44,13 +44,13 @@ component SiteRow inherits VerticalLayout {
 
         VerticalLayout {
             padding-left: Theme.card-padding;
-            padding-right: 6px;
+            padding-right: Theme.row-end;
             padding-top: 2px;
-            padding-bottom: root.extra ? 8px : 2px;
+            padding-bottom: root.extra ? Theme.row-gap : 2px;
             spacing: 2px;
             HorizontalLayout {
                 height: Theme.row-height;
-                spacing: 8px;
+                spacing: Theme.row-gap;
                 VerticalLayout {
                     alignment: center;
                     Dot {
@@ -120,7 +120,7 @@ component SiteRow inherits VerticalLayout {
 
             // Under the name.
             if root.extra: VerticalLayout {
-                padding-left: 16px;
+                padding-left: 8px + Theme.row-gap;
                 spacing: 2px;
                 if root.site.error.code != "": Message {
                     tone: Tone.bad;
@@ -272,7 +272,7 @@ component SiteFormPanel inherits Scroller {
 
     body := VerticalLayout {
         width: parent.width;
-        spacing: 10px;
+        spacing: Theme.form-gap;
         alignment: start;
 
         FormRow {
@@ -388,7 +388,7 @@ component SiteFormPanel inherits Scroller {
                 spacing: 4px;
                 for domain[index] in root.domains: VerticalLayout {
                     HorizontalLayout {
-                        spacing: 6px;
+                        spacing: Theme.control-gap;
                         Text {
                             text: domain.name;
                             color: Theme.text;
@@ -413,7 +413,7 @@ component SiteFormPanel inherits Scroller {
                 }
 
                 HorizontalLayout {
-                    spacing: 6px;
+                    spacing: Theme.control-gap;
                     new-domain := Field {
                         horizontal-stretch: 1;
                         placeholder: @tr("shop.test");
@@ -464,7 +464,7 @@ component SiteFormPanel inherits Scroller {
         if root.form.filled && root.form.shared: FormRow {
             label: @tr("Shared");
             VerticalLayout {
-                spacing: 6px;
+                spacing: Theme.control-gap;
                 horizontal-stretch: 1;
                 Text {
                     text: @tr("Filled in from {}.", root.form.shared-path);
@@ -479,7 +479,7 @@ component SiteFormPanel inherits Scroller {
                 }
 
                 for need in root.needs: HorizontalLayout {
-                    spacing: 8px;
+                    spacing: Theme.row-gap;
                     Text {
                         text: Texts.need-text(need);
                         color: Theme.warn-text;
@@ -554,7 +554,7 @@ component SiteFormPanel inherits Scroller {
         }
 
         HorizontalLayout {
-            spacing: 6px;
+            spacing: Theme.control-gap;
             alignment: end;
             Button {
                 text: @tr("Cancel");

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { Theme, Appearance, Style } from "theme.slint";
+import { Theme, Appearance, Density, Style } from "theme.slint";
 import { Texts } from "texts.slint";
 import { Group, Conn, Notice, Tone, SvcState, Member, Summary, LogRow, Site, SiteState, SiteForm, DomainRow, FormErrors, SlotRow, SlotSection, Offer, Task, Ask, Panel, Idle, Terminals, NeedRow } from "types.slint";
 import { Button, Dot, Glows, Icons, IconButton, Logo, Modal, NavItem, TabTrack, TopTab, WindowButtons } from "controls.slint";
@@ -64,7 +64,7 @@ component TopBar inherits HorizontalLayout {
     callback maximize();
     callback close();
 
-    padding-left: 12px;
+    padding-left: Theme.page-padding;
     spacing: 4px;
     VerticalLayout {
         alignment: center;
@@ -323,6 +323,7 @@ export component AppWindow inherits Window {
     in-out property <bool> style-chosen;
     property <Appearance> appearance: Theme.appearance;
     property <Style> style: Theme.style;
+    property <Density> density: Theme.density;
     // Inside the sidebar's panel.
     property <length> side-padding: root.rail ? 6px : 8px;
     property <bool> showing-error: root.notice.code != "";
@@ -359,11 +360,14 @@ export component AppWindow inherits Window {
     changed style => {
         root.settings-changed();
     }
+    changed density => {
+        root.settings-changed();
+    }
     changed style-chosen => {
         root.settings-changed();
     }
     // Below this width the sidebar shrinks to icons.
-    property <bool> rail: rail-wanted || root.width < 680px;
+    property <bool> rail: rail-wanted || root.width < Theme.side-width + 504px;
     // Top tabs lose their text when the whole bar would not fit with it, in
     // the current language.
     property <bool> compact-tabs: root.width < full-bar.preferred-width;
@@ -389,8 +393,8 @@ export component AppWindow inherits Window {
     // edges show.
     Rectangle {
         property <bool> beside: root.navigation == 0 && root.style-chosen;
-        x: self.beside ? (root.rail ? 44px : 176px) + 8px : -1px;
-        y: root.navigation == 0 || !root.style-chosen ? 32px : 40px;
+        x: self.beside ? (root.rail ? Theme.rail-width : Theme.side-width) + 8px : -1px;
+        y: root.navigation == 0 || !root.style-chosen ? 32px : Theme.bar-height;
         width: root.width - self.x + 1px;
         height: root.height - self.y + 1px;
         border-top-left-radius: self.beside ? Theme.layer-radius : 0;
@@ -405,7 +409,7 @@ export component AppWindow inherits Window {
         x: 0;
         y: 0;
         width: root.width;
-        height: 40px;
+        height: Theme.bar-height;
         visible: false;
         widest: true;
     }
@@ -446,7 +450,7 @@ export component AppWindow inherits Window {
         // The style decides whether the sidebar floats in from the window's
         // edges or sits flush with them; its width stays the same.
         if root.navigation == 0: Rectangle {
-            width: (root.rail ? 44px : 176px) + 8px;
+            width: (root.rail ? Theme.rail-width : Theme.side-width) + 8px;
 
             Rectangle {
                 x: Theme.side-inset;
@@ -473,7 +477,7 @@ export component AppWindow inherits Window {
                     padding: root.side-padding;
                     spacing: 2px;
                     WindowMoveArea {
-                        height: 34px;
+                        height: Theme.nav-height + 4px;
                         HorizontalLayout {
                             spacing: 8px;
                             alignment: root.rail ? center : start;
@@ -607,7 +611,7 @@ export component AppWindow inherits Window {
             }
 
             if root.navigation == 1: Rectangle {
-                height: 40px;
+                height: Theme.bar-height;
                 background: Theme.bar;
                 accessible-role: tab-list;
 
@@ -657,11 +661,11 @@ export component AppWindow inherits Window {
                 notice-row := HorizontalLayout {
                     y: Theme.notice-drop;
                     height: parent.height;
-                    padding-left: Theme.notice-inset + (Theme.notice-inset > 0 ? Theme.card-padding : 12px);
-                    padding-right: Theme.notice-inset + 6px;
-                    padding-top: 4px;
-                    padding-bottom: 4px;
-                    spacing: 8px;
+                    padding-left: Theme.notice-inset + (Theme.notice-inset > 0 ? Theme.card-padding : Theme.page-padding);
+                    padding-right: Theme.notice-inset + Theme.row-end;
+                    padding-top: Theme.row-gap / 2;
+                    padding-bottom: Theme.row-gap / 2;
+                    spacing: Theme.row-gap;
                     VerticalLayout {
                         alignment: center;
                         Dot {
@@ -995,7 +999,7 @@ export component AppWindow inherits Window {
             }
 
             Rectangle {
-                height: 24px;
+                height: Theme.footer-height;
                 Rectangle {
                     y: 0;
                     height: 1px;
@@ -1003,9 +1007,9 @@ export component AppWindow inherits Window {
                 }
 
                 HorizontalLayout {
-                    padding-left: 12px;
-                    padding-right: 12px;
-                    spacing: 8px;
+                    padding-left: Theme.page-padding;
+                    padding-right: Theme.page-padding;
+                    spacing: Theme.row-gap;
                     Text {
                         text: @tr("© 2026 ItsGaiJ · GPL-3.0-or-later");
                         color: Theme.muted;
@@ -1067,7 +1071,7 @@ export component AppWindow inherits Window {
 
     if root.ask.code != "": Modal {
         box-width: 380px;
-        spacing: 14px;
+        spacing: Theme.form-gap + 4px;
         Text {
             text: Texts.ask-text(root.ask);
             color: Theme.text;
@@ -1075,7 +1079,7 @@ export component AppWindow inherits Window {
         }
 
         HorizontalLayout {
-            spacing: 6px;
+            spacing: Theme.control-gap;
             alignment: end;
             Button {
                 text: @tr("Cancel");

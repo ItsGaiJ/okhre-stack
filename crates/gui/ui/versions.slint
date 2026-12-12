@@ -21,13 +21,13 @@ component SlotLine inherits RowCard {
 
     VerticalLayout {
         padding-left: Theme.card-padding;
-        padding-right: 6px;
+        padding-right: Theme.row-end;
         padding-top: 2px;
-        padding-bottom: root.entry.tool == "php" || root.entry.warnings.length > 0 ? 8px : 2px;
+        padding-bottom: root.entry.tool == "php" || root.entry.warnings.length > 0 ? Theme.row-gap : 2px;
         spacing: 2px;
         HorizontalLayout {
             min-height: Theme.row-height;
-            spacing: 8px;
+            spacing: Theme.row-gap;
             Text {
                 text: root.entry.title;
                 color: Theme.text;
@@ -41,7 +41,7 @@ component SlotLine inherits RowCard {
                 horizontal-stretch: 1;
                 spacing: 1px;
                 HorizontalLayout {
-                    spacing: 6px;
+                    spacing: Theme.control-gap;
                     alignment: start;
                     Text {
                         text: root.entry.active == "" ? @tr("no active version") : root.entry.active;
@@ -116,7 +116,7 @@ component SlotLine inherits RowCard {
         }
 
         if root.entry.tool == "php": HorizontalLayout {
-            spacing: 8px;
+            spacing: Theme.row-gap;
             Text {
                 text: Texts.pool-text(root.entry.min, root.entry.max, root.entry.idle);
                 color: Theme.muted;
@@ -260,8 +260,8 @@ component OfferLine inherits RowCard {
     height: Theme.row-height + 4px;
     HorizontalLayout {
         padding-left: Theme.card-padding;
-        padding-right: 6px;
-        spacing: 8px;
+        padding-right: Theme.row-end;
+        spacing: Theme.row-gap;
         Text {
             text: root.offer.title;
             color: Theme.text;
@@ -404,7 +404,7 @@ export component Versions inherits VerticalLayout {
         vertical-stretch: 0;
         spacing: 4px;
         HorizontalLayout {
-            spacing: 8px;
+            spacing: Theme.row-gap;
             Text {
                 text: Texts.task-text(root.task);
                 color: Theme.text;
@@ -427,10 +427,10 @@ export component Versions inherits VerticalLayout {
     if !root.busy && root.result.code != "": RowCard {
         HorizontalLayout {
             padding-left: Theme.card-padding;
-            padding-right: 6px;
-            padding-top: 6px;
-            padding-bottom: 6px;
-            spacing: 8px;
+            padding-right: Theme.row-end;
+            padding-top: Theme.row-end;
+            padding-bottom: Theme.row-end;
+            spacing: Theme.row-gap;
             VerticalLayout {
                 alignment: center;
                 Dot {

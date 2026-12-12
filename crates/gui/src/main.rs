@@ -228,7 +228,7 @@ fn connect_autostart(window: &AppWindow) {
 }
 
 fn apply_settings(window: &AppWindow, settings: &Settings) {
-    use crate::settings::{Appearance, Navigation, ServicesView, Style};
+    use crate::settings::{Appearance, Density, Navigation, ServicesView, Style};
     let index = LANGUAGES
         .iter()
         .position(|code| *code == settings.language)
@@ -250,6 +250,10 @@ fn apply_settings(window: &AppWindow, settings: &Settings) {
         Style::Glass => ui::Style::Glass,
     });
     window.set_style_chosen(settings.style.is_some());
+    theme.set_density(match settings.density {
+        Density::Compact => ui::Density::Compact,
+        Density::Comfortable => ui::Density::Comfortable,
+    });
     window.set_navigation(match settings.navigation {
         Navigation::Sidebar => 0,
         Navigation::TopBar => 1,
@@ -280,7 +284,7 @@ fn allowed_php(window: &AppWindow) -> Vec<String> {
 }
 
 fn read_settings(window: &AppWindow) -> Settings {
-    use crate::settings::{Appearance, Navigation, ServicesView, Style};
+    use crate::settings::{Appearance, Density, Navigation, ServicesView, Style};
     let theme = window.global::<ui::Theme>();
     let language = usize::try_from(window.get_language())
         .ok()
@@ -300,6 +304,10 @@ fn read_settings(window: &AppWindow) -> Settings {
             ui::Style::Crisp => Style::Crisp,
             ui::Style::Glass => Style::Glass,
         }),
+        density: match theme.get_density() {
+            ui::Density::Compact => Density::Compact,
+            ui::Density::Comfortable => Density::Comfortable,
+        },
         navigation: if window.get_navigation() == 1 {
             Navigation::TopBar
         } else {

@@ -24,7 +24,7 @@ component Stat inherits Surface {
         padding: Theme.card-padding;
         spacing: 2px;
         HorizontalLayout {
-            spacing: 6px;
+            spacing: Theme.control-gap;
             if root.show-dot: VerticalLayout {
                 alignment: center;
                 Dot {
@@ -58,7 +58,7 @@ component ServiceChipBody inherits HorizontalLayout {
 
     padding-left: Theme.card-padding;
     padding-right: Theme.card-padding;
-    spacing: 8px;
+    spacing: Theme.row-gap;
     VerticalLayout {
         alignment: center;
         Dot {
@@ -157,7 +157,7 @@ export component Overview inherits VerticalLayout {
 
             // Wraps onto as many lines as the window needs.
             if root.connection == Conn.connected && root.sites.length > 0: Rectangle {
-                property <length> chip-width: 170px;
+                property <length> chip-width: 150px + 2 * Theme.card-padding;
                 property <int> columns: Math.max(1, Math.floor((self.width + Theme.card-gap) / (chip-width + Theme.card-gap)));
                 height: Math.ceil(root.sites.length / columns) * root.chip-pitch - Theme.card-gap;
                 for site[index] in root.sites: RowCard {
@@ -183,7 +183,7 @@ export component Overview inherits VerticalLayout {
                     HorizontalLayout {
                         padding-left: Theme.card-padding;
                         padding-right: Theme.card-padding;
-                        spacing: 8px;
+                        spacing: Theme.row-gap;
                         VerticalLayout {
                             alignment: center;
                             Dot {
@@ -269,8 +269,8 @@ export component Overview inherits VerticalLayout {
                     height: Theme.row-height + 4px;
                     HorizontalLayout {
                         padding-left: Theme.card-padding;
-                        padding-right: 6px;
-                        spacing: 8px;
+                        padding-right: Theme.row-end;
+                        spacing: Theme.row-gap;
                         VerticalLayout {
                             alignment: center;
                             Dot {

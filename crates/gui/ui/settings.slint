@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { Theme, Appearance, Style } from "theme.slint";
+import { Theme, Appearance, Density, Style } from "theme.slint";
 import { Button, GroupHeading, PageHeader, Scroller, Segmented, SegmentBar, SegmentItem, SettingCard, Switch } from "controls.slint";
 import { Ask, Conn, Terminals } from "types.slint";
 import { Texts } from "texts.slint";
@@ -80,6 +80,19 @@ export component Settings inherits VerticalLayout {
                     current: Theme.appearance == Appearance.system ? 0 : Theme.appearance == Appearance.light ? 1 : 2;
                     selected(index) => {
                         Theme.appearance = index == 0 ? Appearance.system : index == 1 ? Appearance.light : Appearance.dark;
+                    }
+                }
+            }
+
+            SettingCard {
+                title: @tr("Density");
+                first: false;
+                last: false;
+                Segmented {
+                    options: [@tr("Compact"), @tr("Comfortable")];
+                    current: Theme.density == Density.comfortable ? 1 : 0;
+                    selected(index) => {
+                        Theme.density = index == 1 ? Density.comfortable : Density.compact;
                     }
                 }
             }
