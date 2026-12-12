@@ -99,7 +99,12 @@ export global Theme {
     out property <color> on-close: #ffffff;
     // The 1 px line around the frameless window.
     out property <color> window-edge: dark ? #ffffff26 : #00000038;
-    out property <color> notice-bg: dark ? #e5534b26 : #d6453517;
+    // The notice above a page: a band across it (Flat), or a card in line with
+    // the page's own. The card drops into the page's top padding, so the page
+    // sits at the same height in every style.
+    out property <length> notice-inset: flat ? 0px : page-padding;
+    out property <length> notice-drop: flat ? 0px : 6px;
+    out property <length> notice-radius: flat ? 0px : radius-card;
 
     // Dots, badges and marks.
     out property <color> ok: dark ? #5fd38a : #1a8546;
@@ -139,6 +144,20 @@ export global Theme {
     // Names, titles and the open page.
     out property <int> weight-strong: 600;
     out property <string> font-mono: "Consolas";
+
+    public pure function notice-fill(error: bool) -> color {
+        if flat {
+            return dark ? #e5534b26 : #d6453517;
+        }
+        return error ? (dark ? #f2705f26 : #d645351c) : (dark ? #f2c94c1f : #e0a91c29);
+    }
+
+    public pure function notice-edge(error: bool) -> color {
+        if flat {
+            return transparent;
+        }
+        return error ? (dark ? #f2705f40 : #d6453540) : (dark ? #f2c94c33 : #b27a0040);
+    }
 
     public pure function tone-text(tone: Tone) -> color {
         return tone == Tone.bad ? bad-text : tone == Tone.warn ? warn-text : text-2;

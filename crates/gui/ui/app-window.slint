@@ -564,10 +564,23 @@ export component AppWindow inherits Window {
             }
 
             if root.shown-notice.code != "": Rectangle {
-                background: Theme.notice-bg;
-                HorizontalLayout {
-                    padding-left: 12px;
-                    padding-right: 6px;
+                height: notice-row.preferred-height;
+                Rectangle {
+                    x: Theme.notice-inset;
+                    y: Theme.notice-drop;
+                    width: parent.width - 2 * self.x;
+                    height: parent.height;
+                    border-radius: Theme.notice-radius;
+                    background: Theme.notice-fill(root.showing-error);
+                    border-width: 1px;
+                    border-color: Theme.notice-edge(root.showing-error);
+                }
+
+                notice-row := HorizontalLayout {
+                    y: Theme.notice-drop;
+                    height: parent.height;
+                    padding-left: Theme.notice-inset + (Theme.notice-inset > 0 ? Theme.card-padding : 12px);
+                    padding-right: Theme.notice-inset + 6px;
                     padding-top: 4px;
                     padding-bottom: 4px;
                     spacing: 8px;
