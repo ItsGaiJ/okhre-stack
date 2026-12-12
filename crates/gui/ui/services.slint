@@ -521,7 +521,7 @@ component Card inherits RowCard {
             // A card has room for one line: what stops the service comes first.
             Text {
                 text: root.group.error.code != "" ? Texts.notice-text(root.group.error) : root.group.warnings.length > 0 ? Texts.notice-text(root.group.warnings[0]) : Texts.group-state(root.group) + (root.group.restarts > 0 ? "  ·  " + Texts.restarts(root.group.restarts) : "");
-                color: root.group.error.code != "" ? Theme.bad : root.group.warnings.length > 0 ? Theme.warn : Theme.text-2;
+                color: root.group.error.code != "" ? Theme.bad-text : root.group.warnings.length > 0 ? Theme.warn-text : Theme.text-2;
                 font-size: Theme.font-small;
                 horizontal-stretch: 1;
                 overflow: elide;

@@ -101,11 +101,15 @@ export global Theme {
     out property <color> window-edge: dark ? #ffffff26 : #00000038;
     out property <color> notice-bg: dark ? #e5534b26 : #d6453517;
 
-    out property <color> ok: dark ? #5fd38a : #2fb365;
+    // Dots, badges and marks.
+    out property <color> ok: dark ? #5fd38a : #1a8546;
     out property <color> busy: dark ? #6aa8f0 : #2f7fd6;
-    out property <color> warn: dark ? #f2c94c : #e0a91c;
-    out property <color> bad: dark ? #f2705f : #d64535;
-    out property <color> off: dark ? #8a7c70 : #9a8a7c;
+    out property <color> warn: dark ? #f2c94c : #a06a00;
+    out property <color> bad: dark ? #f2705f : #c83a2b;
+    out property <color> off: dark ? #8a7c70 : #8a7a6c;
+    // The same as text.
+    out property <color> warn-text: dark ? #f2c94c : #7a4f00;
+    out property <color> bad-text: dark ? #ff9485 : #a82a1c;
 
     out property <length> radius-control: flat ? 6px : 8px;
     out property <length> radius-card: flat ? 10px : 12px;
@@ -135,6 +139,10 @@ export global Theme {
     // Names, titles and the open page.
     out property <int> weight-strong: 600;
     out property <string> font-mono: "Consolas";
+
+    public pure function tone-text(tone: Tone) -> color {
+        return tone == Tone.bad ? bad-text : tone == Tone.warn ? warn-text : text-2;
+    }
 
     public pure function tone-color(tone: Tone) -> color {
         if tone == Tone.ok {

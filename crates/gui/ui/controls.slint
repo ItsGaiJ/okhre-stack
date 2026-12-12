@@ -1009,7 +1009,7 @@ export component Badge inherits Rectangle {
 // A short line under what it concerns, coloured by its tone: a warning, an error.
 export component Message inherits Text {
     in property <Tone> tone: Tone.bad;
-    color: Theme.tone-color(root.tone);
+    color: Theme.tone-text(root.tone);
     font-size: Theme.font-small;
     wrap: word-wrap;
 }

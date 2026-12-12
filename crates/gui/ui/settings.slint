@@ -116,7 +116,7 @@ export component Settings inherits VerticalLayout {
             if root.connection == Conn.connected && root.terminals.known: SettingCard {
                 title: @tr("Use Ochre's PHP in terminals");
                 note: Texts.shim-note(root.terminals);
-                note-color: root.terminals.shadowed != "" || !root.terminals.ready ? Theme.warn : Theme.muted;
+                note-color: root.terminals.shadowed != "" || !root.terminals.ready ? Theme.warn-text : Theme.muted;
                 Switch {
                     checked: root.terminals.on;
                     label: @tr("Use Ochre's PHP in terminals");
