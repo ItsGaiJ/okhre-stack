@@ -3,9 +3,9 @@
 A native, open-source local development environment for Windows (PHP, Composer, nginx,
 MySQL, Redis, Mailpit, RustFS), written in Rust with a Slint GUI.
 
-Status: **Phase 3** in progress (a site's processes and schedules, Composer, the PATH
-shim, `.ochre.toml`, `ochre doctor`, the tray icon and autostart are done; styles are
-next).
+Status: **Phase 3** is built (a site's processes and schedules, Composer, the PATH
+shim, `.ochre.toml`, `ochre doctor`, the tray icon, autostart and styles); its final
+checks are next.
 Phases 0 (technical spikes), 1 (downloads, projects, local domains with HTTPS) and 2
 (the PHP dispatcher, MySQL, Redis, Mailpit, RustFS, Xdebug) are done. Not ready for
 others to use yet.
@@ -75,7 +75,8 @@ What works today:
     and Xdebug, and chooses the nginx that serves every site;
   - a button to start the agent.
 
-  Sidebar or top bar, English and French, light and dark.
+  Four styles (Ochre, Flat, Crisp, Glass), each in light and dark; a compact or
+  comfortable density; a sidebar or a top bar; English and French.
 - A tray icon in the notification area: a click or its menu opens the window, and its
   menu also quits. Settings › *Start with Windows* (off by
   default) starts it at sign-in with the agent and no window.
@@ -511,14 +512,23 @@ starts the agent if it is not running; *Start with Windows* writes that command 
 the "Ochre Stack" value of `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, and
 turning it off deletes the value.
 
+The first start asks for a style, one card per style with a small preview: Ochre (soft
+cards, the default), Flat (rows straight on the window, no shadows), Crisp (small corners,
+thin edges) or Glass (translucent panels over warm glows). A click shows it on the whole
+window and *Continue* keeps it. Settings › Appearance changes it later, with the *Theme* (light, dark
+or the system's), the *Density* (*Comfortable* gives rows, buttons and gaps more room than
+*Compact*; the text keeps its size) and the *Navigation* (sidebar or top bar). A style
+changes only how the window looks, never where things are.
+
 *Add site* on the Sites page opens a form: choose the site's folder with *Browse…* (or
 type its path and press Enter), and the rest is filled in from the folder (name, preset,
 web root, PHP version, domains, HTTPS), every field editable. Problems show under the
 field they are about. When a saved site has domains missing from the hosts file, the
 window offers *Update hosts*, which starts `ochre-helper.exe` through the UAC prompt like
-`ochre hosts sync`. A bar at the top shows one thing at a time, the most important first:
-the hosts file out of date (*Update hosts*), Ochre's CA not trusted (*Trust*, like `ochre
-tls trust`), a setting that needs a restart (*Restart*), or an update rolled back. *Open*
+`ochre hosts sync`. A notice at the top of a page shows what concerns that page, the most
+important first: on Sites, the hosts file out of date (*Update hosts*) or Ochre's CA not
+trusted (*Trust*, like `ochre tls trust`); on Services, a blocked service or a setting that
+needs a restart (*Restart*); on Versions, an update rolled back. *Open*
 goes to the site's first domain once the hosts file has it, else to
 `http://localhost:<port>`.
 
@@ -592,12 +602,13 @@ Settings › Advanced › *Show maintenance actions* adds *Rescan bin folder* to
 page (`ochre rescan`), and to Settings *Remove Ochre's domains* (`ochre hosts clear`) and
 *Stop trusting* (`ochre tls untrust`); each asks first.
 
-The window's own settings
-(language, appearance, navigation, list or cards, advanced options) are kept per Windows user in
-`%APPDATA%\Ochre Stack\gui.toml`; Settings › *Reset window settings* or `ochre gui reset`
-puts them back to the defaults and deletes the file. Outside the root folder, Ochre writes only that file,
-the hosts file's block, its CA in the current user's certificate store, and its one entry
-in your Path while the shim is on.
+The window's own settings (language, style, theme, density, navigation, list or cards,
+advanced options) are kept per Windows user in `%APPDATA%\Ochre Stack\gui.toml`;
+Settings › *Reset window settings* or `ochre gui reset` puts them back to the defaults and
+deletes the file, so the window asks for a style again. Outside the root folder, Ochre
+writes only that file, the hosts file's block, its CA in the current user's certificate
+store, its one entry in your Path while the shim is on, the *Start with Windows* value
+while that is on, and a project's `.ochre.toml` when you ask for it.
 
 ## Development
 
