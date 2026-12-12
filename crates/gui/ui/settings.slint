@@ -58,8 +58,36 @@ export component Settings inherits VerticalLayout {
             }
 
             SettingCard {
-                title: @tr("Style");
+                title: @tr("Start with Windows");
                 first: false;
+                last: false;
+                note: @tr("When you sign in, Ochre Stack starts in the notification area, with the agent.");
+                Switch {
+                    checked: root.start-with-windows;
+                    label: @tr("Start with Windows");
+                    toggled => {
+                        root.set-start-with-windows(!root.start-with-windows);
+                    }
+                }
+            }
+
+            SettingCard {
+                title: @tr("Reset window settings");
+                first: false;
+                Button {
+                    text: @tr("Reset");
+                    clicked => {
+                        root.ask({ code: "reset_settings", first: "", tool: "", target: "" });
+                    }
+                }
+            }
+
+            GroupHeading {
+                text: @tr("Appearance");
+            }
+
+            SettingCard {
+                title: @tr("Style");
                 last: false;
                 Segmented {
                     options: [@tr("Ochre"), @tr("Flat"), @tr("Crisp"), @tr("Glass")];
@@ -72,7 +100,7 @@ export component Settings inherits VerticalLayout {
             }
 
             SettingCard {
-                title: @tr("Appearance");
+                title: @tr("Theme");
                 first: false;
                 last: false;
                 Segmented {
@@ -100,35 +128,9 @@ export component Settings inherits VerticalLayout {
             SettingCard {
                 title: @tr("Navigation");
                 first: false;
-                last: false;
                 Segmented {
                     options: [@tr("Sidebar"), @tr("Top bar")];
                     current <=> root.navigation;
-                }
-            }
-
-            SettingCard {
-                title: @tr("Start with Windows");
-                first: false;
-                last: false;
-                note: @tr("When you sign in, Ochre Stack starts in the notification area, with the agent.");
-                Switch {
-                    checked: root.start-with-windows;
-                    label: @tr("Start with Windows");
-                    toggled => {
-                        root.set-start-with-windows(!root.start-with-windows);
-                    }
-                }
-            }
-
-            SettingCard {
-                title: @tr("Reset window settings");
-                first: false;
-                Button {
-                    text: @tr("Reset");
-                    clicked => {
-                        root.ask({ code: "reset_settings", first: "", tool: "", target: "" });
-                    }
                 }
             }
 

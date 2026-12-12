@@ -89,6 +89,9 @@ msgstr "Glass"
 msgid "Appearance"
 msgstr "Apparence"
 
+msgid "Theme"
+msgstr "Thème"
+
 msgid "System"
 msgstr "Système"
 
