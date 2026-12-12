@@ -20,6 +20,139 @@ import "../fonts/Inter-SemiBold.ttf";
 
 export { Theme, Appearance, Texts, Tone, SvcState, Member, SiteState, OchreTray }
 
+// The top bar: the mark, the pages' tabs, Settings and the window's buttons.
+component TopBar inherits HorizontalLayout {
+    in property <bool> compact;
+    // To measure the bar: every name as wide as when its page is open, so the
+    // answer does not change with the page.
+    in property <bool> widest;
+    in property <bool> maximized;
+    in-out property <int> page;
+    callback minimize();
+    callback maximize();
+    callback close();
+
+    padding-left: 12px;
+    spacing: 4px;
+    VerticalLayout {
+        alignment: center;
+        Logo { }
+    }
+
+    if !root.compact: Text {
+        color: Theme.text;
+        text: @tr("Ochre Stack");
+        font-size: Theme.font-brand;
+        font-weight: Theme.weight-strong;
+        vertical-alignment: center;
+    }
+
+    Rectangle {
+        width: 12px;
+    }
+
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 0;
+        TabTrack {
+            TopTab {
+                text: @tr("Overview");
+                icon: Icons.overview;
+                active: root.widest || root.page == 0;
+                compact: root.compact;
+                clicked => {
+                    root.page = 0;
+                }
+            }
+
+            TopTab {
+                text: @tr("Sites");
+                icon: Icons.sites;
+                active: root.widest || root.page == 1;
+                compact: root.compact;
+                clicked => {
+                    root.page = 1;
+                }
+            }
+
+            TopTab {
+                text: @tr("Services");
+                icon: Icons.services;
+                active: root.widest || root.page == 2;
+                compact: root.compact;
+                clicked => {
+                    root.page = 2;
+                }
+            }
+
+            TopTab {
+                text: @tr("Commands");
+                icon: Icons.commands;
+                active: root.widest || root.page == 6;
+                compact: root.compact;
+                clicked => {
+                    root.page = 6;
+                }
+            }
+
+            TopTab {
+                text: @tr("Logs");
+                icon: Icons.logs;
+                active: root.widest || root.page == 3;
+                compact: root.compact;
+                clicked => {
+                    root.page = 3;
+                }
+            }
+
+            TopTab {
+                text: @tr("Versions");
+                icon: Icons.versions;
+                active: root.widest || root.page == 4;
+                compact: root.compact;
+                clicked => {
+                    root.page = 4;
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        horizontal-stretch: 1;
+    }
+
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 0;
+        TopTab {
+            text: @tr("Settings");
+            icon: Icons.settings;
+            active: root.widest || root.page == 5;
+            compact: root.compact;
+            clicked => {
+                root.page = 5;
+            }
+        }
+    }
+
+    Rectangle {
+        width: 4px;
+    }
+
+    WindowButtons {
+        maximized: root.maximized;
+        minimize => {
+            root.minimize();
+        }
+        maximize => {
+            root.maximize();
+        }
+        close => {
+            root.close();
+        }
+    }
+}
+
 export component AppWindow inherits Window {
     // Everything the Logs page can follow, sites' processes too.
     in property <[Group]> groups;
@@ -193,9 +326,11 @@ export component AppWindow inherits Window {
     changed style => {
         root.settings-changed();
     }
-    // Below these widths the sidebar shrinks to icons, and top tabs lose their text.
+    // Below this width the sidebar shrinks to icons.
     property <bool> rail: rail-wanted || root.width < 680px;
-    property <bool> compact-tabs: root.width < 860px;
+    // Top tabs lose their text when the whole bar would not fit with it, in
+    // the current language.
+    property <bool> compact-tabs: root.width < full-bar.preferred-width;
 
     title: @tr("Ochre Stack");
     min-width: 560px;
@@ -210,6 +345,17 @@ export component AppWindow inherits Window {
     // app's light or dark theme.
     no-frame: true;
     resize-border-width: 6px;
+
+    // Measured for `compact-tabs`, never shown; placed explicitly so it does
+    // not size the window.
+    full-bar := TopBar {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: 40px;
+        visible: false;
+        widest: true;
+    }
 
     // Placed explicitly so the content never sizes the window: the window
     // width decides `rail`, which decides the sidebar width.
@@ -394,125 +540,18 @@ export component AppWindow inherits Window {
                         }
                     }
 
-                    HorizontalLayout {
-                        padding-left: 12px;
-                        spacing: 4px;
-                        VerticalLayout {
-                            alignment: center;
-                            Logo { }
+                    TopBar {
+                        compact: root.compact-tabs;
+                        maximized: root.maximized;
+                        page <=> root.page;
+                        minimize => {
+                            root.minimized = true;
                         }
-
-                        if !root.compact-tabs: Text {
-                            color: Theme.text;
-                            text: @tr("Ochre Stack");
-                            font-size: Theme.font-brand;
-                            font-weight: Theme.weight-strong;
-                            vertical-alignment: center;
+                        maximize => {
+                            root.maximized = !root.maximized;
                         }
-
-                        Rectangle {
-                            width: 12px;
-                        }
-
-                        VerticalLayout {
-                            alignment: center;
-                            horizontal-stretch: 0;
-                            TabTrack {
-                                TopTab {
-                                    text: @tr("Overview");
-                                    icon: Icons.overview;
-                                    active: root.page == 0;
-                                    compact: root.compact-tabs;
-                                    clicked => {
-                                        root.page = 0;
-                                    }
-                                }
-
-                                TopTab {
-                                    text: @tr("Sites");
-                                    icon: Icons.sites;
-                                    active: root.page == 1;
-                                    compact: root.compact-tabs;
-                                    clicked => {
-                                        root.page = 1;
-                                    }
-                                }
-
-                                TopTab {
-                                    text: @tr("Services");
-                                    icon: Icons.services;
-                                    active: root.page == 2;
-                                    compact: root.compact-tabs;
-                                    clicked => {
-                                        root.page = 2;
-                                    }
-                                }
-
-                                TopTab {
-                                    text: @tr("Commands");
-                                    icon: Icons.commands;
-                                    active: root.page == 6;
-                                    compact: root.compact-tabs;
-                                    clicked => {
-                                        root.page = 6;
-                                    }
-                                }
-
-                                TopTab {
-                                    text: @tr("Logs");
-                                    icon: Icons.logs;
-                                    active: root.page == 3;
-                                    compact: root.compact-tabs;
-                                    clicked => {
-                                        root.page = 3;
-                                    }
-                                }
-
-                                TopTab {
-                                    text: @tr("Versions");
-                                    icon: Icons.versions;
-                                    active: root.page == 4;
-                                    compact: root.compact-tabs;
-                                    clicked => {
-                                        root.page = 4;
-                                    }
-                                }
-                            }
-                        }
-
-                        Rectangle {
-                            horizontal-stretch: 1;
-                        }
-
-                        VerticalLayout {
-                            alignment: center;
-                            horizontal-stretch: 0;
-                            TopTab {
-                                text: @tr("Settings");
-                                icon: Icons.settings;
-                                active: root.page == 5;
-                                compact: root.compact-tabs;
-                                clicked => {
-                                    root.page = 5;
-                                }
-                            }
-                        }
-
-                        Rectangle {
-                            width: 4px;
-                        }
-
-                        WindowButtons {
-                            maximized: root.maximized;
-                            minimize => {
-                                root.minimized = true;
-                            }
-                            maximize => {
-                                root.maximized = !root.maximized;
-                            }
-                            close => {
-                                root.close();
-                            }
+                        close => {
+                            root.close();
                         }
                     }
                 }
