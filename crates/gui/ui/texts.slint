@@ -52,11 +52,11 @@ export global Texts {
         if !terminals.ready {
             return @tr("php.exe and composer.exe are missing from {}: restart the agent to copy them.", terminals.folder);
         }
-        if terminals.shadowed != "" {
-            return @tr("Terminals find {} first: the machine's Path comes before yours. Take that folder out of it to use Ochre's.", terminals.shadowed);
-        }
         if terminals.on && !terminals.first {
             return @tr("{} is in your Path, but after other folders. Turn this off and on to put it first.", terminals.folder);
+        }
+        if terminals.shadowed != "" {
+            return @tr("New terminals find {} first, and Ochre leaves it in place. To use Ochre's in one PowerShell window: {}", terminals.shadowed, terminals.one-window);
         }
         if terminals.on {
             return @tr("In terminals opened from now on, php and composer follow each site's PHP version. Terminals already open keep their Path.");

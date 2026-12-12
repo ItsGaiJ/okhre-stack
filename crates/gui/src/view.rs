@@ -231,6 +231,7 @@ impl Ui {
                 busy: view.busy,
                 ready: info.ready,
                 folder: info.folder.as_str().into(),
+                one_window: ochre_core::shim::one_window(&info.folder).into(),
                 shadowed: info
                     .shadowed
                     .first()

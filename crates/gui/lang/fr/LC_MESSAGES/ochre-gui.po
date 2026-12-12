@@ -1257,8 +1257,8 @@ msgstr "Le plus récent"
 msgid "php.exe and composer.exe are missing from {}: restart the agent to copy them."
 msgstr "php.exe et composer.exe manquent dans {} : redémarrez l'agent pour les copier."
 
-msgid "Terminals find {} first: the machine's Path comes before yours. Take that folder out of it to use Ochre's."
-msgstr "Les terminaux trouvent d'abord {} : le Path de la machine passe avant le vôtre. Retirez-en ce dossier pour utiliser ceux d'Ochre."
+msgid "New terminals find {} first, and Ochre leaves it in place. To use Ochre's in one PowerShell window: {}"
+msgstr "Les nouveaux terminaux trouvent d'abord {}, et Ochre n'y touche pas. Pour utiliser ceux d'Ochre dans une seule fenêtre PowerShell : {}"
 
 msgid "{} is in your Path, but after other folders. Turn this off and on to put it first."
 msgstr "{} est dans votre Path, mais après d'autres dossiers. Désactivez puis réactivez pour le mettre en premier."

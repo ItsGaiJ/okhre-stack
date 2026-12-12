@@ -470,6 +470,12 @@ pub fn path_without(text: &str, entry: &str) -> String {
         .join(";")
 }
 
+/// The PowerShell line that puts `folder` first in one window's `Path`, and
+/// nowhere else.
+pub fn one_window(folder: &str) -> String {
+    format!("$env:Path = '{};' + $env:Path", folder.replace('\'', "''"))
+}
+
 /// Where `entry` is in a `Path` value, from 0.
 pub fn path_position(text: &str, entry: &str) -> Option<usize> {
     text.split(';').position(|item| same_entry(item, entry))
@@ -754,6 +760,14 @@ default = \"8.3\"
             Some(1)
         );
         assert_eq!(path_position(r"C:\Tools", entry), None);
+    }
+
+    #[test]
+    fn the_one_window_line_quotes_the_folder() {
+        assert_eq!(
+            one_window(r"D:\Jane's $tack\bin\shim"),
+            r"$env:Path = 'D:\Jane''s $tack\bin\shim;' + $env:Path"
+        );
     }
 
     #[test]

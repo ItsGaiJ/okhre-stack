@@ -847,13 +847,13 @@ fn doctor_line(check: &DoctorCheck) -> String {
             "php.exe and composer.exe are missing from {}: restart the agent to copy them there.",
             param("folder")
         ),
-        (Check::ShimPath, _) if has("shadowed") => format!(
-            "Terminals find {} before Ochre's: the machine's Path comes before yours.",
-            and_list(&texts(params, "shadowed"))
-        ),
         (Check::ShimPath, _) if flag("first") == Some(false) => {
             "On, but not first in your Path: `ochre shim on` puts it first.".to_owned()
         }
+        (Check::ShimPath, _) if has("shadowed") => format!(
+            "On, but new terminals find {} first, and Ochre does not change that. `ochre shim status` gives the line that uses Ochre's in one window.",
+            and_list(&texts(params, "shadowed"))
+        ),
         (Check::ShimPath, _) => format!("{} is first in your Path.", param("folder")),
 
         (Check::Defender, _) => format!(
@@ -1624,7 +1624,15 @@ pub fn nginx_selected(result: &NginxSelected) -> String {
 
 /// `ochre shim on | off | status`.
 pub fn shim_info(info: &ShimInfo) -> String {
-    let mut text = if info.first {
+    let mut text = if info.first && !info.shadowed.is_empty() {
+        let found: Vec<String> = info.shadowed.iter().map(|s| s.path.clone()).collect();
+        format!(
+            "On: {} is first in your Path, but Windows reads the machine's Path before yours.\nNew terminals find {} first, and Ochre does not change that. To use Ochre's in one PowerShell window:\n  {}\n",
+            info.folder,
+            and_list(&found),
+            ochre_core::shim::one_window(&info.folder)
+        )
+    } else if info.first {
         format!(
             "On: {} is first in your Path. Terminals opened from now on run Ochre's php and composer; those already open keep their old Path.\n",
             info.folder
@@ -1640,12 +1648,6 @@ pub fn shim_info(info: &ShimInfo) -> String {
             info.folder
         )
     };
-    for shadow in &info.shadowed {
-        text.push_str(&format!(
-            "warning: terminals find {} before Ochre's {}: the machine's Path comes before yours. To use Ochre's, take that folder out of the machine's Path (Windows: \"Edit the system environment variables\", needs an administrator).\n",
-            shadow.path, shadow.name
-        ));
-    }
     if !info.ready {
         text.push_str(&format!(
             "warning: php.exe and composer.exe are missing from {}: restart the agent to copy them there.\n",
@@ -1825,6 +1827,37 @@ mod tests {
             lines[2].ends_with(r"-ExclusionPath 'D:\ochre-dev'"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn another_php_stays_first_and_one_window_can_use_ochres() {
+        let info = ShimInfo {
+            on: true,
+            first: true,
+            ready: true,
+            folder: r"D:\ochre-dev\bin\shim".to_owned(),
+            shadowed: vec![ochre_proto::Shadow {
+                name: "php".to_owned(),
+                path: r"C:\xampp\php\php.exe".to_owned(),
+            }],
+            ..ShimInfo::default()
+        };
+        let text = shim_info(&info);
+        assert!(
+            text.contains(r"find C:\xampp\php\php.exe first, and Ochre does not change that"),
+            "{text}"
+        );
+        assert!(
+            text.ends_with("\n  $env:Path = 'D:\\ochre-dev\\bin\\shim;' + $env:Path\n"),
+            "{text}"
+        );
+        // Not first: `ochre shim on` can still move it ahead.
+        let later = shim_info(&ShimInfo {
+            first: false,
+            ..info
+        });
+        assert!(later.contains("`ochre shim on` puts it first"), "{later}");
+        assert!(!later.contains("does not change that"), "{later}");
     }
 
     #[test]
