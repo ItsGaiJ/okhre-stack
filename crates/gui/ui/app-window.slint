@@ -245,6 +245,7 @@ export component AppWindow inherits Window {
     callback toggle-group(string);
     callback toggle-commands(string);
     callback start-agent();
+    callback refresh-load();
     callback language-selected(int);
     callback new-site();
     callback pick-folder(string);
@@ -1118,6 +1119,15 @@ export component AppWindow inherits Window {
                     root.ask = { code: "", first: "", tool: "", target: "" };
                 }
             }
+        }
+    }
+
+    // No event says that a PHP process became busy or idle.
+    Timer {
+        interval: 2s;
+        running: root.page == 2 && root.connection == Conn.connected;
+        triggered => {
+            root.refresh-load();
         }
     }
 

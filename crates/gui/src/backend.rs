@@ -62,6 +62,8 @@ pub enum UiCommand {
     /// Folds or unfolds a site on the Commands page.
     ToggleCommands(String),
     StartAgent,
+    /// The Services page is open: busy processes and waiting requests.
+    RefreshLoad,
     /// An empty Add site form.
     NewSite,
     /// Opens the folder picker. `for_form`: the Edit form is open, so only
@@ -504,6 +506,14 @@ impl Backend {
                 self.push_agent_view();
             }
             UiCommand::StartAgent => {}
+            UiCommand::RefreshLoad => {
+                if let Ok(services) = caller.call(Call::StatusList).await.and_then(parse)
+                    && self.state.replace_if_changed(services)
+                {
+                    self.push_services();
+                    self.push_log();
+                }
+            }
             UiCommand::PickFolder { title, for_form } => self.pick_folder(title, for_form),
             UiCommand::NewSite => {
                 self.agent.editing = None;

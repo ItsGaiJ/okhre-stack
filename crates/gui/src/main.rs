@@ -428,6 +428,17 @@ fn connect_callbacks(window: &AppWindow, commands: &UnboundedSender<UiCommand>) 
     let to_backend = send(commands);
     window.on_start_agent(move || to_backend(UiCommand::StartAgent));
 
+    let to_backend = send(commands);
+    let weak = window.as_weak();
+    window.on_refresh_load(move || {
+        let shown = weak
+            .upgrade()
+            .is_some_and(|window| window.window().is_visible() && !window.window().is_minimized());
+        if shown {
+            to_backend(UiCommand::RefreshLoad);
+        }
+    });
+
     connect_sites(window, commands);
     connect_versions(window, commands);
 

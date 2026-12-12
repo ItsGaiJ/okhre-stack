@@ -155,6 +155,15 @@ impl State {
         }
     }
 
+    /// `replace_all`, unless the answer says nothing new.
+    pub fn replace_if_changed(&mut self, services: Vec<ServiceStatus>) -> bool {
+        let changed = services != self.services;
+        if changed {
+            self.replace_all(services);
+        }
+        changed
+    }
+
     pub fn clear(&mut self) {
         self.services.clear();
     }
@@ -750,6 +759,17 @@ mod tests {
             Some("php84-4")
         );
         assert_eq!(groups[1].tone, Tone::Busy);
+    }
+
+    #[test]
+    fn a_fresh_list_counts_only_when_it_differs() {
+        let mut state = State::default();
+        assert!(state.replace_if_changed(vec![php(1, ServiceState::Running)]));
+        assert!(!state.replace_if_changed(vec![php(1, ServiceState::Running)]));
+        let mut busy = php(1, ServiceState::Running);
+        busy.busy = true;
+        assert!(state.replace_if_changed(vec![busy]));
+        assert_eq!(state.groups()[0].busy, 1);
     }
 
     #[test]
