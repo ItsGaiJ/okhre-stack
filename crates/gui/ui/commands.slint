@@ -64,7 +64,7 @@ component CommandRow inherits ListRow {
             font-size: Theme.font-small;
             horizontal-stretch: 1;
             // A narrow window scrolls sideways before the command is gone.
-            min-width: 120px;
+            min-width: 88px;
         }
 
         if root.live && root.proc.on: VerticalLayout {
@@ -189,7 +189,7 @@ component ScheduleRow inherits ListRow {
 
         BaselineText {
             text: root.sched.cron + "   " + root.sched.cmd;
-            min-width: 120px;
+            min-width: 88px;
             color: Theme.muted;
             font-family: Theme.font-mono;
             font-size: Theme.font-small;
@@ -475,10 +475,10 @@ export component Commands inherits VerticalLayout {
     property <length> state-width: Math.clamp(states.preferred-width, 40px, 200px) + 8px;
     // The menu, or the Shared mark when a row has one.
     property <length> end-width: Math.max(Theme.control-height, marks.preferred-width);
-    // A row with 120px of command: the indent, dot, name, state, command,
+    // A row with 88px of command: the indent, dot, name, state, command,
     // Restart or Run now, log, switch and last column, with the gaps.
     // The card's edges and padding included.
-    property <length> row-width: 2px + Theme.card-padding + 48px + 8px + root.name-width + root.state-width + 120px + actions.preferred-width + 18px + Theme.control-height + 30px + root.end-width + 6px + 7 * 8px;
+    property <length> row-width: 2px + Theme.card-padding + 48px + 8px + root.name-width + root.state-width + 88px + actions.preferred-width + 18px + Theme.control-height + 30px + root.end-width + 6px + 7 * 8px;
 
     padding: Theme.page-padding;
     spacing: Theme.card-gap;
@@ -579,15 +579,19 @@ export component Commands inherits VerticalLayout {
                     }
                 }
 
-                // The labels of Restart and Run now; a Button adds 18px.
+                // The labels of the buttons in use; a Button adds 18px.
                 actions := VerticalLayout {
-                    Text {
-                        text: @tr("Restart");
-                        accessible-role: none;
-                    }
-                    Text {
-                        text: @tr("Run now");
-                        accessible-role: none;
+                    for site in root.sites: VerticalLayout {
+                        if site.processes.length > 0: Text {
+                            text: @tr("Restart");
+                            font-size: Theme.font-small;
+                            accessible-role: none;
+                        }
+                        if site.schedules.length > 0: Text {
+                            text: @tr("Run now");
+                            font-size: Theme.font-small;
+                            accessible-role: none;
+                        }
                     }
                 }
 
