@@ -690,6 +690,8 @@ export component Services inherits VerticalLayout {
                 }
                 for group[index] in root.running: GroupRow {
                     group: group;
+                    first: index == 0;
+                    last: index == root.running.length - 1;
                     advanced: root.advanced;
                     log-target: root.shown-target;
                     log-filter: root.shown-filter;
@@ -715,6 +717,8 @@ export component Services inherits VerticalLayout {
                 }
                 for group[index] in root.off: GroupRow {
                     group: group;
+                    first: index == 0;
+                    last: index == root.off.length - 1 && root.idle.length == 0;
                     advanced: root.advanced;
                     log-target: root.shown-target;
                     log-filter: root.shown-filter;
@@ -736,6 +740,8 @@ export component Services inherits VerticalLayout {
                 }
                 for idle[index] in root.idle: IdleRow {
                     idle: idle;
+                    first: index == 0 && root.off.length == 0;
+                    last: index == root.idle.length - 1;
                     advanced: root.advanced;
                     run(slot) => {
                         root.run-php(slot);

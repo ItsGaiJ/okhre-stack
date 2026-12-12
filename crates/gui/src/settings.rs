@@ -17,13 +17,15 @@ pub enum Appearance {
     Dark,
 }
 
-/// Ochre, the default, or Flat, the look before it.
+/// Ochre, the default; Flat, the look before it; Crisp; Glass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Style {
     #[default]
     Ochre,
     Flat,
+    Crisp,
+    Glass,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -152,6 +154,19 @@ mod tests {
         assert_eq!(settings.navigation, Navigation::Sidebar);
         assert_eq!(settings.style, None);
         assert!(!toml::to_string(&settings).unwrap().contains("style"));
+    }
+
+    #[test]
+    fn reads_every_style() {
+        for (name, style) in [
+            ("ochre", Style::Ochre),
+            ("flat", Style::Flat),
+            ("crisp", Style::Crisp),
+            ("glass", Style::Glass),
+        ] {
+            let settings = parse(&format!("style = \"{name}\"\n")).unwrap();
+            assert_eq!(settings.style, Some(style), "{name}");
+        }
     }
 
     #[test]

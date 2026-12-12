@@ -9,6 +9,8 @@ component SiteRow inherits VerticalLayout {
     in property <Site> site;
     // The first row: no room above its group's title.
     in property <bool> first;
+    // The last row of its group.
+    in property <bool> last;
     callback open(string);
     callback enabled(string, bool);
     callback edit(string);
@@ -35,6 +37,8 @@ component SiteRow inherits VerticalLayout {
     }
 
     RowCard {
+        first: root.site.group-start;
+        last: root.last;
         accessible-role: list-item;
         accessible-label: root.site.name;
 
@@ -683,6 +687,7 @@ export component Sites inherits VerticalLayout {
             for site[index] in root.sites: SiteRow {
                 site: site;
                 first: index == 0;
+                last: index == root.sites.length - 1 || root.sites[index + 1].group-start;
                 open(url) => {
                     root.open(url);
                 }

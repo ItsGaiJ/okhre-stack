@@ -66,10 +66,16 @@ msgid "Style"
 msgstr "Style"
 
 msgid "Ochre"
-msgstr "Ocre"
+msgstr "Ochre"
 
 msgid "Flat"
-msgstr "Plat"
+msgstr "Flat"
+
+msgid "Crisp"
+msgstr "Crisp"
+
+msgid "Glass"
+msgstr "Glass"
 
 msgid "Appearance"
 msgstr "Apparence"

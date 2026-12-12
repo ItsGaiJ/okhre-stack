@@ -223,8 +223,10 @@ component SlotGroup inherits VerticalLayout {
             }
         }
     }
-    for row in root.section.slots: SlotLine {
+    for row[index] in root.section.slots: SlotLine {
         entry: row;
+        first: index == 0;
+        last: index == root.section.slots.length - 1;
         busy: root.busy;
         edit-pool(row) => {
             root.edit-pool(row);
@@ -515,7 +517,9 @@ export component Versions inherits VerticalLayout {
                 text: @tr("Nothing on offer could be read.");
                 color: Theme.muted;
             }
-            for offer in root.offers: OfferLine {
+            for offer[index] in root.offers: OfferLine {
+                first: index == 0;
+                last: index == root.offers.length - 1;
                 offer: offer;
                 busy: root.busy;
                 install(offer) => {

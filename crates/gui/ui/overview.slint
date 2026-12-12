@@ -263,7 +263,9 @@ export component Overview inherits VerticalLayout {
 
             if root.connection == Conn.connected: VerticalLayout {
                 spacing: Theme.card-gap;
-                for member in root.summary.attention: RowCard {
+                for member[index] in root.summary.attention: RowCard {
+                    first: index == 0;
+                    last: index == root.summary.attention.length - 1;
                     height: Theme.row-height + 4px;
                     HorizontalLayout {
                         padding-left: Theme.card-padding;

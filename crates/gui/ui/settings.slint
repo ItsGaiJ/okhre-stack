@@ -46,6 +46,7 @@ export component Settings inherits VerticalLayout {
 
             SettingCard {
                 title: @tr("Language");
+                last: false;
                 Segmented {
                     // Each language under its own name, never translated.
                     options: ["English", "Français"];
@@ -58,11 +59,13 @@ export component Settings inherits VerticalLayout {
 
             SettingCard {
                 title: @tr("Style");
+                first: false;
+                last: false;
                 Segmented {
-                    options: [@tr("Ochre"), @tr("Flat")];
-                    current: Theme.style == Style.flat ? 1 : 0;
+                    options: [@tr("Ochre"), @tr("Flat"), @tr("Crisp"), @tr("Glass")];
+                    current: Theme.style == Style.flat ? 1 : Theme.style == Style.crisp ? 2 : Theme.style == Style.glass ? 3 : 0;
                     selected(index) => {
-                        Theme.style = index == 1 ? Style.flat : Style.ochre;
+                        Theme.style = index == 1 ? Style.flat : index == 2 ? Style.crisp : index == 3 ? Style.glass : Style.ochre;
                         root.style-chosen = true;
                     }
                 }
@@ -70,6 +73,8 @@ export component Settings inherits VerticalLayout {
 
             SettingCard {
                 title: @tr("Appearance");
+                first: false;
+                last: false;
                 Segmented {
                     options: [@tr("System"), @tr("Light"), @tr("Dark")];
                     current: Theme.appearance == Appearance.system ? 0 : Theme.appearance == Appearance.light ? 1 : 2;
@@ -81,6 +86,8 @@ export component Settings inherits VerticalLayout {
 
             SettingCard {
                 title: @tr("Navigation");
+                first: false;
+                last: false;
                 Segmented {
                     options: [@tr("Sidebar"), @tr("Top bar")];
                     current <=> root.navigation;
@@ -89,6 +96,8 @@ export component Settings inherits VerticalLayout {
 
             SettingCard {
                 title: @tr("Start with Windows");
+                first: false;
+                last: false;
                 note: @tr("When you sign in, Ochre Stack starts in the notification area, with the agent.");
                 Switch {
                     checked: root.start-with-windows;
@@ -101,6 +110,7 @@ export component Settings inherits VerticalLayout {
 
             SettingCard {
                 title: @tr("Reset window settings");
+                first: false;
                 Button {
                     text: @tr("Reset");
                     clicked => {
@@ -115,6 +125,7 @@ export component Settings inherits VerticalLayout {
 
             if root.connection == Conn.connected && root.terminals.known: SettingCard {
                 title: @tr("Use Ochre's PHP in terminals");
+                last: false;
                 note: Texts.shim-note(root.terminals);
                 note-color: root.terminals.shadowed != "" || !root.terminals.ready ? Theme.warn-text : Theme.muted;
                 Switch {
@@ -130,6 +141,7 @@ export component Settings inherits VerticalLayout {
 
             if root.connection == Conn.connected && root.terminals.known: SettingCard {
                 title: @tr("PHP outside sites");
+                first: false;
                 if root.terminals.php-slots.length > 0: SegmentBar {
                     SegmentItem {
                         text: @tr("Newest");
@@ -163,6 +175,7 @@ export component Settings inherits VerticalLayout {
 
             SettingCard {
                 title: @tr("Show individual PHP processes");
+                last: false;
                 Switch {
                     checked: root.advanced;
                     label: @tr("Show individual PHP processes");
@@ -174,6 +187,8 @@ export component Settings inherits VerticalLayout {
 
             SettingCard {
                 title: @tr("Install from a file");
+                first: false;
+                last: false;
                 Switch {
                     checked: root.install-from-file;
                     label: @tr("Install from a file");
@@ -185,6 +200,8 @@ export component Settings inherits VerticalLayout {
 
             SettingCard {
                 title: @tr("Show maintenance actions");
+                first: false;
+                last: !root.maintenance;
                 Switch {
                     checked: root.maintenance;
                     label: @tr("Show maintenance actions");
@@ -196,6 +213,8 @@ export component Settings inherits VerticalLayout {
 
             if root.maintenance: SettingCard {
                 title: @tr("Hosts file");
+                first: false;
+                last: false;
                 Button {
                     text: @tr("Remove Ochre's domains");
                     enabled: root.connection == Conn.connected;
@@ -207,6 +226,7 @@ export component Settings inherits VerticalLayout {
 
             if root.maintenance: SettingCard {
                 title: @tr("Local CA");
+                first: false;
                 Button {
                     text: @tr("Stop trusting");
                     clicked => {

@@ -50,7 +50,7 @@ export component Surface inherits Rectangle {
     border-radius: Theme.radius-card;
     background: Theme.card;
     border-width: 1px;
-    border-color: Theme.border;
+    border-color: Theme.card-edge;
     drop-shadow-offset-y: 1px;
     drop-shadow-blur: 2px;
     drop-shadow-color: Theme.card-shadow;
@@ -79,16 +79,68 @@ export component TabTrack inherits Rectangle {
     }
 }
 
-// One item of a list (a site, a service, a site's commands, a version).
-export component RowCard inherits Surface {
+// One item of a list (a site, a service, a site's commands, a version). In
+// the styles that join a group's rows into one box, a row's fill reaches
+// halfway into the gaps beside it, only the box's outer corners are round,
+// and a line parts two rows.
+export component RowCard inherits Rectangle {
     in property <bool> selected;
     // It reacts to a click: lit under the pointer.
     in property <bool> hover;
     // A tile in a grid or a choice in a dialog: a card in every style.
     in property <bool> tile;
-    border-radius: root.tile ? Theme.radius-card : Theme.radius-row;
-    background: root.tile ? (root.selected ? Theme.card-selected : root.hover ? Theme.card-hover : Theme.card) : (root.selected ? Theme.row-selected : root.hover ? Theme.row-hover : Theme.row);
-    border-color: root.tile ? (root.selected ? Theme.accent : root.hover ? Theme.border-control : Theme.border) : (root.selected ? Theme.row-edge-selected : root.hover ? Theme.row-edge-hover : Theme.row-edge);
+    // Its place in its group; a row on its own is both first and last.
+    in property <bool> first: true;
+    in property <bool> last: true;
+    property <bool> joined: Theme.rows-joined && !root.tile;
+    property <length> above: root.joined && !root.first ? Theme.card-gap / 2 : 0;
+    property <length> below: root.joined && !root.last ? Theme.card-gap / 2 : 0;
+    property <length> radius: root.tile ? Theme.radius-card : Theme.radius-row;
+    property <length> top-radius: root.above > 0 ? 0 : root.radius;
+    property <length> bottom-radius: root.below > 0 ? 0 : root.radius;
+
+    Rectangle {
+        y: -root.above;
+        height: root.height + root.above + root.below;
+        border-top-left-radius: root.top-radius;
+        border-top-right-radius: root.top-radius;
+        border-bottom-left-radius: root.bottom-radius;
+        border-bottom-right-radius: root.bottom-radius;
+        background: root.tile ? (root.selected ? Theme.card-selected : root.hover ? Theme.card-hover : Theme.card) : (root.selected ? Theme.row-selected : root.hover ? Theme.row-hover : Theme.row);
+        drop-shadow-offset-y: 1px;
+        drop-shadow-blur: 2px;
+        drop-shadow-color: root.tile ? Theme.card-shadow : Theme.row-shadow;
+        clip: root.joined;
+
+        // Where the row joins another, the edge's line on that side falls
+        // outside the clip, so only the box's outline shows.
+        Rectangle {
+            y: root.above > 0 ? -1px : 0;
+            height: parent.height - self.y + (root.below > 0 ? 1px : 0);
+            border-top-left-radius: root.top-radius;
+            border-top-right-radius: root.top-radius;
+            border-bottom-left-radius: root.bottom-radius;
+            border-bottom-right-radius: root.bottom-radius;
+            border-width: 1px;
+            border-color: root.tile ? (root.selected ? Theme.accent : root.hover ? Theme.border-control : Theme.card-edge) : (root.selected ? Theme.row-edge-selected : root.hover ? Theme.row-edge-hover : Theme.row-edge);
+        }
+    }
+
+    if root.above == 0: Rectangle {
+        x: root.radius * 0.6;
+        y: 1px;
+        width: parent.width - 2 * self.x;
+        height: 1px;
+        background: Theme.card-highlight;
+    }
+
+    if root.above > 0: Rectangle {
+        x: Theme.card-padding;
+        y: -root.above;
+        width: parent.width - 2 * Theme.card-padding;
+        height: 1px;
+        background: Theme.row-divider;
+    }
 }
 
 // Above a group of cards: a project folder, Running, a tool.
@@ -123,14 +175,11 @@ export component GroupHeading inherits VerticalLayout {
 }
 
 // One setting: what it is on the left, its control at the right edge.
-export component SettingCard inherits Surface {
+export component SettingCard inherits RowCard {
     in property <string> title;
     in property <string> note;
     in property <color> note-color: Theme.muted;
     min-height: Theme.control-height + 16px;
-    border-radius: Theme.radius-row;
-    background: Theme.row;
-    border-color: Theme.row-edge;
     accessible-role: groupbox;
     accessible-label: root.title;
 
@@ -190,6 +239,29 @@ export component Dot inherits Rectangle {
     background: Theme.tone-color(tone);
 }
 
+// The lines a style draws inside a control's edges: a highlight under the
+// top, a firmer bottom.
+component EdgeLines inherits Rectangle {
+    in property <color> top: Theme.control-top;
+    in property <color> bottom: Theme.control-bottom;
+    in property <length> radius: Theme.radius-control;
+    Rectangle {
+        x: root.radius * 0.6;
+        y: 1px;
+        width: parent.width - 2 * self.x;
+        height: 1px;
+        background: root.top;
+    }
+
+    Rectangle {
+        x: root.radius * 0.6;
+        y: parent.height - 1px;
+        width: parent.width - 2 * self.x;
+        height: 1px;
+        background: root.bottom;
+    }
+}
+
 export component Button inherits Rectangle {
     in property <string> text;
     in property <bool> primary;
@@ -200,12 +272,12 @@ export component Button inherits Rectangle {
     min-width: label.preferred-width + 18px;
     border-radius: Theme.radius-control;
     border-width: 1px;
-    border-color: primary ? Theme.primary-edge : Theme.border-control;
+    border-color: primary ? Theme.primary-edge : Theme.control-edge;
     drop-shadow-offset-y: 1px;
     drop-shadow-blur: 2px;
     drop-shadow-color: !enabled ? transparent : primary ? Theme.primary-shadow : Theme.control-shadow;
     background: primary
-        ? (touch.pressed ? Theme.accent.darker(15%) : touch.has-hover ? Theme.accent.brighter(8%) : Theme.accent)
+        ? (touch.pressed ? Theme.primary-pressed : touch.has-hover ? Theme.primary-hover : Theme.primary)
         : (touch.pressed ? Theme.control-pressed : touch.has-hover ? Theme.control-hover : Theme.control);
     opacity: enabled ? 1 : 0.45;
     accessible-role: button;
@@ -217,20 +289,16 @@ export component Button inherits Rectangle {
         }
     }
 
-    // A 1 px line just inside the top edge.
-    if primary: Rectangle {
-        x: Theme.radius-control * 0.6;
-        y: 1px;
-        width: parent.width - 2 * self.x;
-        height: 1px;
-        background: Theme.primary-highlight;
+    EdgeLines {
+        top: root.primary ? Theme.primary-highlight : Theme.control-top;
+        bottom: root.primary ? transparent : Theme.control-bottom;
     }
 
     label := Text {
         width: parent.width;
         height: parent.height;
         text: root.text;
-        color: primary ? Theme.on-accent : Theme.text;
+        color: primary ? Theme.on-primary : Theme.text;
         font-size: Theme.font-small;
         font-weight: Theme.weight-body;
         horizontal-alignment: center;
@@ -385,7 +453,7 @@ export component Switch inherits Rectangle {
     width: 30px;
     height: 18px;
     border-radius: 9px;
-    background: checked ? Theme.accent : touch.has-hover ? Theme.pressed : Theme.hover;
+    background: checked ? Theme.switch-on : touch.has-hover ? Theme.pressed : Theme.hover;
     border-width: checked ? 0 : 1px;
     border-color: Theme.border-control;
     accessible-role: switch;
@@ -396,13 +464,21 @@ export component Switch inherits Rectangle {
         toggled();
     }
 
+    if root.checked: Rectangle {
+        x: 6px;
+        y: 1px;
+        width: parent.width - 12px;
+        height: 1px;
+        background: Theme.switch-top;
+    }
+
     Rectangle {
         x: root.checked ? root.width - self.width - 3px : 3px;
         y: (root.height - self.height) / 2;
         width: 12px;
         height: 12px;
         border-radius: 6px;
-        background: root.checked ? Theme.on-accent : Theme.muted;
+        background: root.checked ? Theme.switch-knob : Theme.muted;
         animate x { duration: 120ms; }
     }
 
@@ -487,6 +563,10 @@ export component NavItem inherits Rectangle {
         clicked();
     }
 
+    if active: EdgeLines {
+        bottom: transparent;
+    }
+
     if active: Rectangle {
         x: 0;
         y: (parent.height - 14px) / 2;
@@ -567,12 +647,16 @@ export component TopTab inherits Rectangle {
         }
     }
 
+    if active: EdgeLines {
+        bottom: transparent;
+    }
+
     if active: Rectangle {
-        x: 8px;
-        y: parent.height - 2px;
-        width: parent.width - 16px;
-        height: 2px;
-        border-radius: 1px;
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height;
+        width: Theme.tab-mark-short ? 16px : parent.width - 16px;
+        height: Theme.tab-mark-short ? 3px : 2px;
+        border-radius: self.height / 2;
         background: Theme.tab-mark;
     }
 
@@ -594,7 +678,7 @@ export component DropButton inherits Rectangle {
     min-width: 120px;
     border-radius: Theme.radius-control;
     border-width: 1px;
-    border-color: Theme.border-control;
+    border-color: Theme.control-edge;
     drop-shadow-offset-y: 1px;
     drop-shadow-blur: 2px;
     drop-shadow-color: Theme.control-shadow;
@@ -605,6 +689,8 @@ export component DropButton inherits Rectangle {
     accessible-action-default => {
         clicked();
     }
+
+    EdgeLines { }
 
     HorizontalLayout {
         padding-left: 10px;
@@ -640,10 +726,16 @@ export component MenuFrame inherits Rectangle {
     border-radius: Theme.radius-control + 2px;
     background: Theme.popup;
     border-width: 1px;
-    border-color: Theme.border;
+    border-color: Theme.popup-edge;
     drop-shadow-blur: 8px;
     drop-shadow-offset-y: 2px;
     drop-shadow-color: Theme.menu-shadow;
+
+    EdgeLines {
+        top: Theme.popup-top;
+        bottom: transparent;
+        radius: root.border-radius;
+    }
 
     VerticalLayout {
         padding: 3px;
@@ -1054,10 +1146,16 @@ export component Modal inherits Rectangle {
         border-radius: Theme.radius-card;
         background: Theme.popup;
         border-width: 1px;
-        border-color: Theme.border;
+        border-color: Theme.popup-edge;
         drop-shadow-blur: 16px;
         drop-shadow-color: Theme.dialog-shadow;
         clip: true;
+
+        EdgeLines {
+            top: Theme.popup-top;
+            bottom: transparent;
+            radius: Theme.radius-card;
+        }
 
         body := VerticalLayout {
             padding: 16px;

@@ -246,6 +246,8 @@ fn apply_settings(window: &AppWindow, settings: &Settings) {
     theme.set_style(match settings.style.unwrap_or_default() {
         Style::Ochre => ui::Style::Ochre,
         Style::Flat => ui::Style::Flat,
+        Style::Crisp => ui::Style::Crisp,
+        Style::Glass => ui::Style::Glass,
     });
     window.set_style_chosen(settings.style.is_some());
     window.set_navigation(match settings.navigation {
@@ -295,6 +297,8 @@ fn read_settings(window: &AppWindow) -> Settings {
         style: window.get_style_chosen().then(|| match theme.get_style() {
             ui::Style::Ochre => Style::Ochre,
             ui::Style::Flat => Style::Flat,
+            ui::Style::Crisp => Style::Crisp,
+            ui::Style::Glass => Style::Glass,
         }),
         navigation: if window.get_navigation() == 1 {
             Navigation::TopBar
