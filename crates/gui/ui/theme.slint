@@ -15,6 +15,43 @@ export enum Appearance { system, light, dark }
 // Glass: translucent panels over warm glows, pill buttons, highlight lines.
 export enum Style { ochre, flat, crisp, glass }
 
+// What `Theme.look-of` gives; each value is explained at the Theme property of
+// the same name.
+export struct Look {
+    window: color,
+    layer: color,
+    layer-edge: color,
+    card: color,
+    card-edge: color,
+    control: color,
+    border: color,
+    border-control: color,
+    track: color,
+    selected: color,
+    tab: color,
+    tab-edge: color,
+    tab-mark: color,
+    tab-icon: color,
+    side: brush,
+    side-edge: color,
+    side-line: color,
+    side-inset: length,
+    side-radius: length,
+    rows-joined: bool,
+    row: color,
+    row-edge: color,
+    row-divider: color,
+    primary: brush,
+    primary-edge: color,
+    on-primary: color,
+    switch-on: brush,
+    switch-knob: color,
+    radius-control: length,
+    radius-card: length,
+    radius-row: length,
+    glows: bool,
+}
+
 export global Theme {
     in-out property <Appearance> appearance: Appearance.system;
     in-out property <Style> style: Style.ochre;
@@ -22,26 +59,79 @@ export global Theme {
     property <bool> flat: style == Style.flat;
     property <bool> crisp: style == Style.crisp;
     property <bool> glass: style == Style.glass;
+    property <Look> look: look-of(style);
 
-    out property <color> window: glass ? (dark ? #1a120e : #f1e5da) : crisp ? (dark ? #201a16 : #f3ede7) : dark ? #1d1713 : #f6f2ee;
+    // The values that tell one style from another at a glance, for any style:
+    // the properties below read them for the current one, the first-start
+    // picker for all four.
+    public pure function look-of(s: Style) -> Look {
+        let is-flat = s == Style.flat;
+        let is-crisp = s == Style.crisp;
+        let is-glass = s == Style.glass;
+        let radius-control-value: length = is-flat ? 6px : is-crisp ? 4px : is-glass ? 12px : 8px;
+        let radius-card-value: length = is-flat ? 10px : is-crisp ? 8px : is-glass ? 16px : 12px;
+        let border-value: color = is-flat ? (dark ? #fff5eb17 : #3c230f1a) : is-crisp ? (dark ? #fff5eb12 : #3c230f14) : dark ? #fff5eb14 : #3c230f14;
+        let border-control-value: color = is-flat ? border-value : is-crisp ? (dark ? #fff5eb17 : #3c230f1a) : dark ? #fff5eb1a : #3c230f1f;
+        let track-value: color = is-flat ? panel : dark ? #fff5eb0a : #3c230f0d;
+        let selected-value: color = is-flat && !dark ? #a34e0a17 : #f28c281f;
+        let card-value: color = is-glass ? (dark ? #fff5eb0d : #ffffff59) : is-crisp ? (dark ? #fff5eb0d : #ffffffcc) : dark ? #fff5eb0d : #ffffff;
+        let card-edge-value: color = is-glass ? (dark ? #fff5eb14 : #ffffff80) : border-value;
+        let control-value: color = is-flat ? card-value : is-glass ? (dark ? #fff5eb1a : #ffffff73) : is-crisp ? (dark ? #fff5eb0f : #ffffffd9) : dark ? #fff5eb14 : #ffffff;
+        return {
+            window: is-glass ? (dark ? #1a120e : #f1e5da) : is-crisp ? (dark ? #201a16 : #f3ede7) : dark ? #1d1713 : #f6f2ee,
+            layer: is-crisp ? (dark ? #fff5eb08 : #ffffff80) : transparent,
+            layer-edge: is-crisp ? (dark ? #fff5eb12 : #3c230f15) : transparent,
+            card: card-value,
+            card-edge: card-edge-value,
+            control: control-value,
+            border: border-value,
+            border-control: border-control-value,
+            track: track-value,
+            selected: selected-value,
+            tab: is-flat ? selected-value : is-crisp ? (dark ? #fff5eb0f : #3c230f0f) : is-glass ? (dark ? #fff5eb24 : #ffffff99) : control-value,
+            tab-edge: is-flat || is-crisp || is-glass ? transparent : border-control-value,
+            tab-mark: is-flat || is-crisp ? accent : transparent,
+            tab-icon: is-flat ? accent : is-crisp ? text : brand,
+            side: is-flat ? panel : is-crisp ? transparent : is-glass ? (dark ? @linear-gradient(180deg, #fff5eb1c 0%, #fff5eb0a 100%) : @linear-gradient(180deg, #ffffff73 0%, #ffffff40 100%)) : track-value,
+            side-edge: is-flat || is-crisp ? transparent : is-glass ? (dark ? #fff5eb24 : #ffffff99) : border-value,
+            side-line: is-flat ? border-value : transparent,
+            side-inset: is-flat || is-crisp ? 0px : 8px,
+            side-radius: is-flat || is-crisp ? 0px : is-glass ? 18px : radius-card-value,
+            rows-joined: is-crisp || is-glass,
+            row: is-flat ? transparent : card-value,
+            row-edge: is-flat ? transparent : card-edge-value,
+            row-divider: is-crisp ? (dark ? #fff5eb0f : #3c230f0f) : is-glass ? (dark ? #fff5eb14 : #3c230f14) : transparent,
+            primary: is-glass ? (dark ? @linear-gradient(180deg, #e86f0f99 0%, #e86f0f80 100%) : @linear-gradient(180deg, #f6a75acc 0%, #f28c28a6 100%)) : accent,
+            primary-edge: is-flat || is-crisp ? transparent : is-glass ? (dark ? #ffb87a80 : #ffffff80) : #ffffff29,
+            on-primary: is-glass ? (dark ? #fff6ec : #2e1705) : on-accent,
+            switch-on: is-glass ? (dark ? @linear-gradient(180deg, #f28c28cc 0%, #f28c28c2 100%) : @linear-gradient(180deg, #bf6a22 0%, #a34e0a 100%)) : accent,
+            switch-knob: is-glass ? #ffffff : on-accent,
+            radius-control: radius-control-value,
+            radius-card: radius-card-value,
+            radius-row: is-flat ? radius-control-value : radius-card-value,
+            glows: is-glass,
+        };
+    }
+
+    out property <color> window: look.window;
     // Glass's warm glows, painted on the window behind everything.
-    out property <bool> glows: glass;
+    out property <bool> glows: look.glows;
     out property <color> glow-1: dark ? #f28c2830 : #f7a0503d;
     out property <color> glow-2: dark ? #c458242b : #ec80462e;
     out property <color> glow-3: dark ? #e9aa501a : #fac87833;
     // Crisp's lighter layer under the pages, its top-left corner rounded.
-    out property <color> layer: crisp ? (dark ? #fff5eb08 : #ffffff80) : transparent;
-    out property <color> layer-edge: crisp ? (dark ? #fff5eb12 : #3c230f15) : transparent;
+    out property <color> layer: look.layer;
+    out property <color> layer-edge: look.layer-edge;
     out property <length> layer-radius: 8px;
     out property <color> panel: dark ? #fff5eb0b : #ffffffb8;
     // The top bar's ground and the line under it.
     out property <color> bar: crisp || glass ? transparent : panel;
     out property <color> bar-line: crisp || glass ? transparent : border;
-    out property <color> card: glass ? (dark ? #fff5eb0d : #ffffff59) : crisp ? (dark ? #fff5eb0d : #ffffffcc) : dark ? #fff5eb0d : #ffffff;
-    out property <color> card-edge: glass ? (dark ? #fff5eb14 : #ffffff80) : border;
+    out property <color> card: look.card;
+    out property <color> card-edge: look.card-edge;
     // Buttons, drop-down buttons, the chosen segment or tab: everything you
     // click shares one fill, edge and shadow, so they all read as one kind.
-    out property <color> control: flat ? card : glass ? (dark ? #fff5eb1a : #ffffff73) : crisp ? (dark ? #fff5eb0f : #ffffffd9) : dark ? #fff5eb14 : #ffffff;
+    out property <color> control: look.control;
     out property <color> control-hover: flat ? hover : glass ? (dark ? #fff5eb29 : #ffffffa6) : crisp ? (dark ? #fff5eb17 : #fbf8f5) : dark ? #fff5eb1f : #f3eee9;
     out property <color> control-pressed: flat ? pressed : glass ? (dark ? #fff5eb0f : #ffffff40) : crisp ? (dark ? #fff5eb0a : #f5f0eb) : dark ? #fff5eb29 : #ebe4dd;
     out property <color> control-edge: glass ? (dark ? #fff5eb24 : #ffffffa6) : border-control;
@@ -56,51 +146,51 @@ export global Theme {
     out property <color> popup-edge: glass ? (dark ? #fff5eb33 : #ffffffcc) : border;
     out property <color> popup-top: glass ? (dark ? #ffffff40 : #ffffff) : transparent;
     // Panels and dividers; fields and switches have a firmer edge.
-    out property <color> border: flat ? (dark ? #fff5eb17 : #3c230f1a) : crisp ? (dark ? #fff5eb12 : #3c230f14) : dark ? #fff5eb14 : #3c230f14;
-    out property <color> border-control: flat ? border : crisp ? (dark ? #fff5eb17 : #3c230f1a) : dark ? #fff5eb1a : #3c230f1f;
+    out property <color> border: look.border;
+    out property <color> border-control: look.border-control;
     // Behind segmented choices.
-    out property <color> track: flat ? panel : dark ? #fff5eb0a : #3c230f0d;
+    out property <color> track: look.track;
     // The chosen segment: raised, or tinted like the open page's tab.
     out property <color> segment: flat ? selected : control;
     out property <color> segment-edge: flat ? transparent : control-edge;
     // The open page's tab, in the top bar or the sidebar: raised like a
     // button, or tinted with an accent bar (`tab-mark`) under or beside it,
     // short and centred under a top tab when `tab-mark-short`.
-    out property <color> tab: flat ? selected : crisp ? (dark ? #fff5eb0f : #3c230f0f) : glass ? (dark ? #fff5eb24 : #ffffff99) : control;
-    out property <color> tab-edge: flat || crisp || glass ? transparent : border-control;
+    out property <color> tab: look.tab;
+    out property <color> tab-edge: look.tab-edge;
     out property <color> tab-shadow: flat || crisp ? transparent : control-shadow;
-    out property <color> tab-mark: flat || crisp ? accent : transparent;
+    out property <color> tab-mark: look.tab-mark;
     out property <bool> tab-mark-short: crisp;
-    out property <color> tab-icon: flat ? accent : crisp ? text : brand;
+    out property <color> tab-icon: look.tab-icon;
     // Behind the top bar's tabs.
     out property <color> tab-track: flat || crisp ? transparent : glass ? (dark ? #fff5eb14 : #ffffff4d) : track;
     out property <color> tab-track-edge: flat || crisp ? transparent : glass ? (dark ? #fff5eb24 : #ffffff99) : border;
     // The sidebar: a panel inset from the window's edges, or flush with them,
     // with a line along its right side or on the window itself.
-    out property <brush> side: flat ? panel : crisp ? transparent : glass ? (dark ? @linear-gradient(180deg, #fff5eb1c 0%, #fff5eb0a 100%) : @linear-gradient(180deg, #ffffff73 0%, #ffffff40 100%)) : track;
-    out property <color> side-edge: flat || crisp ? transparent : glass ? (dark ? #fff5eb24 : #ffffff99) : border;
-    out property <color> side-line: flat ? border : transparent;
+    out property <brush> side: look.side;
+    out property <color> side-edge: look.side-edge;
+    out property <color> side-line: look.side-line;
     out property <color> side-top: glass ? (dark ? #ffffff33 : #ffffffb3) : transparent;
     out property <color> side-shadow: glass ? (dark ? #00000040 : #6e370f1f) : transparent;
-    out property <length> side-inset: flat || crisp ? 0px : 8px;
-    out property <length> side-radius: flat || crisp ? 0px : glass ? 18px : radius-card;
+    out property <length> side-inset: look.side-inset;
+    out property <length> side-radius: look.side-radius;
     out property <color> hover: dark ? #fff5eb12 : #3c230f0d;
     out property <color> pressed: dark ? #fff5eb1f : #3c230f1a;
-    out property <color> selected: flat && !dark ? #a34e0a17 : #f28c281f;
+    out property <color> selected: look.selected;
     out property <color> card-selected: flat ? card : glass ? (dark ? #f28c2814 : #f28c281f) : dark ? #f28c2812 : #fffaf5;
     // A card you can click, under the pointer.
     out property <color> card-hover: glass ? (dark ? #fff5eb14 : #ffffff80) : crisp ? (dark ? #fff5eb12 : #fffffff0) : dark ? #fff5eb14 : #fdfaf7;
     // List rows and settings: cards, bare on the page (Flat), or joined into
     // one box per group with a line between two rows (Crisp, Glass); tinted
     // under the pointer and when chosen. Tiles in a grid stay cards.
-    out property <bool> rows-joined: crisp || glass;
-    out property <color> row: flat ? transparent : card;
+    out property <bool> rows-joined: look.rows-joined;
+    out property <color> row: look.row;
     out property <color> row-hover: flat ? hover : card-hover;
     out property <color> row-selected: flat ? selected : rows-joined ? (dark || glass ? #f28c281f : #fff1e4e6) : card-selected;
-    out property <color> row-edge: flat ? transparent : card-edge;
+    out property <color> row-edge: look.row-edge;
     out property <color> row-edge-hover: flat ? transparent : rows-joined ? card-edge : border-control;
     out property <color> row-edge-selected: flat ? transparent : rows-joined ? card-edge : accent;
-    out property <color> row-divider: crisp ? (dark ? #fff5eb0f : #3c230f0f) : glass ? (dark ? #fff5eb14 : #3c230f14) : transparent;
+    out property <color> row-divider: look.row-divider;
     out property <color> row-shadow: rows-joined ? transparent : card-shadow;
     // Between two groups of rows, when the rows are bare.
     out property <color> group-line: flat ? border : transparent;
@@ -110,18 +200,18 @@ export global Theme {
     out property <color> card-highlight: glass ? (dark ? #ffffff14 : #ffffffa6) : !flat && !crisp && dark ? #ffffff0a : transparent;
     // The primary button: the accent, or ochre-tinted glass with the page
     // showing through, so its text is light on dark and dark on light.
-    out property <brush> primary: glass ? (dark ? @linear-gradient(180deg, #e86f0f99 0%, #e86f0f80 100%) : @linear-gradient(180deg, #f6a75acc 0%, #f28c28a6 100%)) : accent;
+    out property <brush> primary: look.primary;
     out property <brush> primary-hover: glass ? (dark ? @linear-gradient(180deg, #ee7414a6 0%, #ee74148c 100%) : @linear-gradient(180deg, #f6a75af2 0%, #f28c28cc 100%)) : accent.brighter(8%);
     out property <brush> primary-pressed: glass ? (dark ? @linear-gradient(180deg, #e86f0f73 0%, #e86f0f66 100%) : @linear-gradient(180deg, #f28c28b3 0%, #e07a18b3 100%)) : accent.darker(15%);
-    out property <color> on-primary: glass ? (dark ? #fff6ec : #2e1705) : on-accent;
+    out property <color> on-primary: look.on-primary;
     // The primary button's and the logo's top edge.
     out property <color> primary-highlight: flat || crisp ? transparent : glass ? (dark ? #ffe2c499 : #ffffffb3) : #ffffff4d;
-    out property <color> primary-edge: flat || crisp ? transparent : glass ? (dark ? #ffb87a80 : #ffffff80) : #ffffff29;
+    out property <color> primary-edge: look.primary-edge;
     out property <color> primary-shadow: flat || crisp ? transparent : glass ? (dark ? #00000040 : #b4581240) : #0000004d;
     // A switch that is on.
-    out property <brush> switch-on: glass ? (dark ? @linear-gradient(180deg, #f28c28cc 0%, #f28c28c2 100%) : @linear-gradient(180deg, #bf6a22 0%, #a34e0a 100%)) : accent;
+    out property <brush> switch-on: look.switch-on;
     out property <color> switch-top: glass ? (dark ? #ffe2c480 : #ffffff66) : transparent;
-    out property <color> switch-knob: glass ? #ffffff : on-accent;
+    out property <color> switch-knob: look.switch-knob;
     out property <color> text: dark ? #f5ede6 : #1f1712;
     out property <color> text-2: dark ? #d8ccc0 : #4a3b30;
     out property <color> muted: dark ? #b8aa9c : #66554a;
@@ -159,9 +249,9 @@ export global Theme {
     out property <color> warn-text: dark ? #f2c94c : #7a4f00;
     out property <color> bad-text: dark ? #ff9485 : #a82a1c;
 
-    out property <length> radius-control: flat ? 6px : crisp ? 4px : glass ? 12px : 8px;
-    out property <length> radius-card: flat ? 10px : crisp ? 8px : glass ? 16px : 12px;
-    out property <length> radius-row: flat ? radius-control : radius-card;
+    out property <length> radius-control: look.radius-control;
+    out property <length> radius-card: look.radius-card;
+    out property <length> radius-row: look.radius-row;
     out property <length> row-height: 32px;
     out property <length> control-height: 24px;
     // Every page's title row, so the title sits at the same height on each.
