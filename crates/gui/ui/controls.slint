@@ -215,6 +215,48 @@ export component SettingCard inherits RowCard {
     }
 }
 
+// One of Glass's glows: an ellipse of colour fading out by 70% of its radii,
+// so the rectangle stops there and the renderer draws nothing beyond it.
+component Glow inherits Rectangle {
+    in property <color> tint;
+    in property <length> center-x;
+    in property <length> center-y;
+    in property <length> radius-x;
+    in property <length> radius-y;
+    x: root.center-x - root.radius-x * 0.7;
+    y: root.center-y - root.radius-y * 0.7;
+    width: root.radius-x * 1.4;
+    height: root.radius-y * 1.4;
+    background: @radial-gradient(ellipse radius-x radius-y, root.tint 0%, transparent 70%);
+}
+
+// Glass's glows, where the mockup puts them on a 1100 × 640 window.
+export component Glows inherits Rectangle {
+    Glow {
+        tint: Theme.glow-1;
+        center-x: root.width * 0.12;
+        center-y: root.height * 0.18;
+        radius-x: root.width * 0.47;
+        radius-y: root.height * 0.59;
+    }
+
+    Glow {
+        tint: Theme.glow-2;
+        center-x: root.width * 0.88;
+        center-y: root.height * 0.85;
+        radius-x: root.width * 0.55;
+        radius-y: root.height * 0.66;
+    }
+
+    Glow {
+        tint: Theme.glow-3;
+        center-x: root.width * 0.7;
+        center-y: root.height * 0.1;
+        radius-x: root.width * 0.38;
+        radius-y: root.height * 0.47;
+    }
+}
+
 // Ochre's mark: an ochre square with a light top edge.
 export component Logo inherits Rectangle {
     width: 22px;

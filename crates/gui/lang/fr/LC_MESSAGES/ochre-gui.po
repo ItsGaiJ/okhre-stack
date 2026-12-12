@@ -65,6 +65,15 @@ msgstr "Langue"
 msgid "Style"
 msgstr "Style"
 
+msgid "Choose a style"
+msgstr "Choisissez un style"
+
+msgid "You can change it later in Settings."
+msgstr "Vous pourrez le changer plus tard dans Réglages."
+
+msgid "Continue"
+msgstr "Continuer"
+
 msgid "Ochre"
 msgstr "Ochre"
 

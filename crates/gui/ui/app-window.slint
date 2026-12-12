@@ -3,7 +3,7 @@
 import { Theme, Appearance, Style } from "theme.slint";
 import { Texts } from "texts.slint";
 import { Group, Conn, Notice, Tone, SvcState, Member, Summary, LogRow, Site, SiteState, SiteForm, DomainRow, FormErrors, SlotRow, SlotSection, Offer, Task, Ask, Panel, Idle, Terminals, NeedRow } from "types.slint";
-import { Button, Dot, Icons, IconButton, Logo, Modal, NavItem, TabTrack, TopTab, WindowButtons } from "controls.slint";
+import { Button, Dot, Glows, Icons, IconButton, Logo, Modal, NavItem, TabTrack, TopTab, WindowButtons } from "controls.slint";
 import { Overview } from "overview.slint";
 import { Sites } from "sites.slint";
 import { Services } from "services.slint";
@@ -12,6 +12,7 @@ import { Versions } from "versions.slint";
 import { Settings } from "settings.slint";
 import { Panels } from "panels.slint";
 import { Commands } from "commands.slint";
+import { StylePicker } from "style-picker.slint";
 import { OchreTray } from "tray.slint";
 // Inter, under the SIL Open Font License (fonts/OFL.txt).
 import "../fonts/Inter-Regular.ttf";
@@ -20,19 +21,35 @@ import "../fonts/Inter-SemiBold.ttf";
 
 export { Theme, Appearance, Texts, Tone, SvcState, Member, SiteState, OchreTray }
 
-// One of Glass's glows: an ellipse of colour fading out by 70% of its radii,
-// so the rectangle stops there and the renderer draws nothing beyond it.
-component Glow inherits Rectangle {
-    in property <color> tint;
-    in property <length> center-x;
-    in property <length> center-y;
-    in property <length> radius-x;
-    in property <length> radius-y;
-    x: root.center-x - root.radius-x * 0.7;
-    y: root.center-y - root.radius-y * 0.7;
-    width: root.radius-x * 1.4;
-    height: root.radius-y * 1.4;
-    background: @radial-gradient(ellipse radius-x radius-y, root.tint 0%, transparent 70%);
+// The window's buttons at the right of a strip that moves the window.
+component TitleBar inherits WindowMoveArea {
+    in property <bool> maximized;
+    callback minimize();
+    callback maximize();
+    callback close();
+
+    height: 32px;
+    TouchArea {
+        double-clicked => {
+            root.maximize();
+        }
+    }
+
+    HorizontalLayout {
+        alignment: end;
+        WindowButtons {
+            maximized: root.maximized;
+            minimize => {
+                root.minimize();
+            }
+            maximize => {
+                root.maximize();
+            }
+            close => {
+                root.close();
+            }
+        }
+    }
 }
 
 // The top bar: the mark, the pages' tabs, Settings and the window's buttons.
@@ -301,7 +318,8 @@ export component AppWindow inherits Window {
     in-out property <bool> install-from-file;
     in property <Terminals> terminals;
     in-out property <bool> rail-wanted;
-    // False until the user picks a style; gui.toml then keeps it.
+    // False until the user picks a style, on the first start's screen or in
+    // Settings; gui.toml then keeps it.
     in-out property <bool> style-chosen;
     property <Appearance> appearance: Theme.appearance;
     property <Style> style: Theme.style;
@@ -341,6 +359,9 @@ export component AppWindow inherits Window {
     changed style => {
         root.settings-changed();
     }
+    changed style-chosen => {
+        root.settings-changed();
+    }
     // Below this width the sidebar shrinks to icons.
     property <bool> rail: rail-wanted || root.width < 680px;
     // Top tabs lose their text when the whole bar would not fit with it, in
@@ -361,40 +382,18 @@ export component AppWindow inherits Window {
     no-frame: true;
     resize-border-width: 6px;
 
-    // Glass's glows, where the mockup puts them on a 1100 × 640 window.
-    if Theme.glows: Glow {
-        tint: Theme.glow-1;
-        center-x: root.width * 0.12;
-        center-y: root.height * 0.18;
-        radius-x: root.width * 0.47;
-        radius-y: root.height * 0.59;
-    }
-
-    if Theme.glows: Glow {
-        tint: Theme.glow-2;
-        center-x: root.width * 0.88;
-        center-y: root.height * 0.85;
-        radius-x: root.width * 0.55;
-        radius-y: root.height * 0.66;
-    }
-
-    if Theme.glows: Glow {
-        tint: Theme.glow-3;
-        center-x: root.width * 0.7;
-        center-y: root.height * 0.1;
-        radius-x: root.width * 0.38;
-        radius-y: root.height * 0.47;
-    }
+    if Theme.glows: Glows { }
 
     // Crisp's layer under the pages, below the window buttons or the top bar.
     // It runs 1 px past the window's other edges, so only its top and left
     // edges show.
     Rectangle {
-        x: root.navigation == 0 ? (root.rail ? 44px : 176px) + 8px : -1px;
-        y: root.navigation == 0 ? 32px : 40px;
+        property <bool> beside: root.navigation == 0 && root.style-chosen;
+        x: self.beside ? (root.rail ? 44px : 176px) + 8px : -1px;
+        y: root.navigation == 0 || !root.style-chosen ? 32px : 40px;
         width: root.width - self.x + 1px;
         height: root.height - self.y + 1px;
-        border-top-left-radius: root.navigation == 0 ? Theme.layer-radius : 0;
+        border-top-left-radius: self.beside ? Theme.layer-radius : 0;
         background: Theme.layer;
         border-width: 1px;
         border-color: Theme.layer-edge;
@@ -411,9 +410,35 @@ export component AppWindow inherits Window {
         widest: true;
     }
 
+    if !root.style-chosen: VerticalLayout {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        TitleBar {
+            maximized: root.maximized;
+            minimize => {
+                root.minimized = true;
+            }
+            maximize => {
+                root.maximized = !root.maximized;
+            }
+            close => {
+                root.close();
+            }
+        }
+
+        StylePicker {
+            vertical-stretch: 1;
+            chosen => {
+                root.style-chosen = true;
+            }
+        }
+    }
+
     // Placed explicitly so the content never sizes the window: the window
     // width decides `rail`, which decides the sidebar width.
-    HorizontalLayout {
+    if root.style-chosen: HorizontalLayout {
         x: 0;
         y: 0;
         width: root.width;
@@ -568,28 +593,16 @@ export component AppWindow inherits Window {
         VerticalLayout {
             horizontal-stretch: 1;
 
-            if root.navigation == 0: WindowMoveArea {
-                height: 32px;
-                TouchArea {
-                    double-clicked => {
-                        root.maximized = !root.maximized;
-                    }
+            if root.navigation == 0: TitleBar {
+                maximized: root.maximized;
+                minimize => {
+                    root.minimized = true;
                 }
-
-                HorizontalLayout {
-                    alignment: end;
-                    WindowButtons {
-                        maximized: root.maximized;
-                        minimize => {
-                            root.minimized = true;
-                        }
-                        maximize => {
-                            root.maximized = !root.maximized;
-                        }
-                        close => {
-                            root.close();
-                        }
-                    }
+                maximize => {
+                    root.maximized = !root.maximized;
+                }
+                close => {
+                    root.close();
                 }
             }
 
