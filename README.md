@@ -355,10 +355,18 @@ the other installed slot when that one needs a newer PHP. Arguments, input, outp
 Ctrl+C and the exit code pass through.
 
 Windows reads the machine's Path before yours, so a `php` or `composer` there (from
-another stack, or a Composer setup) is found first. `ochre shim status` and Settings
-name it; taking that folder out of the machine's Path needs an administrator (Windows:
-*Edit the system environment variables*). The shim adds about 15 ms to `php -v` and 40
-ms to `composer --version`.
+another stack, or a Composer setup) is still found first. Ochre leaves it in place;
+`ochre shim status` and Settings name it. Sites, processes and schedules use Ochre's PHP
+all the same. To use Ochre's `php` and `composer` in one window only, with the shim on
+or off and nothing saved:
+
+```powershell
+$env:Path = 'D:\ochre-dev\bin\shim;' + $env:Path
+```
+
+In a Command Prompt: `set "PATH=D:\ochre-dev\bin\shim;%PATH%"`.
+
+The shim adds about 15 ms to `php -v` and 40 ms to `composer --version`.
 
 A project's processes and schedules find the shim first in their Path too, whether or
 not it is on.
