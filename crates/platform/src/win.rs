@@ -24,7 +24,6 @@ use windows::core::{BOOL, HSTRING, PCWSTR};
 
 use crate::{ChildJob, Platform, PlatformError};
 
-const JOB_NAME: &str = "ochre-supervisor";
 /// NTSTATUS STATUS_DLL_NOT_FOUND, which Windows reports as the exit code.
 const STATUS_DLL_NOT_FOUND: i32 = 0xC000_0135_u32 as i32;
 /// The exit code of the processes a stop ends.
@@ -42,12 +41,12 @@ pub struct WindowsPlatform {
 }
 
 impl WindowsPlatform {
-    /// Creates the `ochre-supervisor` job object with kill-on-close. The job
-    /// lives as long as this value; when the process exits, Windows closes the
-    /// handle and kills every process still in the job.
-    pub fn new() -> Result<Self, PlatformError> {
+    /// Creates the named job object (`ochre-supervisor`) with kill-on-close.
+    /// The job lives as long as this value; when the process exits, Windows
+    /// closes the handle and kills every process still in the job.
+    pub fn new(job_name: &str) -> Result<Self, PlatformError> {
         Ok(WindowsPlatform {
-            job: Job::create_kill_on_close()?,
+            job: Job::create_kill_on_close(job_name)?,
         })
     }
 }
@@ -184,16 +183,16 @@ unsafe impl Send for Job {}
 unsafe impl Sync for Job {}
 
 impl Job {
-    fn create_kill_on_close() -> Result<Self, PlatformError> {
+    fn create_kill_on_close(name: &str) -> Result<Self, PlatformError> {
         // SAFETY: default security attributes; the name outlives the call.
-        let handle = unsafe { CreateJobObjectW(None, &HSTRING::from(JOB_NAME)) }
+        let handle = unsafe { CreateJobObjectW(None, &HSTRING::from(name)) }
             .map_err(os_error("CreateJobObjectW"))?;
         let job = Job(handle);
         // A named job that already existed was opened, not created: it belongs
         // to someone else, so joining it would break our guarantees.
         // SAFETY: reads the calling thread's last-error value.
         if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-            return Err(PlatformError::JobExists(JOB_NAME));
+            return Err(PlatformError::JobExists(name.to_owned()));
         }
         job.kill_on_close()?;
         Ok(job)

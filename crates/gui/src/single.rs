@@ -47,7 +47,10 @@ fn try_claim() -> anyhow::Result<Claim> {
         .enable_all()
         .build()?;
     let sid = current_user_sid()?;
-    let name = format!(r"\\.\pipe\ochre-gui-{sid}");
+    let name = format!(
+        r"\\.\pipe\{}-{sid}",
+        ochre_proto::instance_name("ochre-gui")
+    );
     let acl = PipeAcl::current_user_only(&sid)?;
     // Twice: the window that held the pipe may have closed in between.
     for _ in 0..2 {

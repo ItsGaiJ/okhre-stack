@@ -42,7 +42,7 @@ pub enum PlatformError {
         source: std::io::Error,
     },
     #[error("a job object named {0} already exists; is another agent running?")]
-    JobExists(&'static str),
+    JobExists(String),
     /// The user said no to a Windows prompt (UAC, certificate store).
     #[error("cancelled by the user")]
     Cancelled,

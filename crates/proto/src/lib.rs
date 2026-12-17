@@ -19,7 +19,40 @@ pub const PROTOCOL_VERSION: u32 = 8;
 /// `\\.\pipe\ochre-agent-<SID>`: one agent per Windows user, so two users on
 /// one PC neither clash nor see each other's pipe.
 pub fn pipe_name(user_sid: &str) -> String {
-    format!(r"\\.\pipe\ochre-agent-{user_sid}")
+    agent_pipe_name(user_sid, test_name().as_deref())
+}
+
+fn agent_pipe_name(user_sid: &str, test: Option<&str>) -> String {
+    format!(r"\\.\pipe\{}-{user_sid}", tagged("ochre-agent", test))
+}
+
+/// `OCHRE_TEST_NAME`, read by debug builds only: a test agent, CLI and window
+/// then use pipes and a job object of their own, beside the owner's.
+pub fn test_name() -> Option<String> {
+    pick_test_name(
+        cfg!(debug_assertions),
+        std::env::var("OCHRE_TEST_NAME").ok(),
+    )
+}
+
+fn pick_test_name(debug: bool, value: Option<String>) -> Option<String> {
+    value.filter(|name| {
+        debug
+            && (1..=32).contains(&name.len())
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    })
+}
+
+/// `base`, or `base-<test name>` for a test agent and its clients.
+pub fn instance_name(base: &str) -> String {
+    tagged(base, test_name().as_deref())
+}
+
+fn tagged(base: &str, test: Option<&str>) -> String {
+    match test {
+        Some(test) => format!("{base}-{test}"),
+        None => base.to_owned(),
+    }
 }
 
 pub type RequestId = u64;
@@ -2015,9 +2048,35 @@ mod tests {
     #[test]
     fn pipe_name_is_per_user() {
         assert_eq!(
-            pipe_name("S-1-5-21-1-2-3-1001"),
+            agent_pipe_name("S-1-5-21-1-2-3-1001", None),
             r"\\.\pipe\ochre-agent-S-1-5-21-1-2-3-1001"
         );
+        assert_eq!(
+            agent_pipe_name("S-1-5-21-1-2-3-1001", Some("gate")),
+            r"\\.\pipe\ochre-agent-gate-S-1-5-21-1-2-3-1001"
+        );
+    }
+
+    #[test]
+    fn a_release_build_ignores_the_test_name() {
+        assert_eq!(pick_test_name(false, Some("gate".to_owned())), None);
+        assert_eq!(
+            pick_test_name(true, Some("gate-2".to_owned())),
+            Some("gate-2".to_owned())
+        );
+        assert_eq!(pick_test_name(true, None), None);
+    }
+
+    #[test]
+    fn a_test_name_is_letters_digits_and_dashes() {
+        for bad in ["", "a b", "a\\b", "été", &"x".repeat(33)] {
+            assert_eq!(pick_test_name(true, Some(bad.to_owned())), None, "{bad}");
+        }
+        assert_eq!(
+            tagged("ochre-supervisor", Some("gate")),
+            "ochre-supervisor-gate"
+        );
+        assert_eq!(tagged("ochre-gui", None), "ochre-gui");
     }
 
     #[test]

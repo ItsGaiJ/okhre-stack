@@ -107,6 +107,9 @@ fn main() -> ExitCode {
 
 async fn run(layout: Layout) -> anyhow::Result<()> {
     tracing::info!(version = env!("CARGO_PKG_VERSION"), root = %layout.root().display(), "agent starting");
+    if let Some(test) = ochre_proto::test_name() {
+        tracing::info!(%test, "test agent: its pipe and job object carry this name");
+    }
 
     // Claimed first: holding the first pipe instance proves no other agent of
     // this user runs, before anything else is touched.
@@ -261,7 +264,9 @@ fn init_logging(
 }
 
 fn contain_children() -> anyhow::Result<(&'static dyn Platform, Containment)> {
-    let native = Native::new().context("cannot create the ochre-supervisor job object")?;
+    let job = ochre_proto::instance_name("ochre-supervisor");
+    let native =
+        Native::new(&job).with_context(|| format!("cannot create the {job} job object"))?;
     // Leaked on purpose: dropping it closes the job handle, and with this process
     // inside the job, kill-on-close would kill the agent itself.
     let platform: &'static dyn Platform = Box::leak(Box::new(native));
