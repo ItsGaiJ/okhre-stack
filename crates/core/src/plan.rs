@@ -160,11 +160,14 @@ pub fn service_spec(
         Tool::Rustfs => {
             let (s3, console) = (settings.port?, settings.second_port?);
             let path = |path: PathBuf| path.to_string_lossy().into_owned();
+            // RustFS splits its volume argument at spaces, so it gets the data
+            // folder relative to the root it runs from.
+            let volume = data.strip_prefix(layout.root()).unwrap_or(&data);
             Some(ServiceSpec {
                 exe: dir.join("rustfs.exe"),
                 args: vec![
                     "server".to_owned(),
-                    path(data),
+                    volume.to_string_lossy().into_owned(),
                     "--address".to_owned(),
                     format!("127.0.0.1:{s3}"),
                     "--console-enable".to_owned(),
@@ -185,9 +188,7 @@ pub fn service_spec(
                         path(layout.rustfs_events_dir()),
                     ),
                 ],
-                // Not the data folder: anything RustFS writes in its working
-                // folder there would read as a bucket.
-                cwd: dir.to_path_buf(),
+                cwd: layout.root().to_path_buf(),
                 port: s3,
                 log_file: layout.service_log_file(&name),
                 followed_logs: Vec::new(),
@@ -795,10 +796,7 @@ console_port = 15091
         assert_eq!(spec.kind, ServiceKind::Rustfs);
         assert_eq!(spec.ready_timeout, Some(RUSTFS_READY_TIMEOUT));
         assert_eq!(spec.args[0], "server");
-        assert_eq!(
-            forward_slashes(Path::new(&spec.args[1])),
-            "D:/ochre dev/data/rustfs"
-        );
+        assert_eq!(forward_slashes(Path::new(&spec.args[1])), "data/rustfs");
         assert_eq!(
             spec.args[2..],
             [
@@ -831,7 +829,7 @@ console_port = 15091
                 )
             ]
         );
-        assert_eq!(forward_slashes(&spec.cwd), "D:/ochre dev/bin/rustfs/1.0.7");
+        assert_eq!(forward_slashes(&spec.cwd), "D:/ochre dev");
         assert_eq!(spec.held_ports, [15090, 15091]);
         assert_eq!(
             spec.health,
