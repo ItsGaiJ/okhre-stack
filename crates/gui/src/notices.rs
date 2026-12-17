@@ -37,7 +37,10 @@ const PAGES: usize = 7;
 /// The page a status notice concerns.
 fn page(code: &str) -> usize {
     match code {
-        "service_blocked" | "service_blocked_unknown" | "restart_required" => SERVICES,
+        "service_blocked"
+        | "service_blocked_unknown"
+        | "vc_runtime_missing"
+        | "restart_required" => SERVICES,
         "slot_rolled_back" => VERSIONS,
         // The hosts file and the CA serve the sites.
         _ => SITES,
@@ -113,6 +116,20 @@ fn candidates(facts: &Facts) -> Vec<NoticeView> {
         } else {
             NoticeView::new("service_blocked", &group.title, &process)
         });
+    }
+    // Its button opens Microsoft's page, the notice's second value.
+    for group in facts.groups {
+        if group
+            .error
+            .as_ref()
+            .is_some_and(|error| error.code == ErrorCode::VcRuntimeMissing)
+        {
+            out.push(NoticeView::new(
+                "vc_runtime_missing",
+                &group.title,
+                ochre_core::VC_REDIST_PAGE,
+            ));
+        }
     }
     for group in facts.groups {
         let restart = group
@@ -271,6 +288,33 @@ mod tests {
         assert_eq!(
             notice(blocked(None)),
             NoticeView::new("service_blocked_unknown", "Mailpit", "18025")
+        );
+    }
+
+    #[test]
+    fn a_php_without_its_runtime_links_to_microsofts_page() {
+        let groups = [GroupView {
+            error: Some(
+                ochre_proto::ErrorBody::new(ErrorCode::VcRuntimeMissing)
+                    .with("path", r"D:\ochre\bin\php\8.4.29\php-cgi.exe"),
+            ),
+            warnings: Vec::new(),
+            ..pool_to_restart()
+        }];
+        let facts = Facts {
+            hosts: None,
+            idle_domains: &[],
+            tls: None,
+            groups: &groups,
+            rolled_back: None,
+        };
+        assert_eq!(
+            on(SERVICES, &facts, &[]),
+            Some(NoticeView::new(
+                "vc_runtime_missing",
+                "PHP 8.4",
+                "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist"
+            ))
         );
     }
 

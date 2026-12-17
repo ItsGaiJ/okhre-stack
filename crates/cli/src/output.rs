@@ -140,8 +140,9 @@ pub fn describe(error: &ErrorBody) -> String {
             param("output")
         ),
         ErrorCode::VcRuntimeMissing => format!(
-            "{} cannot start: the Visual C++ runtime is missing",
-            param("path")
+            "{} cannot start: the Visual C++ runtime is missing. Install the latest Visual C++ Redistributable for x64 from {}",
+            param("path"),
+            ochre_core::VC_REDIST_PAGE
         ),
         ErrorCode::BinaryNotFound if has("tool") => format!(
             "{} is not installed: ochre {} install",
@@ -715,8 +716,9 @@ fn doctor_line(check: &DoctorCheck) -> String {
     let number = |key: &str| params.get(key).and_then(Value::as_i64);
     match (check.check, check.result) {
         (Check::VcRuntime, _) if has("missing") => format!(
-            "PHP {} cannot start: the Visual C++ runtime is missing. Install the latest Visual C++ Redistributable for x64 from Microsoft (aka.ms/vs/17/release/vc_redist.x64.exe).",
-            and_list(&texts(params, "missing"))
+            "PHP {} cannot start: the Visual C++ runtime is missing. Install the latest Visual C++ Redistributable for x64 from {}",
+            and_list(&texts(params, "missing")),
+            ochre_core::VC_REDIST_PAGE
         ),
         (Check::VcRuntime, _) if has("failed") => format!(
             "PHP {} did not answer `php-cgi -v`.",

@@ -682,12 +682,12 @@ export component AppWindow inherits Window {
                         vertical-alignment: center;
                     }
 
-                    if root.shown-notice.code == "download_refused": VerticalLayout {
+                    if root.shown-notice.code == "download_refused" || root.shown-notice.code == "vc_runtime_missing": VerticalLayout {
                         alignment: center;
                         Button {
                             text: @tr("Open the download page");
                             clicked => {
-                                root.open-url(root.shown-notice.first);
+                                root.open-url(root.shown-notice.code == "vc_runtime_missing" ? root.shown-notice.second : root.shown-notice.first);
                             }
                         }
                     }

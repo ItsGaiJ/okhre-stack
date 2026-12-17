@@ -26,3 +26,7 @@ pub mod slots;
 pub mod time;
 pub mod version;
 pub mod xdebug;
+
+/// Microsoft's page for the Visual C++ Redistributable, which PHP needs.
+pub const VC_REDIST_PAGE: &str =
+    "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist";

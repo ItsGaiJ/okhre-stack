@@ -326,7 +326,7 @@ export global Texts {
             return @tr("nginx rejected the new configuration; the running one is unchanged. {}", notice.first);
         }
         if notice.code == "vc_runtime_missing" {
-            return @tr("{} cannot start: the Visual C++ runtime is missing.", notice.first);
+            return @tr("{} cannot start: the Visual C++ runtime is missing. Install the latest Visual C++ Redistributable for x64 from Microsoft's download page.", notice.first);
         }
         if notice.code == "root_path_not_ascii" {
             return @tr("Ochre cannot run in {}: choose a folder whose path has only letters A–Z, digits, spaces and punctuation, such as C:\\Ochre.", notice.first);

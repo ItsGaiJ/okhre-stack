@@ -2258,8 +2258,8 @@ pub fn agent_notice(body: &ErrorBody) -> NoticeView {
             code.push_str("_tool");
             (param("tool"), String::new())
         }
-        ErrorCode::VcRuntimeMissing | ErrorCode::BinaryNotFound => (param("path"), String::new()),
-        ErrorCode::RootPathNotAscii => (param("path"), String::new()),
+        ErrorCode::VcRuntimeMissing => (param("path"), ochre_core::VC_REDIST_PAGE.to_owned()),
+        ErrorCode::BinaryNotFound | ErrorCode::RootPathNotAscii => (param("path"), String::new()),
         ErrorCode::ProtocolMismatch | ErrorCode::AgentAlreadyRunning => {
             (String::new(), String::new())
         }
