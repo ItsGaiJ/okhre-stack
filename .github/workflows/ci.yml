@@ -29,6 +29,26 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
+      - name: Build the programs
+        run: cargo build --workspace --locked
+
+      # They must start on a PC without the Visual C++ Redistributable.
+      - name: No program imports the C runtime
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -products * -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          if (-not $dumpbin) { Write-Host '::error::dumpbin.exe not found'; exit 1 }
+          $failed = $false
+          foreach ($exe in 'ochre-agent', 'ochre', 'ochre-gui', 'ochre-helper', 'ochre-shim') {
+            $dlls = & $dumpbin /nologo /dependents "target\debug\$exe.exe" |
+              Where-Object { $_ -match '^\s+\S+\.dll\s*$' } | ForEach-Object { $_.Trim() }
+            $runtime = $dlls | Where-Object { $_ -match '^(vcruntime|msvcp|ucrtbase|api-ms-win-crt-)' }
+            if (-not $dlls) { Write-Host "::error::no imports read from $exe.exe"; $failed = $true }
+            elseif ($runtime) { Write-Host "::error::$exe.exe imports $($runtime -join ', ')"; $failed = $true }
+            else { Write-Host "$exe.exe: $($dlls -join ', ')" }
+          }
+          if ($failed) { exit 1 }
+
       # cargo-deny-action is Docker-based (Linux only); install the binary instead.
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
