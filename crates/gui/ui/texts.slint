@@ -302,7 +302,10 @@ export global Texts {
 
     public pure function notice-text(notice: Notice) -> string {
         if notice.code == "protocol_mismatch" {
-            return @tr("The agent speaks another protocol version. Update Ochre and the agent together.");
+            return @tr("Another version of the agent is running.");
+        }
+        if notice.code == "agent_stop_failed" {
+            return @tr("The agent did not stop: {}", notice.first);
         }
         if notice.code == "unknown_method" {
             return @tr("The agent does not know the request {}.", notice.first);

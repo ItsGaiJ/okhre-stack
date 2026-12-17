@@ -14,7 +14,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 /// Bumped by any breaking change to a message.
-pub const PROTOCOL_VERSION: u32 = 8;
+pub const PROTOCOL_VERSION: u32 = 9;
+
+/// From this protocol on, an agent takes `agent.shutdown` from a client of
+/// any version, after answering its `hello` with `protocol_mismatch`.
+pub const FIRST_STOPPABLE_PROTOCOL: u32 = 9;
 
 /// `\\.\pipe\ochre-agent-<SID>`: one agent per Windows user, so two users on
 /// one PC neither clash nor see each other's pipe.

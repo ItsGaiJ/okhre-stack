@@ -554,26 +554,32 @@ export component AgentBanner inherits Surface {
     in property <Conn> connection;
     callback start-agent();
 
-    height: Theme.row-height + 12px;
+    min-height: Theme.row-height + 12px;
     HorizontalLayout {
         padding-left: Theme.page-padding;
         padding-right: Theme.card-padding;
+        padding-top: 6px;
+        padding-bottom: 6px;
         spacing: Theme.row-gap;
         Text {
             text: root.connection == Conn.connecting ? @tr("Connecting to the agent…")
                 : root.connection == Conn.starting-agent ? @tr("Starting the agent…")
+                : root.connection == Conn.other-version ? @tr("Another version of the agent is running.")
+                : root.connection == Conn.older-agent ? @tr("An agent from an older Ochre is running. Stop it with the ochre.exe of its version: ochre agent stop")
                 : @tr("The agent is not running.");
             color: Theme.text-2;
+            wrap: word-wrap;
             horizontal-stretch: 1;
             vertical-alignment: center;
         }
 
-        VerticalLayout {
+        // For another version, the backend stops it before starting its own.
+        if root.connection != Conn.older-agent: VerticalLayout {
             alignment: center;
             Button {
-                text: @tr("Start agent");
+                text: root.connection == Conn.other-version ? @tr("Restart the agent") : @tr("Start agent");
                 primary: true;
-                enabled: root.connection == Conn.disconnected;
+                enabled: root.connection == Conn.disconnected || root.connection == Conn.other-version;
                 clicked => {
                     root.start-agent();
                 }

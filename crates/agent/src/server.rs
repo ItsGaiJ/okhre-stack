@@ -28,6 +28,11 @@ use crate::supervisor::Supervisor;
 /// Lines waiting to be written to one client. When it fills up, that client's
 /// event forwarder waits, falls behind the broadcast and gets `events_dropped`.
 const OUTBOX: usize = 256;
+/// How long a client of another version has, after `protocol_mismatch`, to
+/// send `agent.shutdown`.
+const OTHER_VERSION_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+type PipeLines = tokio::io::Lines<BufReader<tokio::io::ReadHalf<NamedPipeServer>>>;
 
 pub struct Api {
     pub supervisor: Arc<Supervisor>,
@@ -87,7 +92,15 @@ async fn handle_connection(pipe: NamedPipeServer, api: Arc<Api>) {
     });
     let mut lines = BufReader::new(read).lines();
 
-    if handshake(&mut lines, &outbox).await {
+    let accepted = match handshake(&mut lines, &outbox).await {
+        Handshake::Accepted => true,
+        Handshake::OtherVersion => {
+            shutdown_from_other_version(&mut lines, &outbox, &api).await;
+            false
+        }
+        Handshake::Refused => false,
+    };
+    if accepted {
         let mut forwarder: Option<JoinHandle<()>> = None;
         while let Ok(Some(line)) = lines.next_line().await {
             if line.trim().is_empty() {
@@ -132,16 +145,19 @@ async fn handle_connection(pipe: NamedPipeServer, api: Arc<Api>) {
     let _ = writer.await;
 }
 
-/// The first line must be a `hello` with our protocol version. Returns false
-/// when the connection must close.
-async fn handshake(
-    lines: &mut tokio::io::Lines<BufReader<tokio::io::ReadHalf<NamedPipeServer>>>,
-    outbox: &mpsc::Sender<String>,
-) -> bool {
+enum Handshake {
+    Accepted,
+    /// A `hello` of another protocol version: answered `protocol_mismatch`.
+    OtherVersion,
+    Refused,
+}
+
+/// The first line must be a `hello` with our protocol version.
+async fn handshake(lines: &mut PipeLines, outbox: &mpsc::Sender<String>) -> Handshake {
     let Ok(Some(line)) = lines.next_line().await else {
-        return false;
+        return Handshake::Refused;
     };
-    let response = match Request::parse(&line) {
+    let (response, outcome) = match Request::parse(&line) {
         Ok(Request {
             id,
             call: Call::Hello(hello),
@@ -150,25 +166,55 @@ async fn handshake(
             let _ = outbox
                 .send(Response::ok(id, hello_result()).to_line())
                 .await;
-            return true;
+            return Handshake::Accepted;
         }
         Ok(Request {
             id,
             call: Call::Hello(hello),
-        }) => Response::error(
-            Some(id),
-            ErrorBody::new(ErrorCode::ProtocolMismatch)
-                .with("expected", PROTOCOL_VERSION)
-                .with("got", hello.protocol),
+        }) => {
+            tracing::info!(client = %hello.client, version = %hello.version, protocol = hello.protocol, "client of another protocol version");
+            let response = Response::error(
+                Some(id),
+                ErrorBody::new(ErrorCode::ProtocolMismatch)
+                    .with("expected", PROTOCOL_VERSION)
+                    .with("got", hello.protocol),
+            );
+            (response, Handshake::OtherVersion)
+        }
+        Ok(request) => (
+            Response::error(
+                Some(request.id),
+                ErrorBody::new(ErrorCode::ProtocolMismatch).with("expected_method", "hello"),
+            ),
+            Handshake::Refused,
         ),
-        Ok(request) => Response::error(
-            Some(request.id),
-            ErrorBody::new(ErrorCode::ProtocolMismatch).with("expected_method", "hello"),
-        ),
-        Err(BadRequest { id, error }) => Response::error(id, error),
+        Err(BadRequest { id, error }) => (Response::error(id, error), Handshake::Refused),
     };
     let _ = outbox.send(response.to_line()).await;
-    false
+    outcome
+}
+
+/// An older or newer `ochre agent stop`, or the window's *Restart the agent*:
+/// after `protocol_mismatch`, one more line is read and only `agent.shutdown`
+/// is taken, whose shape every version keeps.
+async fn shutdown_from_other_version(
+    lines: &mut PipeLines,
+    outbox: &mpsc::Sender<String>,
+    api: &Api,
+) {
+    let Ok(Ok(Some(line))) = tokio::time::timeout(OTHER_VERSION_WAIT, lines.next_line()).await
+    else {
+        return;
+    };
+    if let Ok(Request {
+        id,
+        call: Call::AgentShutdown,
+    }) = Request::parse(&line)
+    {
+        tracing::info!("stopped by a client of another protocol version");
+        let _ = outbox.send(Response::ok(id, Empty {}).to_line()).await;
+        api.shutdown.notify_one();
+    }
 }
 
 fn hello_result() -> HelloResult {

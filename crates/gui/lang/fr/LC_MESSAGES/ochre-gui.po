@@ -119,8 +119,17 @@ msgstr "en échec"
 msgid "stopped"
 msgstr "arrêté"
 
-msgid "The agent speaks another protocol version. Update Ochre and the agent together."
-msgstr "L'agent utilise une autre version du protocole. Mettez à jour Ochre et l'agent ensemble."
+msgid "Another version of the agent is running."
+msgstr "Une autre version de l'agent est en marche."
+
+msgid "An agent from an older Ochre is running. Stop it with the ochre.exe of its version: ochre agent stop"
+msgstr "Un agent d'une ancienne version d'Ochre est en marche. Arrêtez-le avec l'ochre.exe de sa version : ochre agent stop"
+
+msgid "Restart the agent"
+msgstr "Redémarrer l'agent"
+
+msgid "The agent did not stop: {}"
+msgstr "L'agent ne s'est pas arrêté : {}"
 
 msgid "The agent does not know the request {}."
 msgstr "L'agent ne connaît pas la requête {}."

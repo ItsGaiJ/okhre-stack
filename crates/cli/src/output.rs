@@ -82,16 +82,30 @@ pub fn data_folder(tool: Tool, slot: &str) -> Option<(String, String)> {
     }
 }
 
+/// An agent from before protocol 9 answers this version with
+/// `protocol_mismatch` and takes no request from it.
+pub fn older_agent(protocol: u32) -> String {
+    format!(
+        "the running agent is from an older version of Ochre (protocol {protocol}), which this ochre.exe cannot stop; stop it with the ochre.exe of that version (`ochre agent stop`), then start this one with `ochre agent start`"
+    )
+}
+
 /// The one place an agent error code becomes a sentence.
 pub fn describe(error: &ErrorBody) -> String {
     let param = |key: &str| param_text(&error.params, key);
     let has = |key: &str| error.params.contains_key(key);
     let tool = || tool_label(&param("tool")).to_owned();
     match error.code {
-        ErrorCode::ProtocolMismatch => {
-            "the agent speaks another protocol version; update ochre and the agent together"
-                .to_owned()
-        }
+        ErrorCode::ProtocolMismatch => match error.params.get("expected").and_then(Value::as_u64) {
+            Some(protocol) if protocol < u64::from(ochre_proto::FIRST_STOPPABLE_PROTOCOL) => {
+                older_agent(u32::try_from(protocol).unwrap_or_default())
+            }
+            Some(protocol) => format!(
+                "the running agent is another version of Ochre (protocol {protocol}, this ochre.exe speaks {}); `ochre agent stop` stops it, then `ochre agent start` starts this one",
+                ochre_proto::PROTOCOL_VERSION
+            ),
+            None => "the agent wants a hello first".to_owned(),
+        },
         ErrorCode::UnknownMethod => {
             format!("the agent does not know the method '{}'", param("method"))
         }

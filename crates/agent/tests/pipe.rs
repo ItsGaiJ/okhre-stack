@@ -56,6 +56,8 @@ async fn handshake_comes_first() {
         }))
         .await;
     assert_eq!(error_code(&outcome), ErrorCode::ProtocolMismatch);
+    // Only agent.shutdown is taken after a mismatch.
+    client.send_line(r#"{"id":2,"method":"status.list"}"#).await;
     assert!(client.read().await.is_none(), "connection should close");
 }
 

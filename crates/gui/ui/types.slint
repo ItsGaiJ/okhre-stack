@@ -4,7 +4,7 @@ export enum Tone { ok, busy, warn, bad, off }
 
 export enum SvcState { stopped, starting, running, backoff, stopping, failed }
 
-export enum Conn { connecting, connected, disconnected, starting-agent }
+export enum Conn { connecting, connected, disconnected, starting-agent, other-version, older-agent }
 
 export struct Member {
     name: string,

@@ -26,6 +26,10 @@ pub enum Connection {
     Connected,
     Disconnected,
     StartingAgent,
+    /// The agent answered with another protocol version; the window can stop it.
+    OtherVersion,
+    /// An agent from before protocol 9, which takes no request from this version.
+    OlderAgent,
 }
 
 /// An error code with the parameters its sentence needs, and for a status
@@ -146,6 +150,8 @@ impl Ui {
                 Connection::Connected => ui::Conn::Connected,
                 Connection::Disconnected => ui::Conn::Disconnected,
                 Connection::StartingAgent => ui::Conn::StartingAgent,
+                Connection::OtherVersion => ui::Conn::OtherVersion,
+                Connection::OlderAgent => ui::Conn::OlderAgent,
             });
             window.set_agent_version(agent_version.into());
         });

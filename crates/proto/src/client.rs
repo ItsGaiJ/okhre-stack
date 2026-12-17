@@ -15,7 +15,8 @@ use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::{
-    Call, ErrorBody, Event, Hello, HelloResult, Outcome, Request, RequestId, ServerMessage,
+    Call, ErrorBody, ErrorCode, Event, Hello, HelloResult, Outcome, Request, RequestId,
+    ServerMessage,
 };
 
 const ERROR_FILE_NOT_FOUND: i32 = 2;
@@ -37,6 +38,19 @@ pub enum ClientError {
     Connection(String),
 }
 
+/// Why [`stop_agent`] did not stop the agent.
+#[derive(Debug, Clone, thiserror::Error)]
+pub enum StopError {
+    #[error(transparent)]
+    Client(#[from] ClientError),
+    /// An agent from before protocol 9 closes the connection after
+    /// `protocol_mismatch`; only an `ochre.exe` of its own version stops it.
+    #[error("the agent speaks protocol {0} and takes no request from this version")]
+    TooOld(u32),
+    #[error("the agent did not exit within {} s", .0.as_secs())]
+    Timeout(Duration),
+}
+
 type Waiters = Mutex<HashMap<RequestId, oneshot::Sender<Outcome>>>;
 
 /// Sends calls. Cheap to clone; every clone shares the connection.
@@ -52,11 +66,30 @@ pub struct Client {
     events: mpsc::UnboundedReceiver<Event>,
     hello: HelloResult,
     server_pid: Option<u32>,
+    reader: tokio::task::AbortHandle,
 }
 
 impl Client {
     /// Opens the pipe and does the `hello` handshake.
     pub async fn connect(pipe_name: &str, hello: Hello) -> Result<Client, ClientError> {
+        Client::open(pipe_name, hello)
+            .await
+            .and_then(|(client, other)| match other {
+                None => Ok(client),
+                Some(error) => {
+                    // The other agent waits for one more line; closing our end ends that.
+                    client.reader.abort();
+                    Err(ClientError::Agent(error))
+                }
+            })
+    }
+
+    /// Like `connect`, but an agent of another protocol version is kept with
+    /// its `protocol_mismatch` answer, for `agent.shutdown`.
+    async fn open(
+        pipe_name: &str,
+        hello: Hello,
+    ) -> Result<(Client, Option<ErrorBody>), ClientError> {
         let started = tokio::time::Instant::now();
         let pipe = loop {
             match ClientOptions::new().open(pipe_name) {
@@ -80,21 +113,49 @@ impl Client {
         let (read, write) = tokio::io::split(pipe);
         let waiters = Arc::new(Waiters::default());
         let (events_tx, events) = mpsc::unbounded_channel();
-        tokio::spawn(read_loop(read, Arc::clone(&waiters), events_tx));
+        let reader = tokio::spawn(read_loop(read, Arc::clone(&waiters), events_tx));
         let caller = Caller {
             write: Arc::new(tokio::sync::Mutex::new(write)),
             waiters,
             next_id: Arc::new(AtomicU64::new(0)),
         };
-        let value = caller.call(Call::Hello(hello)).await?;
-        let hello = serde_json::from_value(value)
-            .map_err(|err| ClientError::Connection(format!("unexpected hello answer: {err}")))?;
-        Ok(Client {
+        let (hello, other) = match caller.call(Call::Hello(hello)).await {
+            Ok(value) => match serde_json::from_value(value) {
+                Ok(hello) => (hello, None),
+                Err(err) => {
+                    reader.abort();
+                    return Err(ClientError::Connection(format!(
+                        "unexpected hello answer: {err}"
+                    )));
+                }
+            },
+            Err(ClientError::Agent(error)) if error.code == ErrorCode::ProtocolMismatch => {
+                let protocol = error
+                    .params
+                    .get("expected")
+                    .and_then(Value::as_u64)
+                    .and_then(|protocol| u32::try_from(protocol).ok())
+                    .unwrap_or_default();
+                let hello = HelloResult {
+                    protocol,
+                    agent_version: String::new(),
+                };
+                (hello, Some(error))
+            }
+            Err(err) => {
+                // The agent may keep its end open; dropping both halves closes ours.
+                reader.abort();
+                return Err(err);
+            }
+        };
+        let client = Client {
             caller,
             events,
             hello,
             server_pid,
-        })
+            reader: reader.abort_handle(),
+        };
+        Ok((client, other))
     }
 
     pub fn hello(&self) -> &HelloResult {
@@ -158,6 +219,48 @@ impl Caller {
                 "the agent closed the connection".to_owned(),
             )),
         }
+    }
+}
+
+/// Stops the agent on `pipe_name`, whatever protocol version it speaks, and
+/// waits up to `timeout` for its process to exit: the pipe closes slightly
+/// before the process ends and releases its job object, and an agent started
+/// in between would fail.
+pub async fn stop_agent(pipe_name: &str, hello: Hello, timeout: Duration) -> Result<(), StopError> {
+    let deadline = tokio::time::Instant::now() + timeout;
+    let (mut client, other) = Client::open(pipe_name, hello).await?;
+    // Opened before the shutdown so the ID cannot be reused meanwhile.
+    let watch = client.server_pid.and_then(|pid| {
+        ochre_platform::launch::ProcessWatch::open(pid)
+            .ok()
+            .flatten()
+    });
+    match client.call(Call::AgentShutdown).await {
+        Ok(_) => {}
+        Err(ClientError::Connection(_)) if other.is_some() => {
+            return Err(StopError::TooOld(client.hello.protocol));
+        }
+        Err(err) => return Err(err.into()),
+    }
+    let closed = tokio::time::timeout_at(deadline, client.closed())
+        .await
+        .is_ok();
+    // Without a watch, the closed pipe is all there is to wait for.
+    let exited = closed
+        && match watch {
+            Some(watch) => {
+                let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+                tokio::task::spawn_blocking(move || watch.wait(left))
+                    .await
+                    .map_err(|err| ClientError::Connection(err.to_string()))?
+                    .map_err(|err| ClientError::Connection(err.to_string()))?
+            }
+            None => true,
+        };
+    if exited {
+        Ok(())
+    } else {
+        Err(StopError::Timeout(timeout))
     }
 }
 

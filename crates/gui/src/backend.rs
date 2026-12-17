@@ -10,15 +10,16 @@ use std::time::{Duration, SystemTime};
 
 use ochre_core::connection;
 use ochre_core::layout::{Layout, agent_root};
-use ochre_proto::client::{Caller, Client, ClientError};
+use ochre_proto::client::{Caller, Client, ClientError, StopError, stop_agent};
 use ochre_proto::{
-    Available, Call, Databases, DbName, DbSlot, ErrorBody, ErrorCode, Event, Hello, HostsStatus,
-    InitResult, LogLines, LogsTail, NginxSelected, NginxUse, PROTOCOL_VERSION, PhpSetDefault,
-    PhpSetPool, PhpXdebug, PoolSettings, ProcessRecord, ProjectApprove, ProjectId, ProjectInfo,
-    ProjectInit, ProjectRecord, ProjectUpdate, Rescanned, RestartPolicy, ScheduleRecord,
-    ScheduleRun, ServiceSetRun, ServiceStatus, ShimInfo, ShimSet, SlotInstall, SlotInstalled,
-    SlotList, SlotParams, SlotRemoved, SlotRolledBack, SlotUpdated, Subscribe, Suggestion, Target,
-    TlsStatus, Tool, ToolParams, Topic, Warning, WarningCode, XdebugSet,
+    Available, Call, Databases, DbName, DbSlot, ErrorBody, ErrorCode, Event,
+    FIRST_STOPPABLE_PROTOCOL, Hello, HostsStatus, InitResult, LogLines, LogsTail, NginxSelected,
+    NginxUse, PROTOCOL_VERSION, PhpSetDefault, PhpSetPool, PhpXdebug, PoolSettings, ProcessRecord,
+    ProjectApprove, ProjectId, ProjectInfo, ProjectInit, ProjectRecord, ProjectUpdate, Rescanned,
+    RestartPolicy, ScheduleRecord, ScheduleRun, ServiceSetRun, ServiceStatus, ShimInfo, ShimSet,
+    SlotInstall, SlotInstalled, SlotList, SlotParams, SlotRemoved, SlotRolledBack, SlotUpdated,
+    Subscribe, Suggestion, Target, TlsStatus, Tool, ToolParams, Topic, Warning, WarningCode,
+    XdebugSet,
 };
 use serde_json::{Map, Value};
 use tokio::sync::mpsc;
@@ -33,6 +34,7 @@ const AGENT_EXE: &str = "ochre-agent.exe";
 const HELPER_EXE: &str = "ochre-helper.exe";
 const RETRY: Duration = Duration::from_secs(2);
 const START_TIMEOUT: Duration = Duration::from_secs(30);
+const STOP_TIMEOUT: Duration = Duration::from_secs(60);
 /// The Versions page's order.
 const TOOLS: [Tool; 7] = [
     Tool::Php,
@@ -314,6 +316,7 @@ impl Backend {
                 Some(client) => Ok(client),
                 None => connect().await,
             };
+            let mut other_version = None;
             match attempt {
                 Ok(client) => {
                     if !self.session(client, &mut commands).await {
@@ -321,6 +324,9 @@ impl Backend {
                     }
                 }
                 Err(ClientError::NotRunning) => {}
+                Err(ClientError::Agent(body)) if body.code == ErrorCode::ProtocolMismatch => {
+                    other_version = Some(agent_protocol(&body));
+                }
                 Err(err) => tracing::warn!("cannot connect to the agent: {err}"),
             }
             self.state.clear();
@@ -331,7 +337,12 @@ impl Backend {
             self.push_services();
             self.push_agent_view();
             self.ui.task(None);
-            self.ui.connection(Connection::Disconnected, String::new());
+            let connection = match other_version {
+                None => Connection::Disconnected,
+                Some(protocol) if protocol < FIRST_STOPPABLE_PROTOCOL => Connection::OlderAgent,
+                Some(_) => Connection::OtherVersion,
+            };
+            self.ui.connection(connection, String::new());
 
             let retry = tokio::time::sleep(RETRY);
             tokio::pin!(retry);
@@ -340,8 +351,12 @@ impl Backend {
                     _ = &mut retry => break,
                     command = commands.recv() => match command {
                         None => return,
+                        // The banner's button: Restart the agent for another version.
                         Some(UiCommand::StartAgent) => {
-                            started = self.start_agent().await;
+                            started = match other_version {
+                                None => self.start_agent().await,
+                                Some(_) => self.restart_agent().await,
+                            };
                             break;
                         }
                         Some(UiCommand::SelectLog(name)) => self.select_log(&name, None).await,
@@ -1822,6 +1837,27 @@ impl Backend {
     }
 
     /// Launches the agent like `ochre agent start` and waits until it answers.
+    /// Stops an agent of another version, then starts this one's.
+    async fn restart_agent(&mut self) -> Option<Client> {
+        self.ui.connection(Connection::StartingAgent, String::new());
+        let stopped = match agent_pipe() {
+            Ok(pipe) => stop_agent(&pipe, hello(), STOP_TIMEOUT).await,
+            Err(err) => Err(err.into()),
+        };
+        match stopped {
+            Ok(()) => self.start_agent().await,
+            Err(StopError::Client(err)) => {
+                self.ui.notice(notice(&err));
+                None
+            }
+            Err(err) => {
+                self.ui
+                    .notice(NoticeView::new("agent_stop_failed", &err.to_string(), ""));
+                None
+            }
+        }
+    }
+
     async fn start_agent(&mut self) -> Option<Client> {
         self.ui.connection(Connection::StartingAgent, String::new());
         let failed = |detail: String| NoticeView::new("agent_start_failed", &detail, "");
@@ -2033,17 +2069,30 @@ fn run_helper(root: &str, clear: bool) -> Option<NoticeView> {
 }
 
 async fn connect() -> Result<Client, ClientError> {
+    Client::connect(&agent_pipe()?, hello()).await
+}
+
+fn agent_pipe() -> Result<String, ClientError> {
     let sid = ochre_platform::pipe::current_user_sid()
         .map_err(|err| ClientError::Connection(err.to_string()))?;
-    Client::connect(
-        &ochre_proto::pipe_name(&sid),
-        Hello {
-            protocol: PROTOCOL_VERSION,
-            client: "gui".to_owned(),
-            version: env!("CARGO_PKG_VERSION").to_owned(),
-        },
-    )
-    .await
+    Ok(ochre_proto::pipe_name(&sid))
+}
+
+fn hello() -> Hello {
+    Hello {
+        protocol: PROTOCOL_VERSION,
+        client: "gui".to_owned(),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+    }
+}
+
+/// The agent's protocol from its `protocol_mismatch` answer; 0 when absent.
+fn agent_protocol(body: &ErrorBody) -> u32 {
+    body.params
+        .get("expected")
+        .and_then(Value::as_u64)
+        .and_then(|protocol| u32::try_from(protocol).ok())
+        .unwrap_or_default()
 }
 
 fn rescanned_result(value: Value) -> Option<NoticeView> {

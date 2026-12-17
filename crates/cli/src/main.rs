@@ -19,7 +19,6 @@ use std::time::{Duration, SystemTime};
 
 use clap::{Parser, Subcommand};
 use ochre_core::layout::{Layout, agent_root, root_path_is_plain};
-use ochre_platform::launch::ProcessWatch;
 use ochre_proto::{
     Call, CheckResult, DEFAULT_TAIL_LINES, DoctorCheck, Event, LogLines, LogsTail, Restarted,
     ServiceStatus, Started, Stopped, Subscribe, Target, Topic,
@@ -27,7 +26,7 @@ use ochre_proto::{
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use ochre_proto::client::ClientError;
+use ochre_proto::client::{ClientError, StopError, stop_agent};
 
 const AGENT_EXE: &str = "ochre-agent.exe";
 const GUI_EXE: &str = "ochre-gui.exe";
@@ -579,36 +578,13 @@ async fn agent_start(root: Option<PathBuf>) -> Result<ExitCode, Failure> {
 }
 
 async fn agent_stop() -> Result<ExitCode, Failure> {
-    let mut client = client::connect().await?;
-    // The pipe closes slightly before the process ends and releases its job
-    // object; an `agent start` in between would fail. Opened before the
-    // shutdown so the ID cannot be reused meanwhile.
-    // Without a watch, the closed pipe is all there is to wait for.
-    let watch = client
-        .server_pid()
-        .and_then(|pid| ProcessWatch::open(pid).ok().flatten());
-    let deadline = tokio::time::Instant::now() + STOP_TIMEOUT;
-    client.call(Call::AgentShutdown).await?;
-    let closed = tokio::time::timeout_at(deadline, client.closed())
-        .await
-        .is_ok();
-    let exited = closed
-        && match watch {
-            Some(watch) => {
-                let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-                tokio::task::spawn_blocking(move || watch.wait(left))
-                    .await
-                    .map_err(|err| Failure::Local(err.to_string()))?
-                    .map_err(|err| Failure::Local(err.to_string()))?
-            }
-            None => true,
-        };
-    if !exited {
-        return Err(Failure::Local(format!(
-            "the agent did not exit within {} s",
-            STOP_TIMEOUT.as_secs()
-        )));
+    match stop_agent(&client::pipe()?, client::hello(), STOP_TIMEOUT).await {
+        Ok(()) => {
+            println!("Agent stopped.");
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(StopError::Client(err)) => Err(err.into()),
+        Err(StopError::TooOld(protocol)) => Err(Failure::Local(output::older_agent(protocol))),
+        Err(err @ StopError::Timeout(_)) => Err(Failure::Local(err.to_string())),
     }
-    println!("Agent stopped.");
-    Ok(ExitCode::SUCCESS)
 }
