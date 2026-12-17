@@ -18,7 +18,7 @@ use std::process::ExitCode;
 use std::time::{Duration, SystemTime};
 
 use clap::{Parser, Subcommand};
-use ochre_core::layout::{Layout, agent_root};
+use ochre_core::layout::{Layout, agent_root, root_path_is_plain};
 use ochre_platform::launch::ProcessWatch;
 use ochre_proto::{
     Call, CheckResult, DEFAULT_TAIL_LINES, DoctorCheck, Event, LogLines, LogsTail, Restarted,
@@ -532,9 +532,17 @@ async fn agent_start(root: Option<PathBuf>) -> Result<ExitCode, Failure> {
     }
     let exe = agent_exe()?;
     let agent_dir = exe.parent().unwrap_or(&exe).to_path_buf();
-    let startup_error = agent_root(root.clone(), &agent_dir)
-        .ok()
-        .map(|root| Layout::new(root).startup_error_file());
+    let agent_root = agent_root(root.clone(), &agent_dir).ok();
+    if let Some(path) = agent_root
+        .as_deref()
+        .filter(|path| !root_path_is_plain(path))
+    {
+        return Err(Failure::Agent(
+            ochre_proto::ErrorBody::new(ochre_proto::ErrorCode::RootPathNotAscii)
+                .with("path", path.display().to_string()),
+        ));
+    }
+    let startup_error = agent_root.map(|root| Layout::new(root).startup_error_file());
     let launched = SystemTime::now();
     let mut child = ochre_platform::launch::spawn_detached(&exe, &agent_args(root, false))
         .map_err(|err| Failure::Local(format!("cannot start {}: {err}", exe.display())))?;

@@ -1539,6 +1539,9 @@ pub enum ErrorCode {
     CommandsChanged,
     /// `path`: the file is there; `force` replaces it.
     FileExists,
+    /// `path`: the root has a character other than letters A-Z, digits,
+    /// spaces and punctuation; the agent does not start there.
+    RootPathNotAscii,
     InternalError,
     /// A code from a newer agent.
     #[serde(other)]
@@ -2012,6 +2015,7 @@ mod tests {
             (ErrorCode::ScheduleRunning, "schedule_running"),
             (ErrorCode::CommandsChanged, "commands_changed"),
             (ErrorCode::FileExists, "file_exists"),
+            (ErrorCode::RootPathNotAscii, "root_path_not_ascii"),
             (ErrorCode::InternalError, "internal_error"),
         ];
         for (code, name) in codes {

@@ -31,6 +31,8 @@ pub enum AgentError {
     VcRuntimeMissing { path: String },
     #[error("agent_already_running")]
     AgentAlreadyRunning,
+    #[error("root_path_not_ascii: {path}")]
+    RootPathNotAscii { path: String },
     #[error("config_invalid: {file}: {problem}")]
     ConfigInvalid { file: String, problem: ConfigError },
     #[error("invalid_params: {input} is not a version")]
@@ -146,6 +148,9 @@ impl AgentError {
                 ErrorBody::new(ErrorCode::VcRuntimeMissing).with("path", path.as_str())
             }
             AgentError::AgentAlreadyRunning => ErrorBody::new(ErrorCode::AgentAlreadyRunning),
+            AgentError::RootPathNotAscii { path } => {
+                ErrorBody::new(ErrorCode::RootPathNotAscii).with("path", path.as_str())
+            }
             AgentError::ConfigInvalid { file, problem } => config_body(file, problem),
             AgentError::Project { file, error } => match error {
                 ProjectError::Config(problem) => config_body(file, problem),

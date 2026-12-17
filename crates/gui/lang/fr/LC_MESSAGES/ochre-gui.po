@@ -143,6 +143,9 @@ msgstr "nginx a refusé la nouvelle configuration ; celle en service n'a pas cha
 msgid "{} cannot start: the Visual C++ runtime is missing."
 msgstr "{} ne peut pas démarrer : le runtime Visual C++ est absent."
 
+msgid "Ochre cannot run in {}: choose a folder whose path has only letters A–Z, digits, spaces and punctuation, such as C:\\Ochre."
+msgstr "Ochre ne peut pas fonctionner dans {} : choisissez un dossier dont le chemin n'a que des lettres A–Z, des chiffres, des espaces et de la ponctuation, comme C:\\Ochre."
+
 msgid "{} does not exist."
 msgstr "{} n'existe pas."
 

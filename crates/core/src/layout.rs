@@ -23,6 +23,14 @@ pub fn agent_root(explicit: Option<PathBuf>, agent_dir: &Path) -> std::io::Resul
     std::path::absolute(root)
 }
 
+/// Whether Ochre can run in `root`: letters A-Z, digits, spaces and
+/// punctuation only. MySQL and PHP read their option files in the Windows
+/// code page and nginx its arguments, so any other character breaks them.
+pub fn root_path_is_plain(root: &Path) -> bool {
+    root.to_str()
+        .is_some_and(|text| text.bytes().all(|b| (0x20..=0x7e).contains(&b)))
+}
+
 impl Layout {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Layout { root: root.into() }
@@ -324,6 +332,29 @@ mod tests {
 
     fn slot() -> Slot {
         Slot { major: 8, minor: 4 }
+    }
+
+    #[test]
+    fn a_root_with_spaces_and_punctuation_is_plain() {
+        for root in [
+            r"C:\Ochre",
+            r"D:\ochre dev",
+            r"E:\My Tools (x64)\ochre-stack_2",
+        ] {
+            assert!(root_path_is_plain(Path::new(root)), "{root}");
+        }
+    }
+
+    #[test]
+    fn a_root_with_an_accent_or_other_script_is_refused() {
+        for root in [
+            r"C:\Ochre été",
+            r"C:\Users\Zoë\ochre",
+            r"D:\開発\ochre",
+            "C:\\a\tb",
+        ] {
+            assert!(!root_path_is_plain(Path::new(root)), "{root}");
+        }
     }
 
     #[test]

@@ -2210,6 +2210,7 @@ pub fn agent_notice(body: &ErrorBody) -> NoticeView {
             (param("tool"), String::new())
         }
         ErrorCode::VcRuntimeMissing | ErrorCode::BinaryNotFound => (param("path"), String::new()),
+        ErrorCode::RootPathNotAscii => (param("path"), String::new()),
         ErrorCode::ProtocolMismatch | ErrorCode::AgentAlreadyRunning => {
             (String::new(), String::new())
         }

@@ -325,6 +325,9 @@ export global Texts {
         if notice.code == "vc_runtime_missing" {
             return @tr("{} cannot start: the Visual C++ runtime is missing.", notice.first);
         }
+        if notice.code == "root_path_not_ascii" {
+            return @tr("Ochre cannot run in {}: choose a folder whose path has only letters A–Z, digits, spaces and punctuation, such as C:\\Ochre.", notice.first);
+        }
         if notice.code == "binary_not_found" {
             return @tr("{} does not exist.", notice.first);
         }

@@ -32,7 +32,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, anyhow};
 use clap::Parser;
-use ochre_core::layout::{Layout, agent_root};
+use ochre_core::layout::{Layout, agent_root, root_path_is_plain};
 use ochre_platform::pipe::{PipeAcl, current_user_sid};
 use ochre_platform::{Native, Platform};
 use tokio::sync::Notify;
@@ -40,7 +40,7 @@ use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
-use crate::error::error_body;
+use crate::error::{AgentError, error_body};
 use crate::installer::{Installer, SlotStore};
 use crate::process::{Containment, Spawner};
 use crate::projects::Projects;
@@ -107,6 +107,12 @@ fn main() -> ExitCode {
 
 async fn run(layout: Layout) -> anyhow::Result<()> {
     tracing::info!(version = env!("CARGO_PKG_VERSION"), root = %layout.root().display(), "agent starting");
+    if !root_path_is_plain(layout.root()) {
+        return Err(AgentError::RootPathNotAscii {
+            path: layout.root().display().to_string(),
+        }
+        .into());
+    }
     if let Some(test) = ochre_proto::test_name() {
         tracing::info!(%test, "test agent: its pipe and job object carry this name");
     }

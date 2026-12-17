@@ -340,6 +340,10 @@ pub fn describe(error: &ErrorBody) -> String {
             param("project")
         ),
         ErrorCode::FileExists => format!("{} is already there; --force replaces it", param("path")),
+        ErrorCode::RootPathNotAscii => format!(
+            "Ochre cannot run in {}: choose a folder whose path has only letters A-Z, digits, spaces and punctuation, such as C:\\Ochre",
+            param("path")
+        ),
         ErrorCode::ScheduleRunning => format!(
             "schedule {} of {} is still running from its last start",
             schedule_number(&param("index")),
