@@ -115,17 +115,17 @@ impl Layout {
         self.root.join("etc").join("mysql").join(slot.to_string())
     }
 
-    /// The user's, written once; mysqld starts with `--defaults-file` on it.
+    /// The user's, written once; included first by `conf.d/00-ochre.cnf`.
     pub fn mysql_ini(&self, slot: Slot) -> PathBuf {
         self.mysql_etc_dir(slot).join("my.ini")
     }
 
-    /// Read last by `my.ini`.
     pub fn mysql_conf_d(&self, slot: Slot) -> PathBuf {
         self.mysql_etc_dir(slot).join("conf.d")
     }
 
-    /// Generated: port, address and folders.
+    /// Generated: port, address and folders; mysqld starts with
+    /// `--defaults-file` on it.
     pub fn mysql_ochre_cnf(&self, slot: Slot) -> PathBuf {
         self.mysql_conf_d(slot).join("00-ochre.cnf")
     }
@@ -157,12 +157,12 @@ impl Layout {
         self.root.join("etc").join("redis").join(slot.to_string())
     }
 
-    /// The user's, written once; redis-server starts on it.
+    /// The user's, written once; included first by `00-ochre.conf`.
     pub fn redis_conf(&self, slot: Slot) -> PathBuf {
         self.redis_etc_dir(slot).join("redis.conf")
     }
 
-    /// Generated: port, address and data folder; included last by `redis.conf`.
+    /// Generated: port, address and data folder; redis-server starts on it.
     pub fn redis_ochre_conf(&self, slot: Slot) -> PathBuf {
         self.redis_etc_dir(slot).join("00-ochre.conf")
     }

@@ -105,7 +105,7 @@ pub fn service_spec(
         Tool::Mysql => {
             let port = settings.port?;
             let slot = key.slot;
-            let defaults = format!("--defaults-file={}", layout.mysql_ini(slot).display());
+            let defaults = format!("--defaults-file={}", layout.mysql_ochre_cnf(slot).display());
             let staging = layout.mysql_data_beside(slot, "partial");
             Some(ServiceSpec {
                 exe: dir.join("bin").join("mysqld.exe"),
@@ -141,7 +141,7 @@ pub fn service_spec(
             let port = settings.port?;
             Some(ServiceSpec {
                 exe: dir.join("redis-server.exe"),
-                args: vec![cygwin_path(&layout.redis_conf(key.slot))],
+                args: vec![cygwin_path(&layout.redis_ochre_conf(key.slot))],
                 env: Vec::new(),
                 cwd: dir.to_path_buf(),
                 port,
@@ -209,44 +209,39 @@ pub fn service_spec(
     }
 }
 
-/// `etc/mysql/<slot>/my.ini`, written once and the user's from then on. It
-/// reads `conf.d/` last, so Ochre's values win for the keys they set.
-pub fn mysql_my_ini(layout: &Layout, slot: Slot) -> String {
+/// `etc/mysql/<slot>/my.ini`, written once and the user's from then on.
+/// `conf.d/00-ochre.cnf` includes it first, so Ochre's values win for the
+/// keys they set. It names no path of the root, which can then be moved.
+pub fn mysql_my_ini(slot: Slot) -> String {
     format!(
         "# MySQL {slot}. This file is yours: Ochre wrote it once and never changes it.
 # Ochre's own settings (port, address, folders) are in conf.d/00-ochre.cnf,
-# read last, so they win over the same keys here.
+# which reads this file first, so they win over the same keys here.
 
 [mysqld]
 # max_connections = 151
 # innodb_buffer_pool_size = 128M
-
-!includedir {}
-",
-        forward_slashes(&layout.mysql_conf_d(slot))
+"
     )
 }
 
 /// `etc/redis/<slot>/redis.conf`, written once and the user's from then on.
-/// Its last line includes Ochre's file, so Ochre's values win.
-pub fn redis_user_conf(layout: &Layout, slot: Slot) -> String {
+/// `00-ochre.conf` includes it first, so Ochre's values win.
+pub fn redis_user_conf(slot: Slot) -> String {
     format!(
         "# Redis {slot}. This file is yours: Ochre wrote it once and never changes it.
 # Ochre's own settings (port, address, data folder) are in 00-ochre.conf,
-# included by the last line below, so they win over the same keys here.
+# which includes this file first, so they win over the same keys here.
 # Paths are Cygwin paths: /cygdrive/d/folder for D:\\folder.
 
 # maxmemory 256mb
 # maxmemory-policy allkeys-lru
-
-# Keep this line last.
-include \"{}\"
-",
-        cygwin_path(&layout.redis_ochre_conf(slot))
+"
     )
 }
 
-/// `etc/redis/<slot>/00-ochre.conf`, written before every start: the port,
+/// `etc/redis/<slot>/00-ochre.conf`, written before every start and the
+/// file redis-server runs on: the user's `redis.conf`, then the port,
 /// 127.0.0.1 only, the data folder, and the log on stdout, which the agent
 /// keeps in the service's log.
 pub fn redis_ochre_conf(layout: &Layout, slot: Slot, port: u16) -> String {
@@ -256,6 +251,7 @@ pub fn redis_ochre_conf(layout: &Layout, slot: Slot, port: u16) -> String {
     });
     format!(
         "# Written by Ochre before every start: changes here are lost. Yours go in redis.conf.
+include \"{}\"
 port {port}
 bind 127.0.0.1
 protected-mode yes
@@ -263,6 +259,7 @@ dir \"{}\"
 logfile \"\"
 daemonize no
 ",
+        cygwin_path(&layout.redis_conf(slot)),
         cygwin_path(&data)
     )
 }
@@ -281,8 +278,9 @@ pub fn cygwin_path(path: &Path) -> String {
     }
 }
 
-/// `etc/mysql/<slot>/conf.d/00-ochre.cnf`, written before every start: the
-/// port, 127.0.0.1 only, no X Protocol, the active build and the folders.
+/// `etc/mysql/<slot>/conf.d/00-ochre.cnf`, written before every start and
+/// the file mysqld runs on: the user's `my.ini`, then the port, 127.0.0.1
+/// only, no X Protocol, the active build and the folders.
 pub fn mysql_ochre_cnf(layout: &Layout, slot: Slot, basedir: &Path, port: u16) -> String {
     let data = layout.data_dir(SlotKey {
         tool: Tool::Mysql,
@@ -290,6 +288,8 @@ pub fn mysql_ochre_cnf(layout: &Layout, slot: Slot, basedir: &Path, port: u16) -
     });
     format!(
         "# Written by Ochre before every start: changes here are lost. Yours go in my.ini.
+!include {}
+
 [mysqld]
 port = {port}
 bind-address = 127.0.0.1
@@ -298,6 +298,7 @@ basedir = \"{}\"
 datadir = \"{}\"
 log-error = \"{}\"
 ",
+        forward_slashes(&layout.mysql_ini(slot)),
         forward_slashes(basedir),
         forward_slashes(&data),
         forward_slashes(&layout.mysql_error_log(slot)),
@@ -738,7 +739,7 @@ port = 15379
         );
         assert_eq!(
             spec.args,
-            ["/cygdrive/d/ochre dev/etc/redis/8.12/redis.conf"]
+            ["/cygdrive/d/ochre dev/etc/redis/8.12/00-ochre.conf"]
         );
         assert_eq!(spec.health, Health::RedisPing);
         assert_eq!(spec.held_ports, [15379]);
@@ -758,11 +759,14 @@ port = 15379
         ] {
             assert!(ochre.lines().any(|l| l == line), "{line}");
         }
-        let user = redis_user_conf(&layout(), slot);
+        let settings: Vec<&str> = ochre.lines().filter(|l| !l.starts_with('#')).collect();
         assert_eq!(
-            user.lines().rfind(|l| !l.trim().is_empty()),
-            Some("include \"/cygdrive/d/ochre dev/etc/redis/8.12/00-ochre.conf\"")
+            settings.first(),
+            Some(&"include \"/cygdrive/d/ochre dev/etc/redis/8.12/redis.conf\"")
         );
+        let user = redis_user_conf(slot);
+        assert!(!user.lines().any(|l| l.starts_with("include")), "{user}");
+        assert!(!user.contains("/cygdrive/d/ochre"), "{user}");
     }
 
     #[test]
@@ -939,7 +943,7 @@ port = 15307
         );
         assert_eq!(
             spec.args,
-            [r"--defaults-file=D:\ochre dev\etc\mysql\8.4\my.ini"]
+            [r"--defaults-file=D:\ochre dev\etc\mysql\8.4\conf.d\00-ochre.cnf"]
         );
         assert_eq!(spec.port, 15306);
         assert_eq!(spec.held_ports, [15306]);
@@ -990,11 +994,16 @@ port = 15307
         ] {
             assert!(cnf.lines().any(|l| l == line), "{line} in {cnf}");
         }
-        let ini = mysql_my_ini(&layout(), slot);
-        assert!(
-            ini.trim_end()
-                .ends_with("!includedir D:/ochre dev/etc/mysql/8.4/conf.d")
+        // First, so Ochre's values come after the user's; MySQL takes the
+        // rest of the line, quotes included, as the path.
+        let settings: Vec<&str> = cnf.lines().filter(|l| !l.starts_with('#')).collect();
+        assert_eq!(
+            settings.first(),
+            Some(&"!include D:/ochre dev/etc/mysql/8.4/my.ini")
         );
+        let ini = mysql_my_ini(slot);
         assert!(ini.contains("[mysqld]"));
+        assert!(!ini.contains('!'), "{ini}");
+        assert!(!ini.contains("D:/"), "{ini}");
     }
 }

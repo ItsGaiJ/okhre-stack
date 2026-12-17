@@ -149,7 +149,7 @@ fn write_xdebug_ini(layout: &Layout, pool: &PhpPool) -> anyhow::Result<()> {
 pub fn write_mysql_files(layout: &Layout, slot: Slot, spec: &ServiceSpec) -> anyhow::Result<()> {
     let ini = layout.mysql_ini(slot);
     if !ini.exists() {
-        write_atomically(&ini, plan::mysql_my_ini(layout, slot).as_bytes())?;
+        write_atomically(&ini, plan::mysql_my_ini(slot).as_bytes())?;
         tracing::info!(path = %ini.display(), "created my.ini");
     }
     let basedir = spec
@@ -167,7 +167,7 @@ pub fn write_mysql_files(layout: &Layout, slot: Slot, spec: &ServiceSpec) -> any
 pub fn write_redis_files(layout: &Layout, slot: Slot, spec: &ServiceSpec) -> anyhow::Result<()> {
     let conf = layout.redis_conf(slot);
     if !conf.exists() {
-        write_atomically(&conf, plan::redis_user_conf(layout, slot).as_bytes())?;
+        write_atomically(&conf, plan::redis_user_conf(slot).as_bytes())?;
         tracing::info!(path = %conf.display(), "created redis.conf");
     }
     let ochre = plan::redis_ochre_conf(layout, slot, spec.port);
