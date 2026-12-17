@@ -193,6 +193,30 @@ impl Layout {
         self.project_log_dir(id).join(format!("{process}.log"))
     }
 
+    /// The services' temporary files: `temp/nginx/`, `temp/mysql/8.4/`,
+    /// `temp/php/8.4/`, so none go to the user's temp folder.
+    pub fn temp_dir(&self) -> PathBuf {
+        self.root.join("temp")
+    }
+
+    /// MySQL's `tmpdir`.
+    pub fn mysql_temp_dir(&self, slot: Slot) -> PathBuf {
+        self.temp_dir().join("mysql").join(slot.to_string())
+    }
+
+    /// PHP's `sys_temp_dir`; uploads and sessions go in folders inside it.
+    pub fn php_temp_dir(&self, slot: Slot) -> PathBuf {
+        self.temp_dir().join("php").join(slot.to_string())
+    }
+
+    pub fn php_upload_dir(&self, slot: Slot) -> PathBuf {
+        self.php_temp_dir(slot).join("uploads")
+    }
+
+    pub fn php_session_dir(&self, slot: Slot) -> PathBuf {
+        self.php_temp_dir(slot).join("sessions")
+    }
+
     /// Download cache, safe to delete.
     pub fn downloads_dir(&self) -> PathBuf {
         self.root.join("downloads")
@@ -316,6 +340,8 @@ impl Layout {
         for &slot in slots {
             dirs.push(self.php_conf_d(slot));
             dirs.push(self.root.join("logs").join(slot.php_group()));
+            dirs.push(self.php_upload_dir(slot));
+            dirs.push(self.php_session_dir(slot));
         }
         dirs
     }
@@ -355,6 +381,23 @@ mod tests {
         ] {
             assert!(!root_path_is_plain(Path::new(root)), "{root}");
         }
+    }
+
+    #[test]
+    fn temp_folders_sit_under_the_root() {
+        let layout = Layout::new(r"D:\ochre dev");
+        assert_eq!(
+            forward_slashes(&layout.mysql_temp_dir(slot())),
+            "D:/ochre dev/temp/mysql/8.4"
+        );
+        assert_eq!(
+            forward_slashes(&layout.php_upload_dir(slot())),
+            "D:/ochre dev/temp/php/8.4/uploads"
+        );
+        assert_eq!(
+            forward_slashes(&layout.php_session_dir(slot())),
+            "D:/ochre dev/temp/php/8.4/sessions"
+        );
     }
 
     #[test]
@@ -400,6 +443,8 @@ mod tests {
         assert!(dirs.contains(&"R/downloads".to_owned()));
         assert!(dirs.contains(&"R/logs/php84".to_owned()));
         assert!(dirs.contains(&"R/temp/nginx".to_owned()));
+        assert!(dirs.contains(&"R/temp/php/8.4/uploads".to_owned()));
+        assert!(dirs.contains(&"R/temp/php/8.4/sessions".to_owned()));
     }
 
     #[test]

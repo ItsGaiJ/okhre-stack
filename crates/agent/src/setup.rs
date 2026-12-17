@@ -106,11 +106,12 @@ fn extension_dlls(ext_dir: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Points `extension_dir` at the active patch; written only when it changes.
+/// Points `extension_dir` at the active patch and the temp folders into the
+/// root; written only when it changes.
 fn write_ochre_ini(layout: &Layout, pool: &PhpPool) -> anyhow::Result<()> {
     let path = layout.php_ochre_ini(pool.slot);
     let ext_dir = layout.resolve(&pool.path).join("ext");
-    let text = php_ini::ochre_ini(&forward_slashes(&ext_dir));
+    let text = php_ini::ochre_ini(&forward_slashes(&ext_dir), layout, pool.slot);
     if std::fs::read_to_string(&path).is_ok_and(|old| old == text) {
         return Ok(());
     }
@@ -144,8 +145,8 @@ fn write_xdebug_ini(layout: &Layout, pool: &PhpPool) -> anyhow::Result<()> {
 }
 
 /// A MySQL slot's files before its service is made: `my.ini` the first
-/// time, `conf.d/00-ochre.cnf` for its build and port, and the statements
-/// its first start runs.
+/// time, `conf.d/00-ochre.cnf` for its build and port, its temp folder, and
+/// the statements its first start runs.
 pub fn write_mysql_files(layout: &Layout, slot: Slot, spec: &ServiceSpec) -> anyhow::Result<()> {
     let ini = layout.mysql_ini(slot);
     if !ini.exists() {
@@ -157,6 +158,8 @@ pub fn write_mysql_files(layout: &Layout, slot: Slot, spec: &ServiceSpec) -> any
         .parent()
         .and_then(Path::parent)
         .ok_or_else(|| anyhow!("{} is not in a bin folder", spec.exe.display()))?;
+    let temp = layout.mysql_temp_dir(slot);
+    std::fs::create_dir_all(&temp).with_context(|| format!("cannot create {}", temp.display()))?;
     let cnf = plan::mysql_ochre_cnf(layout, slot, basedir, spec.port);
     write_if_changed(&layout.mysql_ochre_cnf(slot), &cnf)?;
     write_if_changed(&layout.mysql_init_sql(slot), plan::MYSQL_INIT_SQL)

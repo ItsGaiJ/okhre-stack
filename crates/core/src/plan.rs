@@ -297,11 +297,13 @@ mysqlx = OFF
 basedir = \"{}\"
 datadir = \"{}\"
 log-error = \"{}\"
+tmpdir = \"{}\"
 ",
         forward_slashes(&layout.mysql_ini(slot)),
         forward_slashes(basedir),
         forward_slashes(&data),
         forward_slashes(&layout.mysql_error_log(slot)),
+        forward_slashes(&layout.mysql_temp_dir(slot)),
     )
 }
 
@@ -991,6 +993,7 @@ port = 15307
             "basedir = \"D:/ochre dev/bin/mysql/8.4.13.1\"",
             "datadir = \"D:/ochre dev/data/mysql/8.4\"",
             "log-error = \"D:/ochre dev/logs/mysql-8.4-error.log\"",
+            "tmpdir = \"D:/ochre dev/temp/mysql/8.4\"",
         ] {
             assert!(cnf.lines().any(|l| l == line), "{line} in {cnf}");
         }
