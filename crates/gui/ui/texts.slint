@@ -2,7 +2,7 @@
 
 // The one place where agent codes become translated sentences.
 
-import { SvcState, Notice, Group, Member, Ask, Task, Panel, Proc, Sched, Terminals, NeedRow } from "types.slint";
+import { SvcState, Notice, Group, Member, Ask, Task, Panel, Proc, Sched, Terminals, NeedRow, UninstallRow } from "types.slint";
 
 export global Texts {
     public pure function ports(group: Group) -> string {
@@ -597,6 +597,12 @@ export global Texts {
         if notice.code == "rescan_nothing" {
             return @tr("No new build in the bin folder.");
         }
+        if notice.code == "uninstall_failed" {
+            return @tr("It could not be removed: {}", notice.first);
+        }
+        if notice.code == "uninstall_find_failed" {
+            return @tr("Okhre could not list what it put outside its folder: {}", notice.first);
+        }
         if notice.code == "open_failed" {
             return @tr("Cannot open {}: {}", notice.first, notice.second);
         }
@@ -766,6 +772,60 @@ export global Texts {
             return @tr("{} is signed with a key Okhre does not know, so its signature cannot be checked. Install it anyway?", ask.first);
         }
         return "";
+    }
+
+    public pure function uninstall-item(row: UninstallRow) -> string {
+        if row.code == "shim" {
+            return @tr("Okhre's entry in your Path");
+        }
+        if row.code == "autostart" {
+            return @tr("Start with Windows");
+        }
+        if row.code == "hosts" {
+            return @tr("Okhre's block in the hosts file");
+        }
+        if row.code == "ca" {
+            return @tr("Okhre's certificate authority in your trusted certificates");
+        }
+        if row.code == "settings" {
+            return @tr("The window's settings");
+        }
+        if row.code == "agent" {
+            return @tr("The agent and its services");
+        }
+        if row.code == "kept_autostart" {
+            return @tr("Start with Windows, which starts another folder's window");
+        }
+        if row.code == "kept_ca" {
+            return @tr("The certificate authority in use, which Okhre did not make");
+        }
+        return row.detail;
+    }
+
+    // Before the run: what Windows asks. During and after it: what happened.
+    public pure function uninstall-state(row: UninstallRow) -> string {
+        if row.outcome == "" {
+            if row.code == "hosts" {
+                return @tr("Windows asks for administrator rights.");
+            }
+            if row.code == "ca" {
+                return @tr("Windows asks to confirm.");
+            }
+            return "";
+        }
+        if row.outcome == "working" {
+            if row.code == "hosts" || row.code == "ca" {
+                return @tr("Waiting for Windows…");
+            }
+            return @tr("Removing…");
+        }
+        if row.outcome == "done" {
+            return row.code == "agent" ? @tr("Stopped") : @tr("Removed");
+        }
+        if row.outcome == "cancelled" {
+            return @tr("Cancelled: it stays.");
+        }
+        return notice-text(row.problem);
     }
 
     public pure function ask-button(ask: Ask) -> string {

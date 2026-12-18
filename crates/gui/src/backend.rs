@@ -11,6 +11,7 @@ use std::time::{Duration, SystemTime};
 use okhre_core::connection;
 use okhre_core::layout::{Layout, agent_root};
 use okhre_proto::client::{Caller, Client, ClientError, StopError, stop_agent};
+use okhre_proto::uninstall;
 use okhre_proto::{
     Available, Call, Databases, DbName, DbSlot, ErrorBody, ErrorCode, Event,
     FIRST_STOPPABLE_PROTOCOL, Hello, HostsStatus, InitResult, LogLines, LogsTail, NginxSelected,
@@ -27,7 +28,7 @@ use tokio::sync::mpsc;
 use crate::form::{self, FormData};
 use crate::notices::{self, Facts, RolledBack};
 use crate::state::{GroupView, State};
-use crate::view::{Connection, NoticeView, TaskView, TerminalsView, Ui, tool_title};
+use crate::view::{Connection, NoticeView, TaskView, TerminalsView, Ui, UninstallView, tool_title};
 use crate::{databases, sites, versions};
 
 const AGENT_EXE: &str = "okhre-agent.exe";
@@ -119,6 +120,10 @@ pub enum UiCommand {
     Trust,
     /// Removes every CA Okhre made from the user's root store.
     Untrust,
+    /// Settings › Remove Okhre from Windows: what there is to take back.
+    UninstallFind,
+    /// Takes it back; works with or without the agent.
+    UninstallRun,
     Rescan,
     /// Closes a page's status notice until its content changes.
     DismissStatus(NoticeView),
@@ -261,6 +266,7 @@ pub fn spawn(ui: Ui) -> anyhow::Result<mpsc::UnboundedSender<UiCommand>> {
                 agent: AgentView::default(),
                 allowed_php: BTreeSet::new(),
                 folded_sites: BTreeSet::new(),
+                uninstall: None,
             };
             runtime.block_on(backend.run(commands));
         })?;
@@ -306,6 +312,14 @@ struct Backend {
     allowed_php: BTreeSet<String>,
     /// Sites folded on the Commands page, by id.
     folded_sites: BTreeSet<String>,
+    /// What Remove Okhre from Windows listed, until it runs.
+    uninstall: Option<UninstallPlan>,
+}
+
+struct UninstallPlan {
+    root: PathBuf,
+    programs: PathBuf,
+    found: uninstall::Found,
 }
 
 impl Backend {
@@ -364,6 +378,8 @@ impl Backend {
                             self.state.toggle(&group);
                             self.push_services();
                         }
+                        Some(UiCommand::UninstallFind) => self.uninstall_find().await,
+                        Some(UiCommand::UninstallRun) => self.uninstall_run(),
                         Some(_) => {}
                     },
                 }
@@ -626,6 +642,8 @@ impl Backend {
             UiCommand::ClearHosts => self.update_hosts(true),
             UiCommand::Trust => self.trust(),
             UiCommand::Untrust => self.untrust(),
+            UiCommand::UninstallFind => self.uninstall_find().await,
+            UiCommand::UninstallRun => self.uninstall_run(),
             UiCommand::Rescan => {
                 self.start_task("rescanning", String::new());
                 self.spawn_task(caller, Call::SlotRescan, rescanned_result);
@@ -1633,6 +1651,80 @@ impl Backend {
                 ui.notice(problem);
             }
             let _ = back.send(UiCommand::Done(Done::SystemChanged));
+        });
+    }
+
+    /// The running agent's root, else the one this window would start.
+    async fn uninstall_find(&mut self) {
+        let programs = match std::env::current_exe() {
+            Ok(exe) => exe.parent().map(PathBuf::from).unwrap_or(exe),
+            Err(err) => {
+                self.ui.uninstall(UninstallView::failed(err.to_string()));
+                return;
+            }
+        };
+        let agent = !matches!(
+            connect().await,
+            Err(ClientError::NotRunning | ClientError::NotOurs)
+        );
+        let root = match self.agent.hosts.as_ref().map(|hosts| hosts.root.clone()) {
+            Some(root) if agent => PathBuf::from(root),
+            _ => match agent_root(None, &programs) {
+                Ok(root) => root,
+                Err(err) => {
+                    self.ui.uninstall(UninstallView::failed(err.to_string()));
+                    return;
+                }
+            },
+        };
+        let (look_root, look_programs) = (root.clone(), programs.clone());
+        let found = tokio::task::spawn_blocking(move || {
+            uninstall::find(&look_root, &look_programs, agent).map_err(|err| err.to_string())
+        })
+        .await
+        .unwrap_or_else(|err| Err(err.to_string()));
+        match found {
+            Ok(found) => {
+                self.ui.uninstall(UninstallView::asking(&found, &root));
+                self.uninstall = Some(UninstallPlan {
+                    root,
+                    programs,
+                    found,
+                });
+            }
+            Err(detail) => self.ui.uninstall(UninstallView::failed(detail)),
+        }
+    }
+
+    /// Each item in turn, the dialog following along; the agent last. Spawned,
+    /// so it goes on once the agent and this connection are gone.
+    fn uninstall_run(&mut self) {
+        let Some(plan) = self.uninstall.take() else {
+            return;
+        };
+        let pipe = match agent_pipe() {
+            Ok(name) => uninstall::AgentPipe {
+                name,
+                hello: hello(),
+                timeout: STOP_TIMEOUT,
+            },
+            Err(err) => {
+                self.ui.uninstall(UninstallView::failed(err.to_string()));
+                return;
+            }
+        };
+        let ui = self.ui.clone();
+        tokio::spawn(async move {
+            let mut view = UninstallView::asking(&plan.found, &plan.root);
+            view.stage = 2;
+            for (index, item) in plan.found.items.iter().enumerate() {
+                view.set_outcome(index, None);
+                ui.uninstall(view.clone());
+                let outcome = uninstall::remove(item, &plan.root, &plan.programs, &pipe).await;
+                view.set_outcome(index, Some(&outcome));
+            }
+            view.stage = 3;
+            ui.uninstall(view);
         });
     }
 

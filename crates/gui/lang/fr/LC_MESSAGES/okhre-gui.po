@@ -1375,3 +1375,84 @@ msgid "Okhre Stack: {n} service running"
 msgid_plural "Okhre Stack: {n} services running"
 msgstr[0] "Okhre Stack : {n} service en marche"
 msgstr[1] "Okhre Stack : {n} services en marche"
+
+msgid "Remove Okhre from Windows"
+msgstr "Retirer Okhre de Windows"
+
+msgid "Takes back what Okhre put outside its folder, then closes. Nothing in the folder is deleted."
+msgstr "Reprend ce qu'Okhre a placé hors de son dossier, puis se ferme. Rien n'est supprimé dans le dossier."
+
+msgid "Remove…"
+msgstr "Retirer…"
+
+msgid "Okhre's entry in your Path"
+msgstr "L'entrée d'Okhre dans votre Path"
+
+msgid "Okhre's block in the hosts file"
+msgstr "Le bloc d'Okhre dans le fichier hosts"
+
+msgid "Okhre's certificate authority in your trusted certificates"
+msgstr "L'autorité de certification d'Okhre dans vos certificats approuvés"
+
+msgid "The window's settings"
+msgstr "Les réglages de la fenêtre"
+
+msgid "The agent and its services"
+msgstr "L'agent et ses services"
+
+msgid "Start with Windows, which starts another folder's window"
+msgstr "Lancer avec Windows, qui démarre la fenêtre d'un autre dossier"
+
+msgid "The certificate authority in use, which Okhre did not make"
+msgstr "L'autorité de certification utilisée, qu'Okhre n'a pas créée"
+
+msgid "Windows asks for administrator rights."
+msgstr "Windows demande les droits d'administrateur."
+
+msgid "Windows asks to confirm."
+msgstr "Windows demande de confirmer."
+
+msgid "Waiting for Windows…"
+msgstr "En attente de Windows…"
+
+msgid "Removing…"
+msgstr "Retrait…"
+
+msgid "Stopped"
+msgstr "Arrêté"
+
+msgid "Removed"
+msgstr "Retiré"
+
+msgid "Cancelled: it stays."
+msgstr "Annulé : il reste en place."
+
+msgid "It could not be removed: {}"
+msgstr "Le retrait a échoué : {}"
+
+msgid "Okhre could not list what it put outside its folder: {}"
+msgstr "Okhre n'a pas pu lister ce qu'il a placé hors de son dossier : {}"
+
+msgid "Okhre has nothing to take back outside {}."
+msgstr "Okhre n'a rien à reprendre hors de {}."
+
+msgid "Okhre takes back what it put outside {}:"
+msgstr "Okhre reprend ce qu'il a placé hors de {} :"
+
+msgid "Taking back what Okhre put outside {}:"
+msgstr "Reprise de ce qu'Okhre a placé hors de {} :"
+
+msgid "It leaves what this folder did not write:"
+msgstr "Il laisse ce que ce dossier n'a pas écrit :"
+
+msgid "These sites keep their .okhre.toml, which belongs to them:"
+msgstr "Ces sites gardent leur .okhre.toml, qui leur appartient :"
+
+msgid "Nothing in {} is deleted: you can delete the folder afterwards. The databases are in {}."
+msgstr "Rien n'est supprimé dans {} : vous pourrez supprimer le dossier ensuite. Les bases de données sont dans {}."
+
+msgid "Some items stay: okhre uninstall takes them back later."
+msgstr "Certains éléments restent : okhre uninstall les reprendra plus tard."
+
+msgid "Okhre is removed from Windows."
+msgstr "Okhre est retiré de Windows."

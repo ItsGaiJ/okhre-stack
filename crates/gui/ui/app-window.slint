@@ -2,8 +2,8 @@
 
 import { Theme, Appearance, Density, Style } from "theme.slint";
 import { Texts } from "texts.slint";
-import { Group, Conn, Notice, Tone, SvcState, Member, Summary, LogRow, Site, SiteState, SiteForm, DomainRow, FormErrors, SlotRow, SlotSection, Offer, Task, Ask, Panel, Idle, Terminals, NeedRow } from "types.slint";
-import { Button, Dot, Glows, Icons, IconButton, Logo, Modal, NavItem, TabTrack, TopTab, WindowButtons } from "controls.slint";
+import { Group, Conn, Notice, Tone, SvcState, Member, Summary, LogRow, Site, SiteState, SiteForm, DomainRow, FormErrors, SlotRow, SlotSection, Offer, Task, Ask, Panel, Idle, Terminals, NeedRow, Uninstall, UninstallRow } from "types.slint";
+import { Button, Dot, Glows, Hint, Icons, IconButton, Logo, Message, Modal, NavItem, Scroller, TabTrack, TopTab, WindowButtons } from "controls.slint";
 import { Overview } from "overview.slint";
 import { Sites } from "sites.slint";
 import { Services } from "services.slint";
@@ -20,6 +20,58 @@ import "../fonts/Inter-Medium.ttf";
 import "../fonts/Inter-SemiBold.ttf";
 
 export { Theme, Appearance, Texts, Tone, SvcState, Member, SiteState, OkhreTray }
+
+// A line of Remove Okhre from Windows: the item, then what Windows asks
+// or what happened to it.
+component UninstallLine inherits VerticalLayout {
+    in property <UninstallRow> line;
+    property <Tone> tone: root.line.outcome == "done" ? Tone.ok
+        : root.line.outcome == "working" ? Tone.busy
+        : root.line.outcome == "cancelled" ? Tone.warn
+        : root.line.outcome == "failed" ? Tone.bad
+        : Tone.off;
+    property <string> state: Texts.uninstall-state(root.line);
+
+    spacing: 2px;
+    HorizontalLayout {
+        spacing: 8px;
+        VerticalLayout {
+            padding-top: 5px;
+            alignment: start;
+            Dot {
+                tone: root.tone;
+            }
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: Texts.uninstall-item(root.line);
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+    }
+
+    // A path or a command has no spaces to break at.
+    if root.line.detail != "": HorizontalLayout {
+        padding-left: 16px;
+        Hint {
+            text: root.line.detail;
+            wrap: char-wrap;
+        }
+    }
+
+    if root.state != "": HorizontalLayout {
+        padding-left: 16px;
+        if root.tone == Tone.warn || root.tone == Tone.bad: Message {
+            tone: root.tone;
+            text: root.state;
+        }
+
+        if root.tone != Tone.warn && root.tone != Tone.bad: Hint {
+            text: root.state;
+        }
+    }
+}
 
 // The window's buttons at the right of a strip that moves the window.
 component TitleBar inherits WindowMoveArea {
@@ -233,6 +285,7 @@ export component AppWindow inherits Window {
     in property <Task> task;
     in-out property <Notice> versions-result;
     in-out property <Ask> ask;
+    in-out property <Uninstall> uninstall;
     in-out property <Panel> panel;
     in-out property <Notice> panel-notice;
     in property <[string]> databases;
@@ -307,6 +360,10 @@ export component AppWindow inherits Window {
     callback clear-hosts();
     callback reset-settings();
     callback untrust();
+    // Settings › Remove Okhre from Windows: list, take back, then quit.
+    callback uninstall-find();
+    callback uninstall-run();
+    callback uninstall-close();
     // A saved preference changed; the Rust side writes the settings file.
     callback settings-changed();
 
@@ -997,6 +1054,9 @@ export component AppWindow inherits Window {
                 ask(question) => {
                     root.ask = question;
                 }
+                uninstall => {
+                    root.uninstall-find();
+                }
             }
 
             Rectangle {
@@ -1117,6 +1177,104 @@ export component AppWindow inherits Window {
                         root.reset-settings();
                     }
                     root.ask = { code: "", first: "", tool: "", target: "" };
+                }
+            }
+        }
+    }
+
+    if root.uninstall.stage > 0: Modal {
+        box-width: 460px;
+        Text {
+            text: @tr("Remove Okhre from Windows");
+            color: Theme.text;
+            font-weight: Theme.weight-strong;
+            wrap: word-wrap;
+        }
+
+        if root.uninstall.error.code != "": Message {
+            text: Texts.notice-text(root.uninstall.error);
+        }
+
+        if root.uninstall.error.code == "": Text {
+            text: root.uninstall.rows.length == 0
+                ? @tr("Okhre has nothing to take back outside {}.", root.uninstall.root)
+                : root.uninstall.stage == 1
+                ? @tr("Okhre takes back what it put outside {}:", root.uninstall.root)
+                : @tr("Taking back what Okhre put outside {}:", root.uninstall.root);
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+
+        // The list shrinks and scrolls first, so the buttons stay in view.
+        if root.uninstall.rows.length > 0 || root.uninstall.sites.length > 0: items := Scroller {
+            min-height: Math.min(96px, self.preferred-height);
+            content-height: list.preferred-height;
+            bar-x: self.width - 6px;
+            list := VerticalLayout {
+                width: items.width - 12px;
+                spacing: Theme.form-gap;
+                for row in root.uninstall.rows: UninstallLine {
+                    line: row;
+                }
+
+                if root.uninstall.kept.length > 0: Text {
+                    text: @tr("It leaves what this folder did not write:");
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+
+                for row in root.uninstall.kept: UninstallLine {
+                    line: row;
+                }
+
+                if root.uninstall.sites.length > 0: Text {
+                    text: @tr("These sites keep their .okhre.toml, which belongs to them:");
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+
+                for site in root.uninstall.sites: Hint {
+                    text: site;
+                    wrap: char-wrap;
+                }
+            }
+        }
+
+        if root.uninstall.error.code == "": Hint {
+            text: @tr("Nothing in {} is deleted: you can delete the folder afterwards. The databases are in {}.", root.uninstall.root, root.uninstall.data);
+        }
+
+        if root.uninstall.stage == 3 && root.uninstall.rows.length > 0: Text {
+            text: root.uninstall.left
+                ? @tr("Some items stay: okhre uninstall takes them back later.")
+                : @tr("Okhre is removed from Windows.");
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+
+        HorizontalLayout {
+            spacing: Theme.control-gap;
+            alignment: end;
+            if root.uninstall.stage == 1 || (root.uninstall.stage != 2 && root.uninstall.rows.length == 0): Button {
+                text: root.uninstall.stage == 1 && root.uninstall.rows.length > 0 ? @tr("Cancel") : @tr("Close");
+                clicked => {
+                    root.uninstall = { stage: 0 };
+                }
+            }
+
+            if root.uninstall.stage == 1 && root.uninstall.rows.length > 0: Button {
+                text: @tr("Remove");
+                primary: true;
+                clicked => {
+                    root.uninstall-run();
+                }
+            }
+
+            if root.uninstall.stage == 3 && root.uninstall.rows.length > 0: Button {
+                text: @tr("Close");
+                primary: true;
+                clicked => {
+                    root.uninstall-close();
                 }
             }
         }

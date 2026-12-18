@@ -355,6 +355,31 @@ export struct Panel {
     note: string,
 }
 
+// A line of Settings › Remove Okhre from Windows. code: shim, autostart,
+// hosts, ca, settings or agent; kept_autostart or kept_ca for what stays.
+// detail: the folder, file, CA or command. outcome: "", working, done,
+// cancelled or failed, with problem saying why.
+export struct UninstallRow {
+    code: string,
+    detail: string,
+    outcome: string,
+    problem: Notice,
+}
+
+// stage: 0 closed, 1 asking, 2 removing, 3 finished; left: some row was
+// not removed. sites: those whose folder keeps a .okhre.toml, "id  folder".
+// error: the list could not be read.
+export struct Uninstall {
+    stage: int,
+    left: bool,
+    rows: [UninstallRow],
+    kept: [UninstallRow],
+    sites: [string],
+    root: string,
+    data: string,
+    error: Notice,
+}
+
 // A question before an action that cannot be undone, or that needs consent:
 // remove_site, remove_slot, install_unverified, update_hosts, drop_database,
 // xdebug_unverified, remove_process (tool: the site's id, target: the process),

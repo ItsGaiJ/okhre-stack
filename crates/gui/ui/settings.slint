@@ -23,6 +23,7 @@ export component Settings inherits VerticalLayout {
     callback ask(Ask);
     callback set-shim(bool);
     callback set-php-default(string);
+    callback uninstall();
 
     padding: Theme.page-padding;
     spacing: Theme.card-gap;
@@ -216,7 +217,7 @@ export component Settings inherits VerticalLayout {
             SettingCard {
                 title: @tr("Show maintenance actions");
                 first: false;
-                last: !root.maintenance;
+                last: false;
                 Switch {
                     checked: root.maintenance;
                     label: @tr("Show maintenance actions");
@@ -242,10 +243,23 @@ export component Settings inherits VerticalLayout {
             if root.maintenance: SettingCard {
                 title: @tr("Local CA");
                 first: false;
+                last: false;
                 Button {
                     text: @tr("Stop trusting");
                     clicked => {
                         root.ask({ code: "untrust", first: "", tool: "", target: "" });
+                    }
+                }
+            }
+
+            SettingCard {
+                title: @tr("Remove Okhre from Windows");
+                note: @tr("Takes back what Okhre put outside its folder, then closes. Nothing in the folder is deleted.");
+                first: false;
+                Button {
+                    text: @tr("Remove…");
+                    clicked => {
+                        root.uninstall();
                     }
                 }
             }

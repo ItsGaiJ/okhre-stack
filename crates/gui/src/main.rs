@@ -22,7 +22,7 @@ mod ui {
     slint::include_modules!();
 }
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use okhre_proto::Tool;
@@ -106,6 +106,7 @@ fn main() -> anyhow::Result<()> {
     let commands = backend::spawn(view::Ui::new(&window, tray.as_ref()))?;
     let _ = commands.send(UiCommand::AllowedPhp(allowed_php));
     connect_reset(&window, settings_file.clone(), &commands);
+    connect_uninstalled(&window, settings_file.clone());
     connect_callbacks(&window, &commands);
     connect_autostart(&window);
     if let Some(tray) = &tray {
@@ -309,10 +310,15 @@ fn read_settings(window: &AppWindow) -> Settings {
 struct SettingsFile {
     path: std::path::PathBuf,
     last: RefCell<Settings>,
+    /// Remove Okhre from Windows took the file away: it stays away.
+    removed: Cell<bool>,
 }
 
 impl SettingsFile {
     fn save_if_changed(&self, window: &AppWindow) {
+        if self.removed.get() {
+            return;
+        }
         let current = read_settings(window);
         if *self.last.borrow() == current {
             return;
@@ -334,6 +340,7 @@ fn keep_settings(
     let file = Rc::new(SettingsFile {
         path: path?,
         last: RefCell::new(saved),
+        removed: Cell::new(false),
     });
     let weak = window.as_weak();
     let on_change = Rc::clone(&file);
@@ -369,6 +376,21 @@ fn connect_reset(
         }
         apply_settings(&window, &defaults);
         let _ = commands.send(UiCommand::AllowedPhp(defaults.allowed_php));
+    });
+}
+
+/// The last step of Remove Okhre from Windows: the window and its tray icon
+/// go, and nothing writes the settings again.
+fn connect_uninstalled(window: &AppWindow, file: Option<Rc<SettingsFile>>) {
+    let weak = window.as_weak();
+    window.on_uninstall_close(move || {
+        if let Some(file) = &file {
+            file.removed.set(true);
+        }
+        if let Some(window) = weak.upgrade() {
+            let _ = window.hide();
+        }
+        let _ = slint::quit_event_loop();
     });
 }
 
@@ -679,6 +701,10 @@ fn connect_sites(window: &AppWindow, commands: &UnboundedSender<UiCommand>) {
     window.on_clear_hosts(move || to_backend(UiCommand::ClearHosts));
     let to_backend = sender(commands);
     window.on_untrust(move || to_backend(UiCommand::Untrust));
+    let to_backend = sender(commands);
+    window.on_uninstall_find(move || to_backend(UiCommand::UninstallFind));
+    let to_backend = sender(commands);
+    window.on_uninstall_run(move || to_backend(UiCommand::UninstallRun));
     let to_backend = sender(commands);
     window.on_rescan(move || to_backend(UiCommand::Rescan));
 

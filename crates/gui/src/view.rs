@@ -3,9 +3,11 @@
 //! Hands updates from the backend thread to the window. Every Slint type is
 //! built inside `upgrade_in_event_loop`, on the UI thread.
 
+use std::path::Path;
 use std::rc::Rc;
 
 use okhre_core::connection::Detail;
+use okhre_proto::uninstall::{Found, Item, Kept, Outcome, Problem};
 use okhre_proto::{
     InitResult, Need, NeedKind, ProjectState, ServiceState, SharedInfo, ShimInfo, Tool,
 };
@@ -105,6 +107,121 @@ pub fn tool_name(tool: Tool) -> &'static str {
         Tool::Rustfs => "rustfs",
         Tool::Composer => "composer",
     }
+}
+
+/// Settings › Remove Okhre from Windows, as `ui::Uninstall` shows it.
+#[derive(Debug, Clone, Default)]
+pub struct UninstallView {
+    pub stage: i32,
+    rows: Vec<UninstallRowView>,
+    kept: Vec<UninstallRowView>,
+    sites: Vec<String>,
+    root: String,
+    data: String,
+    error: Option<NoticeView>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct UninstallRowView {
+    code: &'static str,
+    detail: String,
+    outcome: &'static str,
+    problem: NoticeView,
+}
+
+impl UninstallView {
+    pub fn asking(found: &Found, root: &Path) -> Self {
+        let row = |code, detail: String| UninstallRowView {
+            code,
+            detail,
+            ..UninstallRowView::default()
+        };
+        let windows = |path: &Path| path.to_string_lossy().replace('/', "\\");
+        UninstallView {
+            stage: 1,
+            rows: found
+                .items
+                .iter()
+                .map(|item| match item {
+                    Item::Shim { entry } => row("shim", entry.clone()),
+                    Item::Autostart => row("autostart", String::new()),
+                    Item::Hosts => row("hosts", String::new()),
+                    Item::Ca { name, .. } => row("ca", name.clone()),
+                    Item::Settings { file } => row("settings", windows(file)),
+                    Item::Agent => row("agent", String::new()),
+                })
+                .collect(),
+            kept: found
+                .kept
+                .iter()
+                .map(|kept| match kept {
+                    Kept::Autostart { command } => row("kept_autostart", command.clone()),
+                    Kept::Ca { name } => row("kept_ca", name.clone()),
+                })
+                .collect(),
+            sites: found
+                .projects
+                .iter()
+                .map(|project| format!("{}  {}", project.id, windows(&project.folder)))
+                .collect(),
+            root: windows(root),
+            data: windows(&root.join("data")),
+            error: None,
+        }
+    }
+
+    pub fn failed(detail: String) -> Self {
+        UninstallView {
+            stage: 1,
+            error: Some(NoticeView::new("uninstall_find_failed", &detail, "")),
+            ..UninstallView::default()
+        }
+    }
+
+    /// None: under way.
+    pub fn set_outcome(&mut self, index: usize, outcome: Option<&Outcome>) {
+        let Some(row) = self.rows.get_mut(index) else {
+            return;
+        };
+        let (name, problem) = match outcome {
+            None => ("working", NoticeView::default()),
+            Some(Outcome::Done) => ("done", NoticeView::default()),
+            Some(Outcome::Cancelled) => ("cancelled", NoticeView::default()),
+            Some(Outcome::Failed(problem)) => ("failed", problem_notice(row.code, problem)),
+        };
+        row.outcome = name;
+        row.problem = problem;
+    }
+}
+
+fn problem_notice(code: &str, problem: &Problem) -> NoticeView {
+    match problem {
+        Problem::Helper(exit @ 3..=9) => NoticeView::new(&format!("helper_failed_{exit}"), "", ""),
+        Problem::Helper(exit) => NoticeView::new("helper_failed", &format!("exit code {exit}"), ""),
+        Problem::AgentTooOld(protocol) => NoticeView::new(
+            "agent_stop_failed",
+            &format!("it speaks protocol {protocol}; stop it with the okhre.exe of its version"),
+            "",
+        ),
+        Problem::Other(detail) if code == "ca" => NoticeView::new("untrust_failed", detail, ""),
+        Problem::Other(detail) if code == "agent" => {
+            NoticeView::new("agent_stop_failed", detail, "")
+        }
+        Problem::Other(detail) => NoticeView::new("uninstall_failed", detail, ""),
+    }
+}
+
+fn uninstall_rows(rows: &[UninstallRowView]) -> ModelRc<ui::UninstallRow> {
+    let rows: Vec<ui::UninstallRow> = rows
+        .iter()
+        .map(|row| ui::UninstallRow {
+            code: row.code.into(),
+            detail: row.detail.as_str().into(),
+            outcome: row.outcome.into(),
+            problem: ui_notice(row.problem.clone()),
+        })
+        .collect();
+    ModelRc::from(Rc::new(VecModel::from(rows)))
 }
 
 /// Settings › Terminals.
@@ -515,6 +632,22 @@ impl Ui {
                     total: task.total.map_or(0.0, megabytes),
                 },
                 None => ui::Task::default(),
+            });
+        });
+    }
+
+    pub fn uninstall(&self, view: UninstallView) {
+        self.apply(move |window| {
+            let left = view.stage == 3 && view.rows.iter().any(|row| row.outcome != "done");
+            window.set_uninstall(ui::Uninstall {
+                stage: view.stage,
+                left,
+                rows: uninstall_rows(&view.rows),
+                kept: uninstall_rows(&view.kept),
+                sites: strings(view.sites),
+                root: view.root.into(),
+                data: view.data.into(),
+                error: view.error.map(ui_notice).unwrap_or_default(),
             });
         });
     }
