@@ -52,6 +52,23 @@ Get-FileHash .\okhre-stack-<version>-setup.exe
 The hash it prints must match that file's line in `SHA256SUMS.txt` (upper or lower case
 does not matter).
 
+## If Windows warns you
+
+Windows marks the files you download from the internet. Microsoft Defender SmartScreen
+may then stop a marked program it does not recognise yet, such as a new release, with
+*Windows protected your PC*. Once you have checked the download:
+
+- **The installer:** click *More info*, then *Run anyway*. If *Run anyway* does not appear,
+  right-click the file, choose *Properties*, tick *Unblock*, click *OK* and run it again.
+- **The zip:** unblock the zip the same way *before* unpacking it, so the programs inside
+  are not marked either. If you have already unpacked it, run this in the `Okhre` folder:
+
+  ```powershell
+  Get-ChildItem -Recurse | Unblock-File
+  ```
+
+Unblocking changes only the files you choose, and only that mark.
+
 ## The folder's path
 
 MySQL, PHP and nginx cannot read a path with characters other than A–Z, digits, spaces and

@@ -49,6 +49,8 @@ offers *Restart the agent*.
 
 ## Other things to know
 
+- *Windows protected your PC* when opening the installer or a program from the zip: see
+  [If Windows warns you](install.md#if-windows-warns-you).
 - When the agent stops, every service it started stops with it.
 - `php` in a terminal runs another PHP: a `php` in the machine's Path comes first. See
   [With another PHP on your PC](composer-and-terminals.md#with-another-php-on-your-pc).

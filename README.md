@@ -54,8 +54,9 @@ Download the latest release from the
   `C:\Okhre` or a folder you choose, and adds it to the Start menu.
 - **`okhre-stack-<version>-x64.zip`** holds the same programs, to unpack where you like.
 
-`SHA256SUMS.txt` on the same page lists both files' checksums. See
-[Installing Okhre Stack](guide/install.md) for the details.
+`SHA256SUMS.txt` on the same page lists both files' checksums. If Windows SmartScreen
+stops the download, see [If Windows warns you](guide/install.md#if-windows-warns-you).
+See [Installing Okhre Stack](guide/install.md) for the details.
 
 ## Quick start
 

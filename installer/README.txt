@@ -13,6 +13,12 @@ Versions page.
 This folder's path must have only letters A-Z, digits, spaces and
 punctuation, such as C:\Okhre.
 
+If you unpacked this folder from the zip and Windows says "Windows
+protected your PC", click More info, then Run anyway. Or unblock the
+programs, in PowerShell in this folder:
+
+  Get-ChildItem -Recurse | Unblock-File
+
 Where things go
 ---------------
 Everything stays in this folder:
