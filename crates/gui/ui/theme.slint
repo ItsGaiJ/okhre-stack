@@ -198,8 +198,8 @@ export global Theme {
     out property <color> row-edge-selected: flat ? transparent : rows-joined ? card-edge : accent;
     out property <color> row-divider: look.row-divider;
     out property <color> row-shadow: rows-joined ? transparent : card-shadow;
-    // Between two groups of rows, when the rows are bare.
-    out property <color> group-line: flat ? border : transparent;
+    // Between two groups of rows.
+    out property <color> group-line: dark ? #fff5eb24 : #3c230f26;
     // Cards: a soft shadow under them in light mode, a faint line along their
     // top edge in dark mode (and in Glass), where a shadow would not show.
     out property <color> card-shadow: flat || crisp || dark ? transparent : glass ? #6e370f14 : #3c230f0d;
