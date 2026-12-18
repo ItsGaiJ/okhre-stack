@@ -85,7 +85,7 @@ fixes. Update it when MySQL starts or ends a line; new patches need no change.
 
 `.github/workflows/release.yml` builds a release:
 
-1. A tag `v<version>`, equal to the workspace's version, starts it.
+1. A tag named after the workspace's version, such as `0.9.0`, starts it.
 2. It runs fmt, clippy, the tests and `cargo deny check`, then builds the programs.
 3. It writes `THIRD-PARTY-LICENSES.html` with
    [cargo-about](https://github.com/EmbarkStudios/cargo-about) (`about.toml`,
