@@ -25,5 +25,8 @@ tracing-subscriber.workspace = true
 tracing-appender.workspace = true
 clap.workspace = true
 
+[build-dependencies]
+winresource.workspace = true
+
 [lints]
 workspace = true

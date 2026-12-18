@@ -15,5 +15,8 @@ ochre-core.workspace = true
 # Without the pipe, and tokio with it: the shim starts on every `php` call.
 ochre-platform = { path = "../platform", default-features = false }
 
+[build-dependencies]
+winresource.workspace = true
+
 [lints]
 workspace = true

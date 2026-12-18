@@ -2,8 +2,12 @@
 
 use slint_build::{CompilerConfiguration, DefaultTranslationContext, EmbedResourcesKind};
 
+#[path = "../windows-resource.rs"]
+mod windows_resource;
+
 fn main() {
     build_id();
+    windows_resource::embed("Ochre Stack");
     // No per-component context: a string moved to another component keeps
     // its translation.
     let config = CompilerConfiguration::new()
