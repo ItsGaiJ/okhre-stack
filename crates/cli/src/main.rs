@@ -12,6 +12,7 @@ mod services;
 mod shim;
 mod slots;
 mod tls;
+mod uninstall;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -143,6 +144,13 @@ enum Command {
         /// Print the agent's raw result as JSON
         #[arg(long)]
         json: bool,
+    },
+    /// Take back what Okhre put outside its folder: the shim in Path, Start with
+    /// Windows, the hosts block, its CA, the window's settings; then stop the agent
+    Uninstall {
+        /// Do not ask first; Windows still asks for admin rights and to remove the CA
+        #[arg(long)]
+        yes: bool,
     },
     /// Open the window, or bring the open one to the front
     Gui {
@@ -319,6 +327,7 @@ async fn run(command: Command) -> Result<ExitCode, Failure> {
         Command::Hosts(command) => hosts::run(command).await,
         Command::Tls(command) => tls::run(command).await,
         Command::Rescan { json } => slots::rescan(json).await,
+        Command::Uninstall { yes } => uninstall::run(yes).await,
         Command::Gui { command: None } => gui_open(),
         Command::Gui {
             command: Some(GuiCommand::Reset),

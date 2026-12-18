@@ -16,10 +16,12 @@ thiserror.workspace = true
 [target.'cfg(windows)'.dependencies]
 tokio = { workspace = true, optional = true }
 okhre-platform = { workspace = true, optional = true }
+okhre-core = { workspace = true, optional = true }
 
 [features]
-# The pipe client used by the CLI and the GUI.
-client = ["dep:tokio", "dep:okhre-platform"]
+# The pipe client used by the CLI and the GUI, and what they share: taking
+# back what Okhre put outside its root.
+client = ["dep:tokio", "dep:okhre-platform", "dep:okhre-core"]
 
 [lints]
 workspace = true

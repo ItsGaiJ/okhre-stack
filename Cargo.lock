@@ -4285,6 +4285,7 @@ dependencies = [
 name = "okhre-proto"
 version = "0.0.1"
 dependencies = [
+ "okhre-core",
  "okhre-platform",
  "serde",
  "serde_json",

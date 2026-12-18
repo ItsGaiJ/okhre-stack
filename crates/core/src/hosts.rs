@@ -166,6 +166,15 @@ pub fn rewrite(text: &[u8], domains: &[String]) -> Result<Vec<u8>, HostsError> {
 }
 
 /// The bytes from the BEGIN line to the end of the END line.
+/// Whether the file has any line of Okhre's block, even a block whose lines
+/// do not pair up.
+pub fn has_block(text: &[u8]) -> bool {
+    lines(text).any(|(_, line)| {
+        let line = line.trim_ascii();
+        line == BEGIN.as_bytes() || line == END.as_bytes()
+    })
+}
+
 fn find_block(text: &[u8]) -> Result<Option<Range<usize>>, HostsError> {
     let mut begin = None;
     let mut found = None;
@@ -338,5 +347,14 @@ mod tests {
         );
         assert_eq!(missing, domains(&["a.test"]));
         assert_eq!(extra, domains(&["c.test"]));
+    }
+
+    #[test]
+    fn has_block_sees_any_line_of_it() {
+        assert!(!has_block(WINDOWS_HOSTS));
+        assert!(!has_block(b"127.0.0.1 x.test # BEGIN okhre\n"));
+        assert!(has_block(b"a\r\n  # BEGIN okhre \r\n# END okhre\r\n"));
+        assert!(has_block(b"a\n# END okhre"));
+        assert!(!has_block(b"# BEGIN ochre\n# END ochre\n"));
     }
 }

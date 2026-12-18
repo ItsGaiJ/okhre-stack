@@ -5,6 +5,8 @@
 
 #[cfg(all(feature = "client", windows))]
 pub mod client;
+#[cfg(all(feature = "client", windows))]
+pub mod uninstall;
 
 use std::collections::BTreeMap;
 use std::path::Path;

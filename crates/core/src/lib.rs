@@ -24,6 +24,7 @@ pub mod service;
 pub mod shim;
 pub mod slots;
 pub mod time;
+pub mod uninstall;
 pub mod version;
 pub mod xdebug;
 

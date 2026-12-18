@@ -102,7 +102,7 @@ fn run_helper(root: &str, clear: bool) -> Result<(), Failure> {
     }
 }
 
-fn helper_body(code: i32) -> ErrorBody {
+pub(crate) fn helper_body(code: i32) -> ErrorBody {
     ErrorBody::new(ErrorCode::HelperFailed).with("code", code)
 }
 
