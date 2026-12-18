@@ -1,14 +1,21 @@
-# Ochre Stack
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img src="assets/logo.svg" alt="" width="36" height="36">
+  </picture>
+  Ochre Stack
+</h1>
 
 A native, open-source local development environment for Windows (PHP, Composer, nginx,
 MySQL, Redis, Mailpit, RustFS), written in Rust with a Slint GUI.
 
-Status: **Phase 3** is built (a site's processes and schedules, Composer, the PATH
-shim, `.ochre.toml`, `ochre doctor`, the tray icon, autostart and styles); its final
-checks are next.
-Phases 0 (technical spikes), 1 (downloads, projects, local domains with HTTPS) and 2
-(the PHP dispatcher, MySQL, Redis, Mailpit, RustFS, Xdebug) are done. Not ready for
-others to use yet.
+Status: **Phase 4**, the public release, is under way: the programs now start on a PC
+without the Visual C++ runtime, carry their icon and version, and refuse a root whose path
+they cannot read.
+Phases 0 (technical spikes), 1 (downloads, projects, local domains with HTTPS), 2
+(the PHP dispatcher, MySQL, Redis, Mailpit, RustFS, Xdebug) and 3 (a site's processes and
+schedules, Composer, the PATH shim, `.ochre.toml`, `ochre doctor`, the tray icon,
+autostart and styles) are done. Not ready for others to use yet.
 
 What works today:
 
@@ -83,14 +90,19 @@ What works today:
 
 ## Requirements
 
-- Windows 10 or 11, x64.
-- The Visual C++ 2015–2022 runtime (x64), needed by PHP.
+- Windows 10 or 11, x64. Ochre's own programs carry their C runtime and need nothing else.
+- The Visual C++ Redistributable (x64), needed by PHP. When it is missing, `ochre doctor`,
+  the error and the window's *Open the download page* give
+  [Microsoft's page](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist).
 - To build: Rust (the version in `rust-toolchain.toml` installs itself).
 
 ## Setting up a root folder
 
-Everything Ochre writes stays in one root folder. On first start the agent writes a
-commented `etc\app.toml`. Install nginx and PHP, then add a project:
+Everything Ochre writes stays in one root folder. Its path may hold only letters A–Z,
+digits, spaces and punctuation, such as `C:\Ochre`: MySQL, PHP and nginx cannot read
+other characters, so the agent refuses to start in such a folder (`root_path_not_ascii`)
+and `ochre agent start` checks it first. On first start the agent writes a commented
+`etc\app.toml`. Install nginx and PHP, then add a project:
 
 ```powershell
 ochre nginx install        # the newest stable nginx
@@ -135,9 +147,14 @@ default = "2"             # optional; the Composer slot `composer` runs. Default
 With an enabled project and no nginx installed, `ochre status`
 shows nginx stopped with `nginx is not installed`. The agent creates the rest
 (`etc\nginx`, `etc\php\8.4\php.ini`, `logs`, `run`, `temp`, `downloads`) on first start.
+The services' temporary files stay in `temp`: nginx's, MySQL's (`temp\mysql\8.4`) and
+PHP's, with its uploads and sessions (`temp\php\8.4`).
 A PHP version's `php.ini` is made once from its `php.ini-development`, with curl, exif,
 fileinfo, gd, intl, mbstring, mysqli, openssl, pdo_mysql, pdo_sqlite, sodium, sqlite3 and
 zip enabled when the build has them; after that it is yours and Ochre never rewrites it.
+`conf.d\00-ochre.ini`, read after it and rewritten when needed, sets `extension_dir` and the
+temp, upload and session folders; to change one of these, use a file of that `conf.d` that
+sorts after it, such as `90-mine.ini`.
 Every service binds 127.0.0.1 only. A Phase 0 `app.toml` with `path` under `[nginx]` or
 `[php."8.4"]` is refused: remove that line, and the folder in `bin\` is found on its own.
 `[[site]]` sections are refused too: add each folder with `ochre project add` instead.
@@ -394,7 +411,8 @@ next to it, or else the one the CDN serves for that version.
 
 At the first start, Ochre writes `etc\mysql\8.4\my.ini` (once; yours to edit) and
 `conf.d\00-ochre.cnf` (port, `bind-address = 127.0.0.1`, X Protocol off, folders;
-rewritten at every start), then initialises the data folder: `root` has no password and
+rewritten at every start). mysqld runs on `00-ochre.cnf`, which includes `my.ini` first,
+so Ochre's keys win and `my.ini` names no path of the root. Then Ochre initialises the data folder: `root` has no password and
 can connect over TCP (`root@127.0.0.1`), as a project does. MySQL's own log is
 `logs\mysql-8.4-error.log`, which `ochre logs mysql-8.4` follows.
 
@@ -425,8 +443,9 @@ the file; a release without one is not offered. `ochre service on | off` also wo
 
 - **Redis** is the Cygwin build. Each `major.minor` is a slot with its own port (15379
   for the first) and data folder, `data\redis\8.12\`. `etc\redis\8.12\redis.conf` is
-  written once and is yours; its last line includes `00-ochre.conf` (port, `bind
-  127.0.0.1`, data folder), rewritten at every start, so those keys win. Paths in either
+  written once and is yours. redis-server runs on `00-ochre.conf` (port, `bind
+  127.0.0.1`, data folder), rewritten at every start, which includes `redis.conf` first,
+  so those keys win. Paths in either
   file are Cygwin paths: `/cygdrive/d/folder` for `D:\folder`. Laravel needs
   `REDIS_CLIENT=predis` unless PHP has the `redis` extension.
 - **Mailpit** catches every mail sent to SMTP port 11025; its web UI is
@@ -451,7 +470,7 @@ cargo build --workspace
 | --- | --- |
 | `ochre agent run [--root DIR]` | Runs the agent in this console; Ctrl+C stops everything. |
 | `ochre agent start [--root DIR]` | Starts the agent in the background. |
-| `ochre agent stop` | Stops every service, then the agent. |
+| `ochre agent stop` | Stops every service, then the agent, also an agent of another version (from protocol 9 on; an older one says which `ochre.exe` stops it). |
 | `ochre status [--json]` | Service, state (`running, busy` for a PHP process serving a request), PID, port, restarts, uptime; then requests waiting for a PHP process, and what keeps a service from running or from its port. |
 | `ochre start \| stop \| restart <name>` | A service (`php84-2`, `shop/queue`), a group (`php84`) or `all`. |
 | `ochre reload` | Re-reads `etc\app.toml` and the project files and applies them without a full restart. |
@@ -508,7 +527,9 @@ The root can also come from the `OCHRE_ROOT` environment variable. Exit codes:
 another Windows user), 3 usage error.
 
 When the agent cannot start, `ochre agent start` and the window's *Start agent* say
-why; for a broken `app.toml`, with the file, the line and the key.
+why; for a broken `app.toml`, with the file, the line and the key. When another version
+of the agent runs, the window says so and offers *Restart the agent*, which stops it and
+starts its own.
 
 `.\target\debug\ochre-gui.exe` (or `ochre gui`) opens the window. It connects to the
 running agent, or offers to start it (the agent then reads its root from `OCHRE_ROOT` or
@@ -641,6 +662,10 @@ $env:OCHRE_ROOT = 'D:\ochre-dev'
 cargo test -p ochre-agent --test pipe -- --ignored --test-threads 1
 ```
 
+A debug build reads `OCHRE_TEST_NAME` (letters, digits and dashes): its agent, `ochre`
+and window then add that name to their pipes and job object, so a test agent runs beside
+your own. A release build ignores it.
+
 The service framework's test starts its own agent on a temporary root with a fake
 Mailpit, so no other agent may be running:
 
@@ -661,6 +686,12 @@ releases a new LTS line or ends one; new patches need no change.
 | `core` | Config, ports, templates, state machine; no OS code. |
 | `platform` | All Win32 code: job object, pipe security, process launch. |
 | `helper` | Reserved for elevated one-off tasks. |
+
+Every program is built with its C runtime linked in (`.cargo/config.toml`) and carries
+the icon and version information from `assets/` (`crates/windows-resource.rs`); CI checks
+that none imports the runtime. `assets/logo.svg` is the logo; `assets/ochre.ico` holds
+the tile at 16 to 256 px, from `icon-16.svg` to `icon-32.svg` for the small sizes and
+`icon.svg` for the others.
 | `shim` | `ochre-shim.exe`, copied as `php.exe` and `composer.exe` into `bin\shim`. |
 
 ## Licence
