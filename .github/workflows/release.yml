@@ -1,11 +1,11 @@
 name: Release
 
-# A tag v<version> builds the zip and the installer and drafts a release; the
-# owner reads it and publishes it by hand. Run by hand, it is a trial run: the
-# files stay workflow artifacts only.
+# A tag named after the version, such as 0.9.0, builds the zip and the
+# installer and drafts a release; the owner reads it and publishes it by hand.
+# Run by hand, it is a trial run: the files stay workflow artifacts only.
 on:
   push:
-    tags: ['v*']
+    tags: ['[0-9]+.[0-9]+.[0-9]+*']
   workflow_dispatch:
 
 permissions: {}
@@ -34,8 +34,8 @@ jobs:
           $meta = cargo metadata --no-deps --format-version 1 --locked | ConvertFrom-Json
           $version = ($meta.packages | Where-Object name -eq 'okhre-cli').version
           if (-not $version) { Write-Host '::error::no version found for okhre-cli'; exit 1 }
-          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
-            Write-Host "::error::the tag $env:GITHUB_REF_NAME is not v$version, the workspace's version"
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne $version) {
+            Write-Host "::error::the tag $env:GITHUB_REF_NAME is not $version, the workspace's version"
             exit 1
           }
           "version=$version" >> $env:GITHUB_OUTPUT
