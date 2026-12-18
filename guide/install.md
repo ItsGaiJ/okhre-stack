@@ -13,7 +13,7 @@ Download `okhre-stack-<version>-setup.exe` from the
 [Releases page](https://github.com/ItsGaiJ/okhre-stack/releases) and run it. It speaks
 English and French.
 
-- It installs for your Windows user only, and needs no admin rights.
+- It installs for your Windows user only.
 - It suggests `C:\Okhre`. Another folder must be empty or hold an earlier Okhre, and its
   path may have only letters A–Z, digits, spaces and punctuation (see
   [The folder's path](#the-folders-path)).

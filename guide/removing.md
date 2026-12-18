@@ -40,9 +40,9 @@ own. What you refuse stays, and is named at the end with the command that takes 
 the exit code is then 1, and running it again does only what is left.
 
 It leaves what this folder did not write: a *Start with Windows* value that starts another
-folder's window, another root's entry in your Path, and a CA Okhre did not make, such as
-mkcert's. It names the projects whose folder holds a `.okhre.toml`; those files belong to
-the projects and stay.
+folder's window, another root's entry in your Path, and a CA Okhre did not make. It names
+the projects whose folder holds a `.okhre.toml`; those files belong to the projects and
+stay.
 
 It deletes nothing in the root folder. Delete the folder yourself afterwards; the
 databases are in `<root>\data`.

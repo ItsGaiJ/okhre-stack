@@ -49,9 +49,8 @@ issued again.
 
 nginx listens on ports 80 and 443. When another program holds one of them, nginx uses
 15080 or 15443 instead, the sites' addresses then carry that port
-(`https://shop.test:15443`), and `okhre status` names the program (for example
-`httpd.exe`, or Windows' own `http.sys`). Okhre tries 80 and 443 again at every nginx
-start. Other
+(`https://shop.test:15443`), and `okhre status` names that program. Okhre tries 80 and 443
+again at every nginx start. Other
 ports can be set in [`etc\app.toml`](root-folder.md#etcapptoml).
 
 ## Taking them back

@@ -7,8 +7,7 @@
 </h1>
 
 A native local development environment for PHP on Windows. Okhre Stack runs nginx, PHP,
-MySQL, Redis, Mailpit and RustFS for your projects from one folder, without Docker, WSL,
-Windows services or admin rights.
+MySQL, Redis, Mailpit and RustFS for your projects, all from one folder.
 
 A window for everyday work and the `okhre` command for scripts both drive a small agent
 that starts, watches and stops the services.
@@ -35,9 +34,9 @@ that starts, watches and stops the services.
   first when a file has none.
 - **Safe updates.** An update that does not start rolls back on its own, and MySQL's data
   is copied before each update.
-- **Out of the way.** Every service listens on 127.0.0.1 only, on Okhre's own ports, so it
-  runs beside the other software on your PC. `okhre uninstall` takes back everything Okhre
-  changed outside its folder.
+- **Contained.** Everything lives in one folder, and every service listens on 127.0.0.1
+  only, on Okhre's own ports. `okhre uninstall` takes back everything Okhre changed outside
+  that folder.
 - A window in English and French, in four styles, each light and dark.
 
 ## Requirements
@@ -52,8 +51,7 @@ Download the latest release from the
 [Releases page](https://github.com/ItsGaiJ/okhre-stack/releases):
 
 - **`okhre-stack-<version>-setup.exe`** installs Okhre for your Windows user, in
-  `C:\Okhre` or a folder you choose, and adds it to the Start menu. It needs no admin
-  rights.
+  `C:\Okhre` or a folder you choose, and adds it to the Start menu.
 - **`okhre-stack-<version>-x64.zip`** holds the same programs, to unpack where you like.
 
 `SHA256SUMS.txt` on the same page lists both files' checksums. See

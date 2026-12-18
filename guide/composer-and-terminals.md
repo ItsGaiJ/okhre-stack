@@ -26,11 +26,10 @@ okhre shim off
 ```
 
 `okhre shim on`, or Settings › *Use Okhre's PHP in terminals* in the window, puts
-`<root>\bin\shim` first in your own Path (no administrator needed) and tells Windows the
-environment changed. Terminals opened after that find Okhre's `php.exe` and
-`composer.exe` there; terminals already open keep their old Path. `okhre shim off` takes
-out that one entry and leaves the rest of your Path as it was. Nothing else in the
-environment changes.
+`<root>\bin\shim` first in your own Path and tells Windows the environment changed.
+Terminals opened after that find Okhre's `php.exe` and `composer.exe` there; terminals
+already open keep their old Path. `okhre shim off` takes out that one entry and leaves the
+rest of your Path as it was. Nothing else in the environment changes.
 
 `php` looks for its version from the current folder up, nearest folder first:
 
@@ -52,10 +51,9 @@ is on.
 
 ## With another PHP on your PC
 
-Windows reads the machine's Path before yours, so a `php` or `composer` there, from
-another stack or a Composer setup, is still found first. Okhre leaves it in place:
-`okhre shim status` and the window's Settings name it. Your sites, processes and
-schedules use Okhre's PHP all the same.
+Windows reads the machine's Path before yours, so a `php` or `composer` listed there is
+still found first. Okhre leaves it in place: `okhre shim status` and the window's Settings
+name it. Your sites, processes and schedules use Okhre's PHP all the same.
 
 To use Okhre's `php` and `composer` in one terminal only, with the shim on or off and
 nothing saved:

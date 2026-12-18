@@ -12,7 +12,7 @@ It checks what usually goes wrong on a PC, one line per check, and changes nothi
 - which other program holds port 80, 443 or one of Okhre's ports;
 - the hosts file;
 - Okhre's CA: whether Windows trusts it, and the days it has left;
-- the port ranges Windows keeps from programs (Hyper-V, WSL);
+- the port ranges Windows keeps for its own use;
 - free space on the root folder's drive;
 - the shim in your Path;
 - how to exclude the root folder from Microsoft Defender, which it cannot read without
