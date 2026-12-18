@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Rules for Ochre's local CA and the projects' certificates. The agent
+//! Rules for Okhre's local CA and the projects' certificates. The agent
 //! makes them with rcgen; the CLI trusts the CA.
 
 use std::collections::BTreeSet;
@@ -8,9 +8,9 @@ use std::time::{Duration, SystemTime};
 
 use crate::project::Project;
 
-/// Every CA Ochre creates has a common name starting with this, which is how
-/// `ochre tls untrust` finds them in the certificate store.
-pub const CA_NAME_PREFIX: &str = "Ochre Stack Local Development CA";
+/// Every CA Okhre creates has a common name starting with this, which is how
+/// `okhre tls untrust` finds them in the certificate store.
+pub const CA_NAME_PREFIX: &str = "Okhre Stack Local Development CA";
 /// mkcert's CA has this organisation name.
 pub const MKCERT_ORGANIZATION: &str = "mkcert development CA";
 

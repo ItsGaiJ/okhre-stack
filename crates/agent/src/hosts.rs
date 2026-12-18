@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! `run/hosts.wanted` (the domains of the enabled projects, for
-//! `ochre-helper`) and how the hosts file compares with it. The agent only
+//! `okhre-helper`) and how the hosts file compares with it. The agent only
 //! reads the hosts file; the helper writes it.
 
-use ochre_core::hosts::{self, HostsError};
-use ochre_core::layout::{Layout, forward_slashes};
-use ochre_core::project::Project;
-use ochre_proto::HostsStatus;
+use okhre_core::hosts::{self, HostsError};
+use okhre_core::layout::{Layout, forward_slashes};
+use okhre_core::project::Project;
+use okhre_proto::HostsStatus;
 
 use crate::setup::write_atomically;
 
@@ -25,7 +25,7 @@ pub fn write_wanted(layout: &Layout, projects: &[Project]) -> anyhow::Result<boo
 /// The domains in the hosts file's block. Err when the block is malformed;
 /// an unreadable hosts file counts as an empty block.
 pub fn present() -> Result<Vec<String>, HostsError> {
-    let text = ochre_platform::system::hosts_file()
+    let text = okhre_platform::system::hosts_file()
         .ok()
         .and_then(|path| std::fs::read(path).ok())
         .unwrap_or_default();

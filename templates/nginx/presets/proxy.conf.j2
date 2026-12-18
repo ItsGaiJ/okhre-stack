@@ -4,7 +4,7 @@
 
 {% endif %}
 server {
-{% include "ochre/listen.j2" %}
+{% include "okhre/listen.j2" %}
     location / {
         proxy_pass  http://127.0.0.1:{{ project.proxy_port }};
         proxy_http_version  1.1;
@@ -15,7 +15,7 @@ server {
         proxy_set_header  Upgrade            $http_upgrade;
         proxy_set_header  Connection         $connection_upgrade;
     }
-{% include "ochre/locations.j2" %}
-{% include "ochre/server.j2" %}
+{% include "okhre/locations.j2" %}
+{% include "okhre/server.j2" %}
 }
 {% endfor %}

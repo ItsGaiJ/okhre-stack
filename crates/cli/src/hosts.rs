@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `ochre hosts …`: the hosts file's ochre block. Writing it needs admin
-//! rights, so this command starts `ochre-helper.exe` through the UAC prompt;
+//! `okhre hosts …`: the hosts file's okhre block. Writing it needs admin
+//! rights, so this command starts `okhre-helper.exe` through the UAC prompt;
 //! the agent never does.
 
 use std::process::ExitCode;
 
 use clap::Subcommand;
-use ochre_core::hosts::exit;
-use ochre_platform::PlatformError;
-use ochre_proto::{Call, ErrorBody, ErrorCode, HostsStatus};
+use okhre_core::hosts::exit;
+use okhre_platform::PlatformError;
+use okhre_proto::{Call, ErrorBody, ErrorCode, HostsStatus};
 
 use crate::{Failure, client, output, parse, print_json};
 
-const HELPER_EXE: &str = "ochre-helper.exe";
+const HELPER_EXE: &str = "okhre-helper.exe";
 
 #[derive(Debug, Subcommand)]
 pub enum HostsCommand {
@@ -25,7 +25,7 @@ pub enum HostsCommand {
     },
     /// Write the domains of the enabled projects to the hosts file (asks for admin rights)
     Sync,
-    /// Remove Ochre's block from the hosts file (asks for admin rights)
+    /// Remove Okhre's block from the hosts file (asks for admin rights)
     Clear,
 }
 
@@ -59,7 +59,7 @@ pub async fn run(command: HostsCommand) -> Result<ExitCode, Failure> {
             let status = status().await?;
             println!("Windows will ask for admin rights to update the hosts file.");
             run_helper(&status.root, true)?;
-            println!("Ochre's block is gone from the hosts file.");
+            println!("Okhre's block is gone from the hosts file.");
             Ok(ExitCode::SUCCESS)
         }
     }
@@ -69,14 +69,14 @@ async fn status() -> Result<HostsStatus, Failure> {
     parse(client::connect().await?.call(Call::HostsStatus).await?)
 }
 
-/// Runs the helper elevated from the folder of `ochre.exe` and waits for it.
+/// Runs the helper elevated from the folder of `okhre.exe` and waits for it.
 fn run_helper(root: &str, clear: bool) -> Result<(), Failure> {
     let helper = std::env::current_exe()
-        .map_err(|err| Failure::Local(format!("cannot locate ochre.exe: {err}")))?
+        .map_err(|err| Failure::Local(format!("cannot locate okhre.exe: {err}")))?
         .with_file_name(HELPER_EXE);
     if !helper.is_file() {
         return Err(Failure::Local(format!(
-            "{} is missing; it comes with ochre.exe",
+            "{} is missing; it comes with okhre.exe",
             helper.display()
         )));
     }
@@ -85,7 +85,7 @@ fn run_helper(root: &str, clear: bool) -> Result<(), Failure> {
     if clear {
         args.push("--clear");
     }
-    match ochre_platform::launch::run_elevated(&helper, &args) {
+    match okhre_platform::launch::run_elevated(&helper, &args) {
         Ok(0) => Ok(()),
         Ok(code) if code == exit::FLUSH_FAILED as u32 => {
             eprintln!(

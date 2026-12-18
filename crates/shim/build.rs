@@ -4,5 +4,5 @@
 mod windows_resource;
 
 fn main() {
-    windows_resource::embed("Ochre Stack shim for PHP and Composer");
+    windows_resource::embed("Okhre Stack shim for PHP and Composer");
 }

@@ -6,22 +6,22 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, anyhow};
-use ochre_core::certs;
-use ochre_core::config::{AppConfig, PhpPool};
-use ochre_core::layout::Layout;
-use ochre_core::lifecycle::FIRST_READY_TIMEOUT;
-use ochre_core::nginx::{ConfFile, Ports, Renderer, Served, Upstream};
-use ochre_core::plan;
-use ochre_core::ports::{
+use okhre_core::certs;
+use okhre_core::config::{AppConfig, PhpPool};
+use okhre_core::layout::Layout;
+use okhre_core::lifecycle::FIRST_READY_TIMEOUT;
+use okhre_core::nginx::{ConfFile, Ports, Renderer, Served, Upstream};
+use okhre_core::plan;
+use okhre_core::ports::{
     band_candidates, http_candidates, https_candidates, php_dispatcher_port, php_pool_port,
 };
-use ochre_core::process::process_spec;
-use ochre_core::project::Project;
-use ochre_core::service::{ServiceKind, ServiceSpec};
-use ochre_core::slots::{SlotKey, Slots, Tool};
-use ochre_core::time::rfc3339;
-use ochre_core::version::Slot;
-use ochre_proto::{HostsStatus, TlsImported, TlsStatus, Warning, WarningCode};
+use okhre_core::process::process_spec;
+use okhre_core::project::Project;
+use okhre_core::service::{ServiceKind, ServiceSpec};
+use okhre_core::slots::{SlotKey, Slots, Tool};
+use okhre_core::time::rfc3339;
+use okhre_core::version::Slot;
+use okhre_proto::{HostsStatus, TlsImported, TlsStatus, Warning, WarningCode};
 use tokio::sync::{broadcast, watch};
 
 use crate::dispatcher::{Dispatcher, Factory, Member};
@@ -1494,7 +1494,7 @@ fn nginx_workers(spawner: Spawner, master: u32, exe: &Path) -> HashSet<u32> {
         .into_iter()
         .filter(|&pid| pid != master)
         .filter(|&pid| {
-            ochre_platform::ports::process_path(pid).is_some_and(|path| {
+            okhre_platform::ports::process_path(pid).is_some_and(|path| {
                 path.to_string_lossy()
                     .eq_ignore_ascii_case(&exe.to_string_lossy())
             })
@@ -1522,7 +1522,7 @@ async fn wait_for_new_workers(spawner: Spawner, master: u32, exe: &Path, before:
 }
 
 /// The projects as nginx serves them: a local port that a program other than
-/// Ochre's nginx listens on is left out, so nginx can still start, and the
+/// Okhre's nginx listens on is left out, so nginx can still start, and the
 /// project gets `local_port_in_use`. The port is never moved: people type it.
 fn leave_out_taken_local_ports(
     layout: &Layout,
@@ -1534,7 +1534,7 @@ fn leave_out_taken_local_ports(
         .into_iter()
         .map(|mut project| {
             if let Some(port) = project.local_port
-                && let Some(owner) = ochre_platform::ports::port_owners(port)
+                && let Some(owner) = okhre_platform::ports::port_owners(port)
                     .into_iter()
                     .find(|owner| !owner.path.as_deref().is_some_and(|path| is_under(path, &ours)))
             {
@@ -1563,7 +1563,7 @@ fn is_under(path: &Path, dir: &Path) -> bool {
 fn owner_warning(
     code: WarningCode,
     port: u16,
-    owner: Option<ochre_platform::ports::PortOwner>,
+    owner: Option<okhre_platform::ports::PortOwner>,
 ) -> Warning {
     let mut warning = Warning::new(code).with("port", port);
     if let Some(owner) = owner {
@@ -1584,7 +1584,7 @@ fn port_warning(preferred: u16, port: u16) -> Option<Warning> {
     Some(owner_warning(
         WarningCode::PortInUse,
         preferred,
-        ochre_platform::ports::port_owner(preferred),
+        okhre_platform::ports::port_owner(preferred),
     ))
 }
 
@@ -1701,11 +1701,11 @@ mod tests {
 preset = \"static\"
 "
         );
-        let checks = ochre_core::project::Checks {
+        let checks = okhre_core::project::Checks {
             is_dir: &|_| true,
             preset_exists: &|_| true,
         };
-        let mut project = ochre_core::project::parse(id, &text, &checks).unwrap().0;
+        let mut project = okhre_core::project::parse(id, &text, &checks).unwrap().0;
         // Test ports come from the OS, outside the range a file may name.
         project.local_port = Some(local_port);
         project
@@ -1719,7 +1719,7 @@ preset = \"static\"
             let probe = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
             probe.local_addr().unwrap().port()
         };
-        let layout = Layout::new(Path::new("D:/ochre"));
+        let layout = Layout::new(Path::new("D:/okhre"));
         let (served, blocked) = leave_out_taken_local_ports(
             &layout,
             vec![project("shop", held_port), project("blog", free_port)],
@@ -1733,14 +1733,14 @@ preset = \"static\"
     }
 
     #[test]
-    fn ochres_own_binaries_are_recognised_by_folder() {
-        let bin = Path::new(r"D:\Ochre\bin\nginx");
+    fn okhres_own_binaries_are_recognised_by_folder() {
+        let bin = Path::new(r"D:\Okhre\bin\nginx");
         assert!(is_under(
-            Path::new(r"d:\ochre\BIN\nginx\1.30.8\nginx.exe"),
+            Path::new(r"d:\okhre\BIN\nginx\1.30.8\nginx.exe"),
             bin
         ));
         assert!(!is_under(
-            Path::new(r"D:\Ochre\bin\nginx-old\nginx.exe"),
+            Path::new(r"D:\Okhre\bin\nginx-old\nginx.exe"),
             bin
         ));
         assert!(!is_under(Path::new(r"C:\wamp\bin\nginx\nginx.exe"), bin));

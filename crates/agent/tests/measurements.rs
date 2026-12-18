@@ -3,11 +3,11 @@
 //! Measurements against a running agent serving `tests/fixtures/www` as the
 //! project `spike`. Run one at a time:
 //!
-//!   $env:OCHRE_ROOT = 'D:\ochre-dev'
-//!   cargo test -p ochre-agent --test measurements -- --ignored --nocapture <name>
+//!   $env:OKHRE_ROOT = 'D:\okhre-dev'
+//!   cargo test -p okhre-agent --test measurements -- --ignored --nocapture <name>
 //!
 //! The project's port and PHP version are read from
-//! `<OCHRE_ROOT>/etc/projects/spike.toml`; `OCHRE_TEST_URL` overrides the URL.
+//! `<OKHRE_ROOT>/etc/projects/spike.toml`; `OKHRE_TEST_URL` overrides the URL.
 //! Tests that change the pool put `app.toml` back afterwards.
 
 mod common;
@@ -16,13 +16,13 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use ochre_proto::{Call, Outcome, PhpSetPool, ServiceState, ServiceStatus};
+use okhre_proto::{Call, Outcome, PhpSetPool, ServiceState, ServiceStatus};
 use reqwest::StatusCode;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
 fn root() -> PathBuf {
-    PathBuf::from(std::env::var("OCHRE_ROOT").expect("set OCHRE_ROOT to reach the running agent"))
+    PathBuf::from(std::env::var("OKHRE_ROOT").expect("set OKHRE_ROOT to reach the running agent"))
 }
 
 /// A value of `etc/projects/spike.toml`, quotes removed.
@@ -37,7 +37,7 @@ fn spike(key: &str) -> String {
 }
 
 fn base_url() -> String {
-    std::env::var("OCHRE_TEST_URL")
+    std::env::var("OKHRE_TEST_URL")
         .unwrap_or_else(|_| format!("http://127.0.0.1:{}", spike("local_port")))
 }
 

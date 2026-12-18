@@ -9,7 +9,7 @@ import { Texts } from "texts.slint";
 import { Site, SiteState, Proc, Sched, Panel, Ask, Conn, Tone } from "types.slint";
 import { AgentBanner, Badge, BaselineText, Button, Dot, Icon, IconButton, Icons, ListRow, MenuFrame, MenuItem, Message, PageHeader, RowCard, Scroller, Switch } from "controls.slint";
 
-// A process or schedule from the site's .ochre.toml: edited there, not here.
+// A process or schedule from the site's .okhre.toml: edited there, not here.
 component SharedChip inherits Badge {
     text: @tr("Shared");
     tone: Tone.off;
@@ -388,7 +388,7 @@ component SiteCommands inherits RowCard {
             spacing: Theme.row-gap;
             Message {
                 tone: Tone.warn;
-                text: @tr("The commands in its .ochre.toml wait for your approval.");
+                text: @tr("The commands in its .okhre.toml wait for your approval.");
                 horizontal-stretch: 1;
                 vertical-alignment: center;
             }

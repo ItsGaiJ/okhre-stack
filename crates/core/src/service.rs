@@ -24,7 +24,7 @@ pub enum ServiceKind {
 }
 
 /// How the agent tells that a service answers. Whatever the check, the
-/// listening socket must also belong to the process Ochre started.
+/// listening socket must also belong to the process Okhre started.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Health {
     /// The port accepts a TCP connection.

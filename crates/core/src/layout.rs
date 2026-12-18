@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Where things live under the Ochre root folder.
+//! Where things live under the Okhre root folder.
 
 use std::path::{Path, PathBuf};
 
@@ -12,18 +12,18 @@ pub struct Layout {
     root: PathBuf,
 }
 
-/// The root the agent uses: `explicit` (`--root`), else `OCHRE_ROOT`, else
+/// The root the agent uses: `explicit` (`--root`), else `OKHRE_ROOT`, else
 /// `agent_dir`, the folder holding the agent's exe. Clients that launch the
 /// agent call it too, to find the agent's startup error.
 pub fn agent_root(explicit: Option<PathBuf>, agent_dir: &Path) -> std::io::Result<PathBuf> {
     let root = explicit
-        .or_else(|| std::env::var_os("OCHRE_ROOT").map(PathBuf::from))
+        .or_else(|| std::env::var_os("OKHRE_ROOT").map(PathBuf::from))
         .unwrap_or_else(|| agent_dir.to_path_buf());
     // Not canonicalize(): its \\?\ prefix breaks nginx paths.
     std::path::absolute(root)
 }
 
-/// Whether Ochre can run in `root`: letters A-Z, digits, spaces and
+/// Whether Okhre can run in `root`: letters A-Z, digits, spaces and
 /// punctuation only. MySQL and PHP read their option files in the Windows
 /// code page and nginx its arguments, so any other character breaks them.
 pub fn root_path_is_plain(root: &Path) -> bool {
@@ -75,8 +75,8 @@ impl Layout {
     }
 
     /// Generated: the values that depend on the active patch.
-    pub fn php_ochre_ini(&self, slot: Slot) -> PathBuf {
-        self.php_conf_d(slot).join("00-ochre.ini")
+    pub fn php_okhre_ini(&self, slot: Slot) -> PathBuf {
+        self.php_conf_d(slot).join("00-okhre.ini")
     }
 
     /// Generated while Xdebug is on for the slot, removed when it is off.
@@ -94,7 +94,7 @@ impl Layout {
         self.root.join("bin").join(tool.name())
     }
 
-    /// `bin/shim`: `php.exe` and `composer.exe`, copies of `ochre-shim.exe`.
+    /// `bin/shim`: `php.exe` and `composer.exe`, copies of `okhre-shim.exe`.
     pub fn shim_dir(&self) -> PathBuf {
         self.root.join("bin").join("shim")
     }
@@ -110,12 +110,12 @@ impl Layout {
         }
     }
 
-    /// `etc/mysql/8.4/`: the user's `my.ini` and Ochre's `conf.d/`.
+    /// `etc/mysql/8.4/`: the user's `my.ini` and Okhre's `conf.d/`.
     pub fn mysql_etc_dir(&self, slot: Slot) -> PathBuf {
         self.root.join("etc").join("mysql").join(slot.to_string())
     }
 
-    /// The user's, written once; included first by `conf.d/00-ochre.cnf`.
+    /// The user's, written once; included first by `conf.d/00-okhre.cnf`.
     pub fn mysql_ini(&self, slot: Slot) -> PathBuf {
         self.mysql_etc_dir(slot).join("my.ini")
     }
@@ -126,8 +126,8 @@ impl Layout {
 
     /// Generated: port, address and folders; mysqld starts with
     /// `--defaults-file` on it.
-    pub fn mysql_ochre_cnf(&self, slot: Slot) -> PathBuf {
-        self.mysql_conf_d(slot).join("00-ochre.cnf")
+    pub fn mysql_okhre_cnf(&self, slot: Slot) -> PathBuf {
+        self.mysql_conf_d(slot).join("00-okhre.cnf")
     }
 
     /// Written by mysqld; the agent follows it into the service's log.
@@ -152,19 +152,19 @@ impl Layout {
             .join(format!("{slot}.{suffix}"))
     }
 
-    /// `etc/redis/8.12/`: the user's `redis.conf` and Ochre's `00-ochre.conf`.
+    /// `etc/redis/8.12/`: the user's `redis.conf` and Okhre's `00-okhre.conf`.
     pub fn redis_etc_dir(&self, slot: Slot) -> PathBuf {
         self.root.join("etc").join("redis").join(slot.to_string())
     }
 
-    /// The user's, written once; included first by `00-ochre.conf`.
+    /// The user's, written once; included first by `00-okhre.conf`.
     pub fn redis_conf(&self, slot: Slot) -> PathBuf {
         self.redis_etc_dir(slot).join("redis.conf")
     }
 
     /// Generated: port, address and data folder; redis-server starts on it.
-    pub fn redis_ochre_conf(&self, slot: Slot) -> PathBuf {
-        self.redis_etc_dir(slot).join("00-ochre.conf")
+    pub fn redis_okhre_conf(&self, slot: Slot) -> PathBuf {
+        self.redis_etc_dir(slot).join("00-okhre.conf")
     }
 
     /// Where RustFS would write log files of its own (it logs to stdout).
@@ -274,7 +274,7 @@ impl Layout {
         self.root.join("etc").join("templates")
     }
 
-    /// Ochre's local CA: `ca.crt` and `ca.key`.
+    /// Okhre's local CA: `ca.crt` and `ca.key`.
     pub fn ca_dir(&self) -> PathBuf {
         self.root.join("certs").join("ca")
     }
@@ -299,7 +299,7 @@ impl Layout {
         self.site_certs_dir().join(format!("{id}.key"))
     }
 
-    /// The domains the hosts file should hold, for `ochre-helper`.
+    /// The domains the hosts file should hold, for `okhre-helper`.
     pub fn hosts_wanted(&self) -> PathBuf {
         self.root.join("run").join("hosts.wanted")
     }
@@ -363,9 +363,9 @@ mod tests {
     #[test]
     fn a_root_with_spaces_and_punctuation_is_plain() {
         for root in [
-            r"C:\Ochre",
-            r"D:\ochre dev",
-            r"E:\My Tools (x64)\ochre-stack_2",
+            r"C:\Okhre",
+            r"D:\okhre dev",
+            r"E:\My Tools (x64)\okhre-stack_2",
         ] {
             assert!(root_path_is_plain(Path::new(root)), "{root}");
         }
@@ -374,9 +374,9 @@ mod tests {
     #[test]
     fn a_root_with_an_accent_or_other_script_is_refused() {
         for root in [
-            r"C:\Ochre été",
-            r"C:\Users\Zoë\ochre",
-            r"D:\開発\ochre",
+            r"C:\Okhre été",
+            r"C:\Users\Zoë\okhre",
+            r"D:\開発\okhre",
             "C:\\a\tb",
         ] {
             assert!(!root_path_is_plain(Path::new(root)), "{root}");
@@ -385,44 +385,44 @@ mod tests {
 
     #[test]
     fn temp_folders_sit_under_the_root() {
-        let layout = Layout::new(r"D:\ochre dev");
+        let layout = Layout::new(r"D:\okhre dev");
         assert_eq!(
             forward_slashes(&layout.mysql_temp_dir(slot())),
-            "D:/ochre dev/temp/mysql/8.4"
+            "D:/okhre dev/temp/mysql/8.4"
         );
         assert_eq!(
             forward_slashes(&layout.php_upload_dir(slot())),
-            "D:/ochre dev/temp/php/8.4/uploads"
+            "D:/okhre dev/temp/php/8.4/uploads"
         );
         assert_eq!(
             forward_slashes(&layout.php_session_dir(slot())),
-            "D:/ochre dev/temp/php/8.4/sessions"
+            "D:/okhre dev/temp/php/8.4/sessions"
         );
     }
 
     #[test]
     fn paths_sit_under_the_root() {
-        let layout = Layout::new(r"D:\ochre-dev");
+        let layout = Layout::new(r"D:\okhre-dev");
         assert_eq!(
             forward_slashes(&layout.state_file()),
-            "D:/ochre-dev/run/state.json"
+            "D:/okhre-dev/run/state.json"
         );
         assert_eq!(
             forward_slashes(&layout.php_ini(slot())),
-            "D:/ochre-dev/etc/php/8.4/php.ini"
+            "D:/okhre-dev/etc/php/8.4/php.ini"
         );
         assert_eq!(
             forward_slashes(&layout.php_log_file(slot(), 2)),
-            "D:/ochre-dev/logs/php84/2.log"
+            "D:/okhre-dev/logs/php84/2.log"
         );
     }
 
     #[test]
     fn resolve_keeps_absolute_paths() {
-        let layout = Layout::new(r"D:\ochre-dev");
+        let layout = Layout::new(r"D:\okhre-dev");
         assert_eq!(
             forward_slashes(&layout.resolve(Path::new("bin/php/8.4.27"))),
-            "D:/ochre-dev/bin/php/8.4.27"
+            "D:/okhre-dev/bin/php/8.4.27"
         );
         assert_eq!(
             layout.resolve(Path::new(r"E:\php")),

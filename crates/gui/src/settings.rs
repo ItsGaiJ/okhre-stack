@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The GUI's own preferences, per Windows user in `%APPDATA%\Ochre Stack\gui.toml`
+//! The GUI's own preferences, per Windows user in `%APPDATA%\Okhre Stack\gui.toml`
 //! (owner's decision): the GUI needs them before it reaches the agent, and may
-//! not know the root folder then. The only file Ochre writes outside the root.
+//! not know the root folder then. The only file Okhre writes outside the root.
 
 use std::path::{Path, PathBuf};
 
@@ -17,12 +17,12 @@ pub enum Appearance {
     Dark,
 }
 
-/// Ochre, the default; Flat, the look before it; Crisp; Glass.
+/// Okhre, the default; Flat, the look before it; Crisp; Glass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Style {
     #[default]
-    Ochre,
+    Okhre,
     Flat,
     Crisp,
     Glass,
@@ -59,7 +59,7 @@ pub struct Settings {
     /// A bundled translation: "en" or "fr".
     pub language: String,
     pub appearance: Appearance,
-    /// None until the user picks a style; Ochre is shown meanwhile.
+    /// None until the user picks a style; Okhre is shown meanwhile.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub style: Option<Style>,
     pub density: Density,
@@ -98,7 +98,7 @@ impl Default for Settings {
 
 /// None when APPDATA is not set; the settings then last for this run only.
 pub fn path() -> Option<PathBuf> {
-    ochre_platform::gui_settings::file()
+    okhre_platform::gui_settings::file()
 }
 
 /// A missing file gives the defaults; an unreadable one too, with a warning.
@@ -173,7 +173,7 @@ mod tests {
     #[test]
     fn reads_every_style() {
         for (name, style) in [
-            ("ochre", Style::Ochre),
+            ("okhre", Style::Okhre),
             ("flat", Style::Flat),
             ("crisp", Style::Crisp),
             ("glass", Style::Glass),
@@ -185,7 +185,7 @@ mod tests {
 
     #[test]
     fn save_then_load_and_bad_files() {
-        let dir = std::env::temp_dir().join(format!("ochre-gui-settings-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("okhre-gui-settings-{}", std::process::id()));
         let path = dir.join("gui.toml");
         assert_eq!(load(&path), Settings::default());
 

@@ -8,7 +8,7 @@ use std::io::Read;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use ochre_core::provider::Sha256;
+use okhre_core::provider::Sha256;
 use pgp::composed::{Deserializable, DetachedSignature, SignedPublicKey};
 use pgp::types::KeyDetails;
 use tokio::sync::mpsc;
@@ -25,7 +25,7 @@ pub enum SignatureError {
     Key(String),
     #[error("not a signature: {0}")]
     Unreadable(String),
-    #[error("made by key {0}, which Ochre does not hold")]
+    #[error("made by key {0}, which Okhre does not hold")]
     OtherKey(String),
     #[error("made after the key expired")]
     AfterExpiry,
@@ -34,14 +34,14 @@ pub enum SignatureError {
 }
 
 impl SignatureError {
-    /// The file is not what was signed, rather than a signature Ochre
+    /// The file is not what was signed, rather than a signature Okhre
     /// cannot check.
     pub fn is_mismatch(&self) -> bool {
         matches!(self, SignatureError::Mismatch(_))
     }
 }
 
-/// A key Ochre trusts for the signatures made before it expires.
+/// A key Okhre trusts for the signatures made before it expires.
 #[derive(Clone)]
 pub struct TrustedKey {
     key: SignedPublicKey,
@@ -318,7 +318,7 @@ mod tests {
 
     #[test]
     fn a_file_is_read_once_for_its_hash_and_its_signature() {
-        let dir = std::env::temp_dir().join(format!("ochre-sig-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("okhre-sig-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("data.txt");
         std::fs::write(&path, DATA).unwrap();

@@ -1,29 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `ochre-helper.exe`, the only code Ochre runs elevated. It rewrites the
-//! `# BEGIN ochre` … `# END ochre` block of the hosts file and nothing else,
+//! `okhre-helper.exe`, the only code Okhre runs elevated. It rewrites the
+//! `# BEGIN okhre` … `# END okhre` block of the hosts file and nothing else,
 //! and opens no network connection. The CLI or the GUI starts it through
 //! the UAC prompt when the user asks; the agent never does.
 //!
-//! `ochre-helper hosts --root <root>` writes the domains of
+//! `okhre-helper hosts --root <root>` writes the domains of
 //! `<root>/run/hosts.wanted`; `--clear` removes the block. The exit codes are
-//! in `ochre_core::hosts::exit`.
+//! in `okhre_core::hosts::exit`.
 
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: ochre-helper hosts --root <root> [--clear]";
+const USAGE: &str = "usage: okhre-helper hosts --root <root> [--clear]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version" || a == "-V") {
-        println!("ochre-helper {}", env!("CARGO_PKG_VERSION"));
+        println!("okhre-helper {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
     let code = match parse(&args) {
         Some(command) => run(&command),
         None => {
             eprintln!("{USAGE}");
-            ochre_core::hosts::exit::USAGE
+            okhre_core::hosts::exit::USAGE
         }
     };
     ExitCode::from(u8::try_from(code).unwrap_or(1))
@@ -54,8 +54,8 @@ fn parse(args: &[String]) -> Option<Hosts> {
 
 #[cfg(windows)]
 fn run(command: &Hosts) -> i32 {
-    use ochre_core::hosts::{self, HostsError, exit};
-    use ochre_core::layout::Layout;
+    use okhre_core::hosts::{self, HostsError, exit};
+    use okhre_core::layout::Layout;
 
     let layout = Layout::new(&command.root);
     let domains = if command.clear {
@@ -70,7 +70,7 @@ fn run(command: &Hosts) -> i32 {
             Err(_) => return exit::WANTED_UNREADABLE,
         }
     };
-    let Ok(path) = ochre_platform::system::hosts_file() else {
+    let Ok(path) = okhre_platform::system::hosts_file() else {
         return exit::HOSTS_UNREADABLE;
     };
     let Ok(text) = std::fs::read(&path) else {
@@ -92,7 +92,7 @@ fn run(command: &Hosts) -> i32 {
 
 #[cfg(not(windows))]
 fn run(_: &Hosts) -> i32 {
-    eprintln!("ochre-helper only runs on Windows");
+    eprintln!("okhre-helper only runs on Windows");
     1
 }
 
@@ -150,11 +150,11 @@ fn write_in_place(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
 
 #[cfg(windows)]
 fn flush_dns() -> i32 {
-    use ochre_core::hosts::exit;
+    use okhre_core::hosts::exit;
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-    let Ok(dir) = ochre_platform::system::system_dir() else {
+    let Ok(dir) = okhre_platform::system::system_dir() else {
         return exit::FLUSH_FAILED;
     };
     let status = std::process::Command::new(dir.join("ipconfig.exe"))
@@ -180,8 +180,8 @@ mod tests {
 
     #[test]
     fn parses_only_the_hosts_command_with_an_absolute_root() {
-        let sync = parse(&args(&["hosts", "--root", r"D:\ochre dev"])).unwrap();
-        assert_eq!(sync.root, std::path::Path::new(r"D:\ochre dev"));
+        let sync = parse(&args(&["hosts", "--root", r"D:\okhre dev"])).unwrap();
+        assert_eq!(sync.root, std::path::Path::new(r"D:\okhre dev"));
         assert!(!sync.clear);
         assert!(
             parse(&args(&["hosts", "--clear", "--root", r"D:\o"]))

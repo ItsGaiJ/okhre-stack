@@ -10,13 +10,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use ochre_core::cron::{Cron, LocalMinute, MinuteClock};
-use ochre_core::layout::Layout;
-use ochre_core::process::{self, ScheduleDef, process_spec};
-use ochre_core::project::{self, Project};
-use ochre_core::time::rfc3339;
-use ochre_platform::ChildJob;
-use ochre_proto::{Event, ScheduleStatus};
+use okhre_core::cron::{Cron, LocalMinute, MinuteClock};
+use okhre_core::layout::Layout;
+use okhre_core::process::{self, ScheduleDef, process_spec};
+use okhre_core::project::{self, Project};
+use okhre_core::time::rfc3339;
+use okhre_platform::ChildJob;
+use okhre_proto::{Event, ScheduleStatus};
 use tokio::sync::mpsc;
 
 use crate::error::AgentError;
@@ -121,7 +121,7 @@ impl Scheduler {
                 let due = Cron::parse(&def.cron).is_ok_and(|cron| cron.matches(now));
                 if due && !self.launch(project, def).await {
                     let line = format!(
-                        "[ochre] schedule_skipped project={} cron={}",
+                        "[okhre] schedule_skipped project={} cron={}",
                         project.id,
                         quoted(&def.cron)
                     );
@@ -151,7 +151,7 @@ impl Scheduler {
         self.log(
             &project.id,
             format!(
-                "[ochre] schedule_started cron={} cmd={}",
+                "[okhre] schedule_started cron={} cmd={}",
                 quoted(&def.cron),
                 quoted(&def.cmd)
             ),
@@ -205,7 +205,7 @@ impl Scheduler {
                 .log(
                     &key.project,
                     format!(
-                        "[ochre] schedule_exited cron={} exit_code={code_text} seconds={seconds:.1}",
+                        "[okhre] schedule_exited cron={} exit_code={code_text} seconds={seconds:.1}",
                         quoted(&key.cron)
                     ),
                 )
@@ -304,7 +304,7 @@ fn until_next_minute(now: SystemTime) -> Duration {
 }
 
 fn local_minute() -> Option<LocalMinute> {
-    let now = ochre_platform::system::local_time(SystemTime::now())?;
+    let now = okhre_platform::system::local_time(SystemTime::now())?;
     Some(LocalMinute {
         year: now.year,
         month: now.month,

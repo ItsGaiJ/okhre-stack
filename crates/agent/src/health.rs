@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Whether a service answers, and whether it is the process Ochre started
+//! Whether a service answers, and whether it is the process Okhre started
 //! that answers on its port.
 
 use std::net::Ipv4Addr;
 use std::path::Path;
 use std::time::Duration;
 
-use ochre_core::service::{
+use okhre_core::service::{
     Health, ServiceSpec, http_status, mysql_handshake_version, version_of_slot,
 };
-use ochre_platform::ports::{PortOwner, port_owners};
+use okhre_platform::ports::{PortOwner, port_owners};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
@@ -162,7 +162,7 @@ fn same_path(a: &Path, b: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ochre_core::service::ServiceKind;
+    use okhre_core::service::ServiceKind;
     use std::path::PathBuf;
     use tokio::net::TcpListener;
 
@@ -171,12 +171,12 @@ mod tests {
             name: "fake".to_owned(),
             group: None,
             kind: ServiceKind::Mailpit,
-            exe: PathBuf::from(r"D:\ochre\bin\fake\fake.exe"),
+            exe: PathBuf::from(r"D:\okhre\bin\fake\fake.exe"),
             args: Vec::new(),
             env: Vec::new(),
-            cwd: PathBuf::from(r"D:\ochre"),
+            cwd: PathBuf::from(r"D:\okhre"),
             port,
-            log_file: PathBuf::from(r"D:\ochre\logs\fake.log"),
+            log_file: PathBuf::from(r"D:\okhre\logs\fake.log"),
             followed_logs: Vec::new(),
             health,
             held_ports: Vec::new(),
@@ -308,12 +308,12 @@ mod tests {
 
     #[test]
     fn owners_that_cannot_be_read_are_not_reported() {
-        let exe = Path::new(r"D:\Ochre\bin\nginx\1.30.8\nginx.exe");
+        let exe = Path::new(r"D:\Okhre\bin\nginx\1.30.8\nginx.exe");
         assert!(foreign_owner(&[], Some(7), exe).is_none());
         let worker = PortOwner {
             pid: 9,
             process: Some("nginx.exe".to_owned()),
-            path: Some(PathBuf::from("d:/ochre/BIN/nginx/1.30.8/NGINX.EXE")),
+            path: Some(PathBuf::from("d:/okhre/BIN/nginx/1.30.8/NGINX.EXE")),
         };
         assert!(foreign_owner(std::slice::from_ref(&worker), Some(7), exe).is_none());
         let wamp = PortOwner {

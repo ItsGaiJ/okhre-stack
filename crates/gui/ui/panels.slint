@@ -635,8 +635,8 @@ component PoolBody inherits VerticalLayout {
     }
 }
 
-// approve: a site's .ochre.toml commands, to run them; share: the
-// .ochre.toml the site would write into its folder.
+// approve: a site's .okhre.toml commands, to run them; share: the
+// .okhre.toml the site would write into its folder.
 component SharedBody inherits VerticalLayout {
     in property <Panel> panel;
     callback confirm(Panel);
@@ -656,7 +656,7 @@ component SharedBody inherits VerticalLayout {
 
     if root.panel.note != "": Message {
         tone: Tone.warn;
-        text: @tr("The env of {} is left out: .ochre.toml never holds it.", root.panel.note);
+        text: @tr("The env of {} is left out: .okhre.toml never holds it.", root.panel.note);
     }
 
     if root.panel.kind == "share": Hint {
@@ -674,7 +674,7 @@ component SharedBody inherits VerticalLayout {
         }
 
         Button {
-            text: root.panel.kind == "approve" ? @tr("Approve") : root.panel.exists ? @tr("Replace") : @tr("Write .ochre.toml");
+            text: root.panel.kind == "approve" ? @tr("Approve") : root.panel.exists ? @tr("Replace") : @tr("Write .okhre.toml");
             primary: true;
             clicked => {
                 root.confirm(root.panel);

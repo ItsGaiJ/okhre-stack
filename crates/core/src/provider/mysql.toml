@@ -1,6 +1,6 @@
 # How long each MySQL line gets fixes. The versions themselves come from the
 # tags of https://github.com/mysql/mysql-server: MySQL's own pages refuse
-# clients they do not know, so Ochre cannot read them.
+# clients they do not know, so Okhre cannot read them.
 #
 # A line listed here is offered with its support; a line newer than all of
 # them is an Innovation line (MySQL marks its LTS lines when it releases

@@ -4,8 +4,8 @@
 //! `project.add` or `project.update`, and the agent's errors placed under
 //! the field they are about. No Slint types here.
 
-use ochre_core::project::{DomainWarningKind, check_domain, default_docroot, php_allowed};
-use ochre_proto::{ErrorBody, ErrorCode, ProjectRecord, ProjectUpdate, WarningCode};
+use okhre_core::project::{DomainWarningKind, check_domain, default_docroot, php_allowed};
+use okhre_proto::{ErrorBody, ErrorCode, ProjectRecord, ProjectUpdate, WarningCode};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FormData {
@@ -20,7 +20,7 @@ pub struct FormData {
     pub domains: Vec<String>,
     pub tls: bool,
     pub proxy_port: String,
-    /// Approve the folder's `.ochre.toml` commands with this hash once added.
+    /// Approve the folder's `.okhre.toml` commands with this hash once added.
     pub approve: Option<String>,
 }
 

@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use anyhow::Context;
-use ochre_platform::pipe::PipeAcl;
-use ochre_proto::{
+use okhre_platform::pipe::PipeAcl;
+use okhre_proto::{
     BadRequest, Call, Empty, ErrorBody, ErrorCode, Event, HelloResult, LogLines, PROTOCOL_VERSION,
     Request, Response, Restarted, Started, Stopped, Topic,
 };
@@ -194,7 +194,7 @@ async fn handshake(lines: &mut PipeLines, outbox: &mpsc::Sender<String>) -> Hand
     outcome
 }
 
-/// An older or newer `ochre agent stop`, or the window's *Restart the agent*:
+/// An older or newer `okhre agent stop`, or the window's *Restart the agent*:
 /// after `protocol_mismatch`, one more line is read and only `agent.shutdown`
 /// is taken, whose shape every version keeps.
 async fn shutdown_from_other_version(

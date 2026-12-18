@@ -3,13 +3,13 @@
 //! Errors with a protocol code. Anything else reaching a client becomes
 //! `internal_error` with the error chain as its `detail` parameter.
 
-use ochre_core::config::ConfigError;
-use ochre_core::nginx::RenderError;
-use ochre_core::project::ProjectError;
-use ochre_core::provider::ProviderError;
-use ochre_core::slots::{SlotError, Tool};
-use ochre_core::version::Slot;
-use ochre_proto::{ErrorBody, ErrorCode};
+use okhre_core::config::ConfigError;
+use okhre_core::nginx::RenderError;
+use okhre_core::project::ProjectError;
+use okhre_core::provider::ProviderError;
+use okhre_core::slots::{SlotError, Tool};
+use okhre_core::version::Slot;
+use okhre_proto::{ErrorBody, ErrorCode};
 
 use crate::download::DownloadError;
 use crate::extract::ExtractError;
@@ -448,7 +448,7 @@ mod tests {
 
     #[test]
     fn config_problems_carry_where_they_are() {
-        let problem = ochre_core::config::AppConfig::parse(
+        let problem = okhre_core::config::AppConfig::parse(
             "[nginx]
 slot = \"1.30\"
 port = 1

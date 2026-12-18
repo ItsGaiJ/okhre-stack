@@ -110,7 +110,7 @@ mod tests {
     use super::*;
 
     fn file_with(name: &str, text: &str) -> std::path::PathBuf {
-        let path = std::env::temp_dir().join(format!("ochre-tail-{}-{name}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("okhre-tail-{}-{name}", std::process::id()));
         std::fs::write(&path, text).unwrap();
         path
     }
@@ -164,7 +164,7 @@ mod tests {
 
     #[test]
     fn missing_file_is_empty() {
-        let path = std::env::temp_dir().join("ochre-tail-does-not-exist");
+        let path = std::env::temp_dir().join("okhre-tail-does-not-exist");
         assert!(tail(&path, 5).unwrap().is_empty());
     }
 }

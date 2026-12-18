@@ -39,7 +39,7 @@ jobs:
           $dumpbin = & $vswhere -latest -products * -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
           if (-not $dumpbin) { Write-Host '::error::dumpbin.exe not found'; exit 1 }
           $failed = $false
-          foreach ($exe in 'ochre-agent', 'ochre', 'ochre-gui', 'ochre-helper', 'ochre-shim') {
+          foreach ($exe in 'okhre-agent', 'okhre', 'okhre-gui', 'okhre-helper', 'okhre-shim') {
             $dlls = & $dumpbin /nologo /dependents "target\debug\$exe.exe" |
               Where-Object { $_ -match '^\s+\S+\.dll\s*$' } | ForEach-Object { $_.Trim() }
             $runtime = $dlls | Where-Object { $_ -match '^(vcruntime|msvcp|ucrtbase|api-ms-win-crt-)' }

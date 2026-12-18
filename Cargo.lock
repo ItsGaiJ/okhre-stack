@@ -4179,14 +4179,23 @@ dependencies = [
 ]
 
 [[package]]
-name = "ochre-agent"
+name = "oid-registry"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "12f40cff3dde1b6087cc5d5f5d4d65712f34016a03ed60e9c08dcc392736b5b7"
+dependencies = [
+ "asn1-rs",
+]
+
+[[package]]
+name = "okhre-agent"
 version = "0.0.1"
 dependencies = [
  "anyhow",
  "clap",
- "ochre-core",
- "ochre-platform",
- "ochre-proto",
+ "okhre-core",
+ "okhre-platform",
+ "okhre-proto",
  "pgp",
  "rcgen",
  "reqwest",
@@ -4204,14 +4213,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "ochre-cli"
+name = "okhre-cli"
 version = "0.0.1"
 dependencies = [
  "anyhow",
  "clap",
- "ochre-core",
- "ochre-platform",
- "ochre-proto",
+ "okhre-core",
+ "okhre-platform",
+ "okhre-proto",
  "serde",
  "serde_json",
  "tokio",
@@ -4222,7 +4231,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "ochre-core"
+name = "okhre-core"
 version = "0.0.1"
 dependencies = [
  "minijinja",
@@ -4235,13 +4244,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "ochre-gui"
+name = "okhre-gui"
 version = "0.0.1"
 dependencies = [
  "anyhow",
- "ochre-core",
- "ochre-platform",
- "ochre-proto",
+ "okhre-core",
+ "okhre-platform",
+ "okhre-proto",
  "serde",
  "serde_json",
  "slint",
@@ -4255,16 +4264,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "ochre-helper"
+name = "okhre-helper"
 version = "0.0.1"
 dependencies = [
- "ochre-core",
- "ochre-platform",
+ "okhre-core",
+ "okhre-platform",
  "winresource",
 ]
 
 [[package]]
-name = "ochre-platform"
+name = "okhre-platform"
 version = "0.0.1"
 dependencies = [
  "thiserror 2.0.21",
@@ -4273,10 +4282,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "ochre-proto"
+name = "okhre-proto"
 version = "0.0.1"
 dependencies = [
- "ochre-platform",
+ "okhre-platform",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -4284,21 +4293,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "ochre-shim"
+name = "okhre-shim"
 version = "0.0.1"
 dependencies = [
- "ochre-core",
- "ochre-platform",
+ "okhre-core",
+ "okhre-platform",
  "winresource",
-]
-
-[[package]]
-name = "oid-registry"
-version = "0.8.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "12f40cff3dde1b6087cc5d5f5d4d65712f34016a03ed60e9c08dcc392736b5b7"
-dependencies = [
- "asn1-rs",
 ]
 
 [[package]]

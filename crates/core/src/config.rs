@@ -22,7 +22,7 @@ pub enum ConfigReason {
     Syntax,
     UnknownKey,
     MissingKey,
-    /// A key that an older Ochre used and this one no longer reads.
+    /// A key that an older Okhre used and this one no longer reads.
     KeyRemoved,
     InvalidValue,
 }
@@ -49,7 +49,7 @@ pub struct ConfigError {
     pub reason: ConfigReason,
     pub key: Option<String>,
     pub line: Option<usize>,
-    /// The TOML parser's own message. None for Ochre's own checks, whose
+    /// The TOML parser's own message. None for Okhre's own checks, whose
     /// explanation only goes to the log: clients get codes, not sentences.
     pub parser_message: Option<String>,
     explanation: String,
@@ -229,7 +229,7 @@ fn quoted_name(message: &str) -> Option<&str> {
 
 /// What `etc/app.toml` holds when it does not exist: the agent writes this,
 /// so the user sees what can be changed. Every key is optional.
-pub const DEFAULT_APP_TOML: &str = r#"# Ochre Stack settings. Every key is optional; the values shown are the defaults.
+pub const DEFAULT_APP_TOML: &str = r#"# Okhre Stack settings. Every key is optional; the values shown are the defaults.
 
 [nginx]
 # slot = "1.30"           # the installed nginx version to run; default: the highest
@@ -238,7 +238,7 @@ pub const DEFAULT_APP_TOML: &str = r#"# Ochre Stack settings. Every key is optio
 
 # [php]
 # default = "8.4"         # the version `php` runs in a terminal outside any project
-#                         # (`ochre shim on`); default: the highest installed
+#                         # (`okhre shim on`); default: the highest installed
 
 # [composer]
 # default = "2"           # the slot `composer` uses, or 2.2 when the project's PHP
@@ -250,14 +250,14 @@ pub const DEFAULT_APP_TOML: &str = r#"# Ochre Stack settings. Every key is optio
 # max = 8                 # at most 9; more start while all are busy
 # idle = 300              # seconds before an extra process stops
 # max_requests = 0        # requests before a php-cgi process is replaced; 0: never
-# hold = false            # true: `ochre php update` leaves this version alone
+# hold = false            # true: `okhre php update` leaves this version alone
 # run = false             # true: runs even when no enabled project uses it
 
 # A section per MySQL and Redis version, written when it is installed:
 # [mysql."8.4"]
-# run = false             # true: runs, also after a restart; `ochre service on mysql-8.4`
+# run = false             # true: runs, also after a restart; `okhre service on mysql-8.4`
 # port = 15306            # chosen at install; edit it to move the service
-# hold = false            # true: `ochre mysql update` leaves this version alone
+# hold = false            # true: `okhre mysql update` leaves this version alone
 
 # One Mailpit and one RustFS run at a time, with the same keys:
 # [mailpit]
@@ -266,7 +266,7 @@ pub const DEFAULT_APP_TOML: &str = r#"# Ochre Stack settings. Every key is optio
 # port = 11025            # SMTP (RustFS: the S3 API, 15090)
 # web_port = 18025        # the web UI (RustFS: console_port = 15091)
 
-# Projects have a file each in etc/projects/: `ochre project add <folder>`.
+# Projects have a file each in etc/projects/: `okhre project add <folder>`.
 # A PHP version runs while an enabled project uses it, or while its `run` is true.
 "#;
 
@@ -829,7 +829,7 @@ impl AppConfig {
             return Err(at.problem(
                 ConfigReason::KeyRemoved,
                 &[key("nginx"), key("path")],
-                "nginx's folder is chosen by `ochre nginx install`",
+                "nginx's folder is chosen by `okhre nginx install`",
             ));
         }
         if let Some(Item::Table(php)) = doc.get("php") {
@@ -840,7 +840,7 @@ impl AppConfig {
                     return Err(at.problem(
                         ConfigReason::KeyRemoved,
                         &[key("php"), key(name), key("path")],
-                        "a PHP version's folder is chosen by `ochre php install`",
+                        "a PHP version's folder is chosen by `okhre php install`",
                     ));
                 }
             }

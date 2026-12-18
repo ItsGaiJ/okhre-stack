@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The `# BEGIN ochre` … `# END ochre` block of the hosts file and the
+//! The `# BEGIN okhre` … `# END okhre` block of the hosts file and the
 //! domains it should hold (`run/hosts.wanted`). The agent compares them;
-//! `ochre-helper` rewrites the block.
+//! `okhre-helper` rewrites the block.
 //!
 //! The hosts file is handled as bytes: lines outside the block are copied as
 //! they are, whatever their encoding or line endings.
@@ -11,10 +11,10 @@ use std::ops::Range;
 
 use crate::project::{self, Project};
 
-pub const BEGIN: &str = "# BEGIN ochre";
-pub const END: &str = "# END ochre";
+pub const BEGIN: &str = "# BEGIN okhre";
+pub const END: &str = "# END okhre";
 
-/// Exit codes of `ochre-helper hosts`; clients report a failure as
+/// Exit codes of `okhre-helper hosts`; clients report a failure as
 /// `helper_failed { code }`.
 pub mod exit {
     pub const OK: i32 = 0;
@@ -31,7 +31,7 @@ pub mod exit {
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum HostsError {
-    #[error("the ochre block of the hosts file is malformed: {0}")]
+    #[error("the okhre block of the hosts file is malformed: {0}")]
     Malformed(Malformed),
     #[error("hosts.wanted is not a JSON list of domains: {0}")]
     WantedUnreadable(String),
@@ -221,7 +221,7 @@ mod tests {
         let out = rewrite(WINDOWS_HOSTS, &domains(&["a.test", "shop.test"])).unwrap();
         let mut expected = WINDOWS_HOSTS.to_vec();
         expected.extend_from_slice(
-            b"# BEGIN ochre\r\n127.0.0.1 a.test\r\n127.0.0.1 shop.test\r\n# END ochre\r\n",
+            b"# BEGIN okhre\r\n127.0.0.1 a.test\r\n127.0.0.1 shop.test\r\n# END okhre\r\n",
         );
         assert_eq!(out, expected);
         assert_eq!(
@@ -233,17 +233,17 @@ mod tests {
     #[test]
     fn replaces_only_the_block() {
         let text =
-            b"127.0.0.1 mine.local\n# BEGIN ochre\n127.0.0.1 old.test\n# END ochre\n10.0.0.1 nas\n";
+            b"127.0.0.1 mine.local\n# BEGIN okhre\n127.0.0.1 old.test\n# END okhre\n10.0.0.1 nas\n";
         let out = rewrite(text, &domains(&["new.test"])).unwrap();
         assert_eq!(
             out,
-            b"127.0.0.1 mine.local\n# BEGIN ochre\n127.0.0.1 new.test\n# END ochre\n10.0.0.1 nas\n"
+            b"127.0.0.1 mine.local\n# BEGIN okhre\n127.0.0.1 new.test\n# END okhre\n10.0.0.1 nas\n"
         );
     }
 
     #[test]
     fn empty_list_removes_the_block() {
-        let text = b"a\r\n# BEGIN ochre\r\n127.0.0.1 x.test\r\n# END ochre\r\nb\r\n";
+        let text = b"a\r\n# BEGIN okhre\r\n127.0.0.1 x.test\r\n# END okhre\r\nb\r\n";
         assert_eq!(rewrite(text, &[]).unwrap(), b"a\r\nb\r\n");
         assert_eq!(rewrite(b"a\r\n", &[]).unwrap(), b"a\r\n");
     }
@@ -253,40 +253,40 @@ mod tests {
         let out = rewrite(b"10.0.0.1 nas", &domains(&["a.test"])).unwrap();
         assert_eq!(
             out,
-            b"10.0.0.1 nas\n# BEGIN ochre\n127.0.0.1 a.test\n# END ochre\n"
+            b"10.0.0.1 nas\n# BEGIN okhre\n127.0.0.1 a.test\n# END okhre\n"
         );
-        let text = b"x\n# BEGIN ochre\n127.0.0.1 a.test\n# END ochre";
+        let text = b"x\n# BEGIN okhre\n127.0.0.1 a.test\n# END okhre";
         assert_eq!(
             rewrite(text, &domains(&["b.test"])).unwrap(),
-            b"x\n# BEGIN ochre\n127.0.0.1 b.test\n# END ochre\n"
+            b"x\n# BEGIN okhre\n127.0.0.1 b.test\n# END okhre\n"
         );
         assert_eq!(
             rewrite(b"", &domains(&["a.test"])).unwrap(),
-            b"# BEGIN ochre\r\n127.0.0.1 a.test\r\n# END ochre\r\n"
+            b"# BEGIN okhre\r\n127.0.0.1 a.test\r\n# END okhre\r\n"
         );
     }
 
     #[test]
     fn bytes_outside_the_block_are_kept() {
         // cp1252 in a comment, not valid UTF-8.
-        let text = b"# caf\xe9\n  # BEGIN ochre  \n127.0.0.1 a.test\n# END ochre\n";
+        let text = b"# caf\xe9\n  # BEGIN okhre  \n127.0.0.1 a.test\n# END okhre\n";
         let out = rewrite(text, &domains(&["b.test"])).unwrap();
         assert_eq!(
             out,
-            b"# caf\xe9\n# BEGIN ochre\n127.0.0.1 b.test\n# END ochre\n"
+            b"# caf\xe9\n# BEGIN okhre\n127.0.0.1 b.test\n# END okhre\n"
         );
     }
 
     #[test]
     fn malformed_blocks_are_refused() {
         let cases: [(&[u8], Malformed); 3] = [
-            (b"# END ochre\n", Malformed::EndWithoutBegin),
+            (b"# END okhre\n", Malformed::EndWithoutBegin),
             (
-                b"# BEGIN ochre\n127.0.0.1 a.test\n",
+                b"# BEGIN okhre\n127.0.0.1 a.test\n",
                 Malformed::BeginWithoutEnd,
             ),
             (
-                b"# BEGIN ochre\n# END ochre\n# BEGIN ochre\n# END ochre\n",
+                b"# BEGIN okhre\n# END okhre\n# BEGIN okhre\n# END okhre\n",
                 Malformed::TwoBlocks,
             ),
         ];
@@ -299,7 +299,7 @@ mod tests {
     #[test]
     fn block_domains_reads_every_name_and_skips_comments() {
         let text =
-            b"# BEGIN ochre\n127.0.0.1 A.test b.test # note\n# 127.0.0.1 c.test\n\n# END ochre\n";
+            b"# BEGIN okhre\n127.0.0.1 A.test b.test # note\n# 127.0.0.1 c.test\n\n# END okhre\n";
         assert_eq!(block_domains(text).unwrap(), domains(&["a.test", "b.test"]));
         assert!(block_domains(WINDOWS_HOSTS).unwrap().is_empty());
     }

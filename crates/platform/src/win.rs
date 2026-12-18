@@ -41,7 +41,7 @@ pub struct WindowsPlatform {
 }
 
 impl WindowsPlatform {
-    /// Creates the named job object (`ochre-supervisor`) with kill-on-close.
+    /// Creates the named job object (`okhre-supervisor`) with kill-on-close.
     /// The job lives as long as this value; when the process exits, Windows
     /// closes the handle and kills every process still in the job.
     pub fn new(job_name: &str) -> Result<Self, PlatformError> {
@@ -325,8 +325,8 @@ mod tests {
     #[ignore = "Windows integration: runs cmd.exe"]
     fn the_shell_reads_the_line_as_typed() {
         let platform = test_platform();
-        let mut cmd = shell(&platform, r#"echo "a b" %OCHRE_TEST%& exit 3"#);
-        cmd.env("OCHRE_TEST", "c")
+        let mut cmd = shell(&platform, r#"echo "a b" %OKHRE_TEST%& exit 3"#);
+        cmd.env("OKHRE_TEST", "c")
             .stdout(std::process::Stdio::piped());
         let child = cmd.spawn().unwrap();
         let _own = platform.own_job(child.id()).unwrap();

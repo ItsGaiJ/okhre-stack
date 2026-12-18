@@ -86,7 +86,7 @@ mod tests {
             None
         );
         for printed in [
-            "I:\\ochre dev\\bin\\mailpit\\vx\\mailpit.exe v1.34.1 compiled with go1.27.4 on windows/amd64\n",
+            "I:\\okhre dev\\bin\\mailpit\\vx\\mailpit.exe v1.34.1 compiled with go1.27.4 on windows/amd64\n",
             "mailpit v1.34.1 compiled with go1.25.5 on windows/amd64\n",
         ] {
             let found = MailpitProvider.identify(&[printed.to_owned()]).unwrap();

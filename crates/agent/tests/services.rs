@@ -6,8 +6,8 @@
 //! on remove. The test starts its own agent on a temporary root, so no other
 //! agent of this user may run:
 //!
-//!   cargo build -p ochre-agent --example fake_mailpit
-//!   cargo test -p ochre-agent --test services -- --ignored
+//!   cargo build -p okhre-agent --example fake_mailpit
+//!   cargo test -p okhre-agent --test services -- --ignored
 
 mod common;
 
@@ -19,7 +19,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use common::Client;
-use ochre_proto::{
+use okhre_proto::{
     Call, ErrorCode, Outcome, ServiceSetRun, ServiceState, ServiceStatus, SlotInstall, SlotParams,
     Target, Tool,
 };
@@ -34,7 +34,7 @@ struct Agent(Child);
 
 impl Agent {
     async fn start(root: &Path) -> (Agent, Client) {
-        let child = Command::new(env!("CARGO_BIN_EXE_ochre-agent"))
+        let child = Command::new(env!("CARGO_BIN_EXE_okhre-agent"))
             .arg("--root")
             .arg(root)
             .stdout(Stdio::null())
@@ -88,7 +88,7 @@ fn fake_exe() -> PathBuf {
     let exe = debug.join("examples").join("fake_mailpit.exe");
     assert!(
         exe.is_file(),
-        "{} is missing: cargo build -p ochre-agent --example fake_mailpit",
+        "{} is missing: cargo build -p okhre-agent --example fake_mailpit",
         exe.display()
     );
     exe
@@ -145,7 +145,7 @@ fn remove(delete_data: bool) -> Call {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "starts its own agent: no other agent of this user may run"]
 async fn a_fake_mailpit_installs_runs_and_keeps_its_data() {
-    let base = std::env::temp_dir().join(format!("ochre-services-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("okhre-services-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let root = base.join("root");
     let downloads = base.join("downloads");

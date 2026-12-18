@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `ochre db …`: a MySQL slot's databases.
+//! `okhre db …`: a MySQL slot's databases.
 
 use std::os::windows::process::CommandExt;
 use std::process::{ExitCode, Stdio};
 
 use clap::{Subcommand, ValueEnum};
-use ochre_core::connection;
-use ochre_core::database::DbClient;
-use ochre_platform::programs::{self, Base};
-use ochre_proto::{Call, Databases, DbName, DbSlot};
+use okhre_core::connection;
+use okhre_core::database::DbClient;
+use okhre_platform::programs::{self, Base};
+use okhre_proto::{Call, Databases, DbName, DbSlot};
 
 use crate::{Failure, client, output, parse, print_json};
 
@@ -142,7 +142,7 @@ async fn existing(name: &str, mysql: Option<String>) -> Result<Databases, Failur
     let databases: Databases = parse(value)?;
     if !databases.databases.iter().any(|db| db == name) {
         return Err(Failure::Local(format!(
-            "MySQL {} has no database named {name}: ochre db create {name}",
+            "MySQL {} has no database named {name}: okhre db create {name}",
             databases.slot
         )));
     }

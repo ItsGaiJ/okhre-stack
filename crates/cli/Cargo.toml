@@ -1,6 +1,6 @@
 [package]
-name = "ochre-cli"
-description = "Ochre Stack command-line client"
+name = "okhre-cli"
+description = "Okhre Stack command-line client"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,13 +9,13 @@ repository.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "ochre"
+name = "okhre"
 path = "src/main.rs"
 
 [dependencies]
-ochre-core.workspace = true
-ochre-platform.workspace = true
-ochre-proto = { workspace = true, features = ["client"] }
+okhre-core.workspace = true
+okhre-platform.workspace = true
+okhre-proto = { workspace = true, features = ["client"] }
 tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true

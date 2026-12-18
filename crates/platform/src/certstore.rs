@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The current user's trusted root certificates (the `ROOT` store), where
-//! Ochre's CA goes. No admin rights; Windows asks the user itself before a
+//! Okhre's CA goes. No admin rights; Windows asks the user itself before a
 //! root is added or removed.
 
 use std::ffi::c_void;

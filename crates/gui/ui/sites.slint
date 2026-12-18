@@ -194,7 +194,7 @@ component SiteRow inherits VerticalLayout {
                     }
                 }
                 if root.site.state != SiteState.invalid: MenuItem {
-                    text: @tr("Share settings (.ochre.toml)");
+                    text: @tr("Share settings (.okhre.toml)");
                     clicked => {
                         root.share(root.site);
                         menu.close();
@@ -304,7 +304,7 @@ component SiteFormPanel inherits Scroller {
         }
 
         if !root.form.filled: Hint {
-            text: @tr("Choose the folder that holds the site, or type its path and press Enter. Ochre reads it and fills in the rest, which you can change before saving.");
+            text: @tr("Choose the folder that holds the site, or type its path and press Enter. Okhre reads it and fills in the rest, which you can change before saving.");
         }
 
         if root.form.filled: FormRow {

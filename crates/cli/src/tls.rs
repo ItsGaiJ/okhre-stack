@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `ochre tls …`: Ochre's local CA. The agent makes it; trusting it is done
+//! `okhre tls …`: Okhre's local CA. The agent makes it; trusting it is done
 //! here, in the current user's root store, where Windows asks the user.
 
 use std::process::ExitCode;
 
 use clap::Subcommand;
-use ochre_core::certs;
-use ochre_platform::PlatformError;
-use ochre_platform::certstore;
-use ochre_proto::{Call, ImportMkcert, TlsImported, TlsStatus};
+use okhre_core::certs;
+use okhre_platform::PlatformError;
+use okhre_platform::certstore;
+use okhre_proto::{Call, ImportMkcert, TlsImported, TlsStatus};
 
 use crate::{Failure, client, output, parse, print_json};
 
@@ -21,11 +21,11 @@ pub enum TlsCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Trust Ochre's CA for the current Windows user (Windows asks to confirm)
+    /// Trust Okhre's CA for the current Windows user (Windows asks to confirm)
     Trust,
-    /// Stop trusting every CA Ochre made (Windows asks to confirm)
+    /// Stop trusting every CA Okhre made (Windows asks to confirm)
     Untrust,
-    /// Use mkcert's CA instead of Ochre's own, so certificates trusted today stay trusted
+    /// Use mkcert's CA instead of Okhre's own, so certificates trusted today stay trusted
     ImportMkcert {
         /// Replace a CA that already signed certificates; they are issued again
         #[arg(long)]
@@ -49,18 +49,18 @@ pub async fn run(command: TlsCommand) -> Result<ExitCode, Failure> {
             let status = status().await?;
             if !status.ca_exists {
                 return Err(Failure::Local(
-                    "there is no CA yet: Ochre creates it for the first enabled project with a domain and tls = true".to_owned(),
+                    "there is no CA yet: Okhre creates it for the first enabled project with a domain and tls = true".to_owned(),
                 ));
             }
             if status.ca_trusted {
-                println!("Ochre's CA is already trusted.");
+                println!("Okhre's CA is already trusted.");
                 return Ok(ExitCode::SUCCESS);
             }
             let der = read_ca(&status)?;
             println!("Windows will ask you to confirm installing the certificate.");
             certstore::add_user_root(&der)
                 .map_err(|err| store_failure(err, "the CA is not trusted"))?;
-            println!("Ochre's CA is trusted by Windows, Edge and Chrome for this user.");
+            println!("Okhre's CA is trusted by Windows, Edge and Chrome for this user.");
             println!("{}", output::FIREFOX_NOTE);
             Ok(ExitCode::SUCCESS)
         }
@@ -84,7 +84,7 @@ pub async fn run(command: TlsCommand) -> Result<ExitCode, Failure> {
                 })
                 .collect();
             if targets.is_empty() {
-                println!("No CA made by Ochre is trusted.");
+                println!("No CA made by Okhre is trusted.");
             }
             for root in &targets {
                 println!("Windows will ask you to confirm removing {}.", root.name);

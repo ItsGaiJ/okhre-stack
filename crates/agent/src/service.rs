@@ -6,15 +6,15 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, SystemTime};
 
-use ochre_core::lifecycle::{
+use okhre_core::lifecycle::{
     Effect, HEALTH_INTERVAL, Input, Lifecycle, READY_POLL_INTERVAL, Rejected, STOP_TIMEOUT,
     ServiceState as LifeState, ready_timeout,
 };
-use ochre_core::process::{exit_input, project_of};
-use ochre_core::service::{Health, ServiceKind, ServiceSpec};
-use ochre_core::time::rfc3339;
-use ochre_platform::ChildJob;
-use ochre_proto::{ErrorBody, ErrorCode, Warning, WarningCode};
+use okhre_core::process::{exit_input, project_of};
+use okhre_core::service::{Health, ServiceKind, ServiceSpec};
+use okhre_core::time::rfc3339;
+use okhre_platform::ChildJob;
+use okhre_proto::{ErrorBody, ErrorCode, Warning, WarningCode};
 use tokio::process::Child;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -163,7 +163,7 @@ pub struct ServiceContext {
 pub fn spawn_service(
     spec: ServiceSpec,
     graceful: GracefulStop,
-    warnings: Vec<ochre_proto::Warning>,
+    warnings: Vec<okhre_proto::Warning>,
     ctx: &ServiceContext,
 ) -> ServiceHandle {
     let initial = Snapshot {
@@ -763,7 +763,7 @@ fn missing_or_empty(dir: &Path) -> bool {
 /// `port_in_use` for the first of `ports` another program listens on.
 fn held_ports_free(ports: &[u16]) -> Result<(), AgentError> {
     for &port in ports {
-        if let Some(owner) = ochre_platform::ports::port_owner(port) {
+        if let Some(owner) = okhre_platform::ports::port_owner(port) {
             return Err(AgentError::PortInUse {
                 port,
                 pid: Some(owner.pid),

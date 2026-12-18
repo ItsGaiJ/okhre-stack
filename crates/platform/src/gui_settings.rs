@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Where the GUI keeps its own preferences, and removing them. Shared by the
-//! GUI's *Reset settings* and `ochre gui reset`.
+//! GUI's *Reset settings* and `okhre gui reset`.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-/// `%APPDATA%\Ochre Stack\gui.toml`; None when APPDATA is not set.
+/// `%APPDATA%\Okhre Stack\gui.toml`; None when APPDATA is not set.
 pub fn file() -> Option<PathBuf> {
     let app_data = std::env::var_os("APPDATA")?;
-    Some(PathBuf::from(app_data).join("Ochre Stack").join("gui.toml"))
+    Some(PathBuf::from(app_data).join("Okhre Stack").join("gui.toml"))
 }
 
 /// Deletes the file, a partial write left next to it, and the folder when
@@ -45,8 +45,8 @@ mod tests {
 
     #[test]
     fn removes_the_file_and_an_empty_folder_only() {
-        let base = std::env::temp_dir().join(format!("ochre-gui-reset-{}", std::process::id()));
-        let dir = base.join("Ochre Stack");
+        let base = std::env::temp_dir().join(format!("okhre-gui-reset-{}", std::process::id()));
+        let dir = base.join("Okhre Stack");
         let file = dir.join("gui.toml");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(&file, "advanced = true\n").unwrap();

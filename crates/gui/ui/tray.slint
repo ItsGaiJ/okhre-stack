@@ -3,7 +3,7 @@
 // The icon in the notification area while the window runs: closing the
 // window hides it here, and Quit ends it. The agent keeps running either way.
 
-export component OchreTray inherits SystemTrayIcon {
+export component OkhreTray inherits SystemTrayIcon {
     in property <bool> connected;
     // Services with a member running, as the overview counts them.
     in property <int> running;
@@ -13,14 +13,14 @@ export component OchreTray inherits SystemTrayIcon {
     callback quit();
 
     icon: root.logo;
-    tooltip: root.connected ? @tr("Ochre Stack: {n} service running" | "Ochre Stack: {n} services running" % root.running) : @tr("Ochre Stack: the agent is not running");
+    tooltip: root.connected ? @tr("Okhre Stack: {n} service running" | "Okhre Stack: {n} services running" % root.running) : @tr("Okhre Stack: the agent is not running");
     clicked => {
         root.open-window();
     }
 
     Menu {
         MenuItem {
-            title: @tr("Open Ochre Stack");
+            title: @tr("Open Okhre Stack");
             activated => {
                 root.open-window();
             }

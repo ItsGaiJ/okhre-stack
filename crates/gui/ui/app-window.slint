@@ -13,13 +13,13 @@ import { Settings } from "settings.slint";
 import { Panels } from "panels.slint";
 import { Commands } from "commands.slint";
 import { StylePicker } from "style-picker.slint";
-import { OchreTray } from "tray.slint";
+import { OkhreTray } from "tray.slint";
 // Inter, under the SIL Open Font License (fonts/OFL.txt).
 import "../fonts/Inter-Regular.ttf";
 import "../fonts/Inter-Medium.ttf";
 import "../fonts/Inter-SemiBold.ttf";
 
-export { Theme, Appearance, Texts, Tone, SvcState, Member, SiteState, OchreTray }
+export { Theme, Appearance, Texts, Tone, SvcState, Member, SiteState, OkhreTray }
 
 // The window's buttons at the right of a strip that moves the window.
 component TitleBar inherits WindowMoveArea {
@@ -73,7 +73,7 @@ component TopBar inherits HorizontalLayout {
 
     if !root.compact: Text {
         color: Theme.text;
-        text: @tr("Ochre Stack");
+        text: @tr("Okhre Stack");
         font-size: Theme.font-brand;
         font-weight: Theme.weight-strong;
         vertical-alignment: center;
@@ -217,7 +217,7 @@ export component AppWindow inherits Window {
     in property <[Site]> site-chips;
     in-out property <SiteForm> form;
     in property <[DomainRow]> form-domains;
-    // What the folder's .ochre.toml asks for that is not here yet.
+    // What the folder's .okhre.toml asks for that is not here yet.
     in property <[NeedRow]> form-needs;
     in-out property <Notice> form-needs-note;
     in property <FormErrors> form-errors;
@@ -256,7 +256,7 @@ export component AppWindow inherits Window {
     callback save-site();
     callback install-need(NeedRow);
     callback turn-on-need(NeedRow);
-    // A site's id: preview its .ochre.toml.
+    // A site's id: preview its .okhre.toml.
     callback share-site(string);
     callback approve-shared(string, string);
     callback write-shared(string, bool);
@@ -373,7 +373,7 @@ export component AppWindow inherits Window {
     // the current language.
     property <bool> compact-tabs: root.width < full-bar.preferred-width;
 
-    title: @tr("Ochre Stack");
+    title: @tr("Okhre Stack");
     min-width: 560px;
     min-height: 360px;
     preferred-width: 760px;
@@ -491,7 +491,7 @@ export component AppWindow inherits Window {
                             }
                             if !root.rail: Text {
                                 color: Theme.text;
-                                text: @tr("Ochre Stack");
+                                text: @tr("Okhre Stack");
                                 font-size: Theme.font-brand;
                                 font-weight: Theme.weight-strong;
                                 horizontal-stretch: 1;

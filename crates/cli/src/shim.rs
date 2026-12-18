@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `ochre shim …`, `ochre php default` and `ochre which …`.
+//! `okhre shim …`, `okhre php default` and `okhre which …`.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Subcommand;
-use ochre_core::layout::agent_root;
-use ochre_core::shim::{Root, ShimError};
-use ochre_proto::client::ClientError;
-use ochre_proto::{Call, PhpDefault, PhpSetDefault, ShimInfo, ShimSet};
+use okhre_core::layout::agent_root;
+use okhre_core::shim::{Root, ShimError};
+use okhre_proto::client::ClientError;
+use okhre_proto::{Call, PhpDefault, PhpSetDefault, ShimInfo, ShimSet};
 use serde_json::json;
 
 use crate::slots::show;
@@ -49,7 +49,7 @@ pub async fn run(command: ShimCommand) -> Result<ExitCode, Failure> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// `ochre php default [<slot>] [--clear]`: without either, shows it.
+/// `okhre php default [<slot>] [--clear]`: without either, shows it.
 pub async fn php_default(
     slot: Option<String>,
     clear: bool,
@@ -83,7 +83,7 @@ pub enum Program {
     Composer,
 }
 
-/// `ochre which php | composer`: what the shim would run in the current
+/// `okhre which php | composer`: what the shim would run in the current
 /// folder, and why. Reads the root's files, as the shim does; the agent
 /// only says where the root is, and is not needed.
 pub async fn which(program: Program, json: bool) -> Result<ExitCode, Failure> {
@@ -143,7 +143,7 @@ async fn root() -> Result<PathBuf, Failure> {
         }
         Err(ClientError::NotRunning) => {
             let exe = std::env::current_exe()
-                .map_err(|err| Failure::Local(format!("cannot locate ochre.exe: {err}")))?;
+                .map_err(|err| Failure::Local(format!("cannot locate okhre.exe: {err}")))?;
             let dir = exe.parent().unwrap_or(&exe).to_path_buf();
             agent_root(None, &dir).map_err(|err| Failure::Local(err.to_string()))
         }

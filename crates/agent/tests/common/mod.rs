@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use ochre_proto::{
+use okhre_proto::{
     Call, Event, Hello, Outcome, PROTOCOL_VERSION, Request, RequestId, ServerMessage,
 };
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines, ReadHalf, WriteHalf};
@@ -16,8 +16,8 @@ use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient};
 const ERROR_PIPE_BUSY: i32 = 231;
 
 pub fn pipe_name() -> String {
-    let sid = ochre_platform::pipe::current_user_sid().expect("read the current user's SID");
-    ochre_proto::pipe_name(&sid)
+    let sid = okhre_platform::pipe::current_user_sid().expect("read the current user's SID");
+    okhre_proto::pipe_name(&sid)
 }
 
 pub struct Client {

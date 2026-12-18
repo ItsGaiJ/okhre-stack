@@ -19,8 +19,8 @@ use crate::version::{Slot, Version};
 pub enum Reason {
     /// A project in `etc/projects/` whose folder is this one.
     Project { id: String, folder: PathBuf },
-    /// `[project] php` in the folder's `.ochre.toml`.
-    OchreToml { folder: PathBuf },
+    /// `[project] php` in the folder's `.okhre.toml`.
+    OkhreToml { folder: PathBuf },
     /// The folder's `.php-version`.
     PhpVersion { folder: PathBuf },
     /// `[php] default` in app.toml.
@@ -39,10 +39,10 @@ impl fmt::Display for Reason {
                     crate::layout::forward_slashes(folder)
                 )
             }
-            Reason::OchreToml { folder } => write!(
+            Reason::OkhreToml { folder } => write!(
                 f,
                 "from {}",
-                crate::layout::forward_slashes(&folder.join(OCHRE_TOML))
+                crate::layout::forward_slashes(&folder.join(OKHRE_TOML))
             ),
             Reason::PhpVersion { folder } => write!(
                 f,
@@ -97,12 +97,12 @@ pub enum ShimError {
         reason: Reason,
         installed: Vec<Slot>,
     },
-    #[error("no PHP version is installed: `ochre php install`")]
+    #[error("no PHP version is installed: `okhre php install`")]
     NoPhp,
-    #[error("Composer is not installed: `ochre composer install`")]
+    #[error("Composer is not installed: `okhre composer install`")]
     NoComposer,
     #[error(
-        "PHP {php} is too old for the installed Composer ({}): `ochre composer install 2.2`",
+        "PHP {php} is too old for the installed Composer ({}): `okhre composer install 2.2`",
         list(installed)
     )]
     ComposerNeedsNewerPhp { php: Version, installed: Vec<Slot> },
@@ -119,7 +119,7 @@ fn list(slots: &[Slot]) -> String {
         .join(", ")
 }
 
-pub const OCHRE_TOML: &str = ".ochre.toml";
+pub const OKHRE_TOML: &str = ".okhre.toml";
 pub const PHP_VERSION: &str = ".php-version";
 
 /// A project's folder and PHP version, read leniently: a project file the
@@ -167,7 +167,7 @@ impl Root {
     }
 
     /// The PHP version for `folder`: at each folder from there up, a
-    /// project there, its `.ochre.toml`, its `.php-version`; then the
+    /// project there, its `.okhre.toml`, its `.php-version`; then the
     /// default. An error when that version is not installed.
     pub fn choose_php(&self, folder: &Path) -> Result<Choice, ShimError> {
         let choice = match self.nearest(folder)? {
@@ -215,10 +215,10 @@ impl Root {
                     },
                 }));
             }
-            if let Some(slot) = ochre_toml_php(&dir.join(OCHRE_TOML))? {
+            if let Some(slot) = okhre_toml_php(&dir.join(OKHRE_TOML))? {
                 return Ok(Some(Choice {
                     slot,
-                    reason: Reason::OchreToml {
+                    reason: Reason::OkhreToml {
                         folder: dir.to_path_buf(),
                     },
                 }));
@@ -399,9 +399,9 @@ fn comparable(path: &Path) -> String {
     }
 }
 
-/// `[project] php` of a `.ochre.toml`; None when the file or the key is
+/// `[project] php` of a `.okhre.toml`; None when the file or the key is
 /// missing.
-fn ochre_toml_php(path: &Path) -> Result<Option<Slot>, ShimError> {
+fn okhre_toml_php(path: &Path) -> Result<Option<Slot>, ShimError> {
     #[derive(Deserialize)]
     struct File {
         project: Option<Project>,
@@ -544,7 +544,7 @@ mod tests {
     impl Tree {
         fn new(name: &str) -> Self {
             let dir =
-                std::env::temp_dir().join(format!("ochre-shim-{name}-{}", std::process::id()));
+                std::env::temp_dir().join(format!("okhre-shim-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             Tree(dir)
@@ -625,15 +625,15 @@ mod tests {
             }
         );
 
-        // .ochre.toml before .php-version in the same folder.
-        tree.file("www/other/.ochre.toml", "[project]\nphp = \"8.5\"\n");
+        // .okhre.toml before .php-version in the same folder.
+        tree.file("www/other/.okhre.toml", "[project]\nphp = \"8.5\"\n");
         tree.file("www/other/.php-version", "8.4");
         let choice = root.choose_php(&tree.0.join("www/other")).unwrap();
         assert_eq!(choice.slot, slot("8.5"));
-        assert!(matches!(choice.reason, Reason::OchreToml { .. }));
+        assert!(matches!(choice.reason, Reason::OkhreToml { .. }));
 
-        // A .ochre.toml without php, and a project without PHP, are passed over.
-        tree.file("www/site/.ochre.toml", "[project]\npreset = \"static\"\n");
+        // A .okhre.toml without php, and a project without PHP, are passed over.
+        tree.file("www/site/.okhre.toml", "[project]\npreset = \"static\"\n");
         let choice = root.choose_php(&tree.dir("www/site/css")).unwrap();
         assert_eq!(
             choice,
@@ -679,7 +679,7 @@ default = \"8.3\"
             matches!(&err, ShimError::Invalid { path: at, .. } if *at == path),
             "{err}"
         );
-        tree.file("www/toml/.ochre.toml", "[project\n");
+        tree.file("www/toml/.okhre.toml", "[project\n");
         assert!(matches!(
             root.choose_php(&tree.0.join("www/toml")),
             Err(ShimError::Invalid { .. })
@@ -742,7 +742,7 @@ default = \"8.3\"
 
     #[test]
     fn the_shim_entry_comes_and_goes_exactly() {
-        let entry = r"D:\ochre-dev\bin\shim";
+        let entry = r"D:\okhre-dev\bin\shim";
         for before in [
             r"%USERPROFILE%\AppData\Local\Microsoft\WindowsApps;C:\Tools;",
             r"C:\Tools",
@@ -753,10 +753,10 @@ default = \"8.3\"
             assert_eq!(path_position(&on, entry), Some(0), "{on}");
             assert_eq!(path_without(&on, entry), before);
         }
-        let moved = path_with_first(r"C:\Tools;d:\ochre-dev\bin\shim\;C:\Bin", entry);
-        assert_eq!(moved, r"D:\ochre-dev\bin\shim;C:\Tools;C:\Bin");
+        let moved = path_with_first(r"C:\Tools;d:\okhre-dev\bin\shim\;C:\Bin", entry);
+        assert_eq!(moved, r"D:\okhre-dev\bin\shim;C:\Tools;C:\Bin");
         assert_eq!(
-            path_position(r"C:\Tools;D:\OCHRE-DEV\bin\shim", entry),
+            path_position(r"C:\Tools;D:\OKHRE-DEV\bin\shim", entry),
             Some(1)
         );
         assert_eq!(path_position(r"C:\Tools", entry), None);

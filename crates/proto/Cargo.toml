@@ -1,6 +1,6 @@
 [package]
-name = "ochre-proto"
-description = "Ochre Stack agent protocol types shared by agent, CLI and GUI"
+name = "okhre-proto"
+description = "Okhre Stack agent protocol types shared by agent, CLI and GUI"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,11 +15,11 @@ thiserror.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 tokio = { workspace = true, optional = true }
-ochre-platform = { workspace = true, optional = true }
+okhre-platform = { workspace = true, optional = true }
 
 [features]
 # The pipe client used by the CLI and the GUI.
-client = ["dep:tokio", "dep:ochre-platform"]
+client = ["dep:tokio", "dep:okhre-platform"]
 
 [lints]
 workspace = true

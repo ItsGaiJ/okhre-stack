@@ -257,7 +257,7 @@ export component Glows inherits Rectangle {
     }
 }
 
-// Ochre's mark, as assets/logo.svg draws it: a ring around three bars that
+// Okhre's mark, as assets/logo.svg draws it: a ring around three bars that
 // read as an S.
 export component Logo inherits Rectangle {
     width: 22px;
@@ -575,7 +575,7 @@ export component AgentBanner inherits Surface {
             text: root.connection == Conn.connecting ? @tr("Connecting to the agent…")
                 : root.connection == Conn.starting-agent ? @tr("Starting the agent…")
                 : root.connection == Conn.other-version ? @tr("Another version of the agent is running.")
-                : root.connection == Conn.older-agent ? @tr("An agent from an older Ochre is running. Stop it with the ochre.exe of its version: ochre agent stop")
+                : root.connection == Conn.older-agent ? @tr("An agent from an older Okhre is running. Stop it with the okhre.exe of its version: okhre agent stop")
                 : @tr("The agent is not running.");
             color: Theme.text-2;
             wrap: word-wrap;

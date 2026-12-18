@@ -25,7 +25,7 @@ mod ui {
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use ochre_proto::Tool;
+use okhre_proto::Tool;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -36,13 +36,13 @@ use crate::ui::AppWindow;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Short commit id, set by build.rs; empty outside a git checkout.
-const BUILD: &str = env!("OCHRE_BUILD");
+const BUILD: &str = env!("OKHRE_BUILD");
 
 /// Bundled translations, in the order of the language switch in Settings.
 const LANGUAGES: [&str; 2] = ["en", "fr"];
 
 fn main() -> anyhow::Result<()> {
-    ochre_platform::console::attach_parent_console();
+    okhre_platform::console::attach_parent_console();
 
     if std::env::args()
         .skip(1)
@@ -51,7 +51,7 @@ fn main() -> anyhow::Result<()> {
         // Not println!: a shell that does not wait for GUI apps may have closed
         // the pipe already, and println! panics on a failed write.
         use std::io::Write;
-        let _ = writeln!(std::io::stdout(), "ochre-gui {VERSION} {BUILD}");
+        let _ = writeln!(std::io::stdout(), "okhre-gui {VERSION} {BUILD}");
         return Ok(());
     }
 
@@ -74,7 +74,7 @@ fn main() -> anyhow::Result<()> {
         .select()?;
 
     let window = AppWindow::new()?;
-    let tray = match ui::OchreTray::new() {
+    let tray = match ui::OkhreTray::new() {
         Ok(tray) => {
             tray.set_logo(tray_icon());
             Some(tray)
@@ -143,7 +143,7 @@ fn bring_to_front(window: &AppWindow) {
     }
 }
 
-fn connect_tray(tray: &ui::OchreTray, window: &AppWindow) {
+fn connect_tray(tray: &ui::OkhreTray, window: &AppWindow) {
     let weak = window.as_weak();
     tray.on_open_window(move || {
         if let Some(window) = weak.upgrade() {
@@ -162,12 +162,12 @@ fn connect_tray(tray: &ui::OchreTray, window: &AppWindow) {
 
 /// The app icon at the notification area's size, from the programs' .ico.
 fn tray_icon() -> slint::Image {
-    icon::frame(ochre_platform::system::small_icon_size()).unwrap_or_default()
+    icon::frame(okhre_platform::system::small_icon_size()).unwrap_or_default()
 }
 
-/// Whether the `Run` key starts Ochre; off when it cannot be read.
+/// Whether the `Run` key starts Okhre; off when it cannot be read.
 fn autostart_on() -> bool {
-    match ochre_platform::autostart::command() {
+    match okhre_platform::autostart::command() {
         Ok(command) => command.is_some(),
         Err(err) => {
             tracing::warn!("cannot read the Run key: {err}");
@@ -179,11 +179,11 @@ fn autostart_on() -> bool {
 fn set_autostart(on: bool) -> Result<(), String> {
     let command = if on {
         let exe = std::env::current_exe().map_err(|err| err.to_string())?;
-        Some(ochre_platform::autostart::command_line(&exe, "--tray"))
+        Some(okhre_platform::autostart::command_line(&exe, "--tray"))
     } else {
         None
     };
-    ochre_platform::autostart::set(command.as_deref()).map_err(|err| err.to_string())
+    okhre_platform::autostart::set(command.as_deref()).map_err(|err| err.to_string())
 }
 
 fn connect_autostart(window: &AppWindow) {
@@ -222,7 +222,7 @@ fn apply_settings(window: &AppWindow, settings: &Settings) {
         Appearance::Dark => ui::Appearance::Dark,
     });
     theme.set_style(match settings.style.unwrap_or_default() {
-        Style::Ochre => ui::Style::Ochre,
+        Style::Okhre => ui::Style::Okhre,
         Style::Flat => ui::Style::Flat,
         Style::Crisp => ui::Style::Crisp,
         Style::Glass => ui::Style::Glass,
@@ -277,7 +277,7 @@ fn read_settings(window: &AppWindow) -> Settings {
             ui::Appearance::Dark => Appearance::Dark,
         },
         style: window.get_style_chosen().then(|| match theme.get_style() {
-            ui::Style::Ochre => Style::Ochre,
+            ui::Style::Okhre => Style::Okhre,
             ui::Style::Flat => Style::Flat,
             ui::Style::Crisp => Style::Crisp,
             ui::Style::Glass => Style::Glass,
@@ -362,7 +362,7 @@ fn connect_reset(
         if let Some(file) = &file {
             // Set first, so the change handlers the defaults fire write nothing.
             *file.last.borrow_mut() = defaults.clone();
-            match ochre_platform::gui_settings::remove(&file.path) {
+            match okhre_platform::gui_settings::remove(&file.path) {
                 Ok(_) => tracing::info!("removed {}", file.path.display()),
                 Err(err) => tracing::warn!("cannot remove {}: {err}", file.path.display()),
             }
@@ -483,7 +483,7 @@ fn connect_sites(window: &AppWindow, commands: &UnboundedSender<UiCommand>) {
         };
         let mut form = window.get_form();
         form.docroot = form::docroot_after(&form.preset, &preset, &form.docroot).into();
-        form.php_allowed = ochre_core::project::php_allowed(&preset);
+        form.php_allowed = okhre_core::project::php_allowed(&preset);
         if !form.php_allowed {
             form.php = "".into();
         } else if form.php.is_empty() {
@@ -833,7 +833,7 @@ fn connect_services(window: &AppWindow, commands: &UnboundedSender<UiCommand>) {
 
 /// Opens a web address in the default browser, or a folder in Explorer.
 fn open_in_shell(window: &slint::Weak<AppWindow>, target: &str) {
-    let opened = ochre_platform::system::explorer()
+    let opened = okhre_platform::system::explorer()
         .map_err(|err| err.to_string())
         .and_then(|explorer| {
             std::process::Command::new(explorer)

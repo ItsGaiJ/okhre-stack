@@ -214,7 +214,7 @@ mod tests {
     #[test]
     fn arguments_are_quoted_for_the_c_runtime() {
         assert_eq!(quote_arg("hosts"), "hosts");
-        assert_eq!(quote_arg(r"D:\ochre-dev"), r"D:\ochre-dev");
+        assert_eq!(quote_arg(r"D:\okhre-dev"), r"D:\okhre-dev");
         assert_eq!(quote_arg(r"D:\my root"), r#""D:\my root""#);
         assert_eq!(quote_arg(r"D:\my root\"), r#""D:\my root\\""#);
         assert_eq!(quote_arg(r#"a"b c"#), r#""a\"b c""#);

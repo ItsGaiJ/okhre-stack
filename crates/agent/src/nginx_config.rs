@@ -6,9 +6,9 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
-use ochre_core::layout::Layout;
-use ochre_core::nginx::ConfFile;
-use ochre_core::plan;
+use okhre_core::layout::Layout;
+use okhre_core::nginx::ConfFile;
+use okhre_core::plan;
 
 use crate::process::Spawner;
 

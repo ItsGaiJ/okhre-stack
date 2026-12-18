@@ -47,7 +47,7 @@ export global Texts {
         return @tr("{} is not installed.", title);
     }
 
-    // Under Settings › Use Ochre's PHP in terminals.
+    // Under Settings › Use Okhre's PHP in terminals.
     public pure function shim-note(terminals: Terminals) -> string {
         if !terminals.ready {
             return @tr("php.exe and composer.exe are missing from {}: restart the agent to copy them.", terminals.folder);
@@ -56,7 +56,7 @@ export global Texts {
             return @tr("{} is in your Path, but after other folders. Turn this off and on to put it first.", terminals.folder);
         }
         if terminals.shadowed != "" {
-            return @tr("New terminals find {} first, and Ochre leaves it in place. To use Ochre's in one PowerShell window: {}", terminals.shadowed, terminals.one-window);
+            return @tr("New terminals find {} first, and Okhre leaves it in place. To use Okhre's in one PowerShell window: {}", terminals.shadowed, terminals.one-window);
         }
         if terminals.on {
             return @tr("In terminals opened from now on, php and composer follow each site's PHP version. Terminals already open keep their Path.");
@@ -246,7 +246,7 @@ export global Texts {
         return "";
     }
 
-    // A need of a folder's .ochre.toml, in the Add site form.
+    // A need of a folder's .okhre.toml, in the Add site form.
     public pure function need-text(need: NeedRow) -> string {
         if need.kind == "turn_on" {
             return @tr("{} is off.", need.title);
@@ -329,13 +329,13 @@ export global Texts {
             return @tr("{} cannot start: the Visual C++ runtime is missing. Install the latest Visual C++ Redistributable for x64 from Microsoft's download page.", notice.first);
         }
         if notice.code == "root_path_not_ascii" {
-            return @tr("Ochre cannot run in {}: choose a folder whose path has only letters A–Z, digits, spaces and punctuation, such as C:\\Ochre.", notice.first);
+            return @tr("Okhre cannot run in {}: choose a folder whose path has only letters A–Z, digits, spaces and punctuation, such as C:\\Okhre.", notice.first);
         }
         if notice.code == "binary_not_found" {
             return @tr("{} does not exist.", notice.first);
         }
         if notice.code == "binary_not_found_tool" {
-            return @tr("{0} is not installed. Install it with: ochre {0} install", notice.first);
+            return @tr("{0} is not installed. Install it with: okhre {0} install", notice.first);
         }
         if notice.code == "port_in_use" {
             return @tr("Port {} is held by {}, so nginx uses a fallback port.", notice.first, notice.second);
@@ -371,10 +371,10 @@ export global Texts {
             return @tr("{}: invalid value for {}.", notice.first, notice.second);
         }
         if notice.code == "config_invalid_key_removed" {
-            return @tr("{}: the key {} is no longer used, since Ochre installs PHP and nginx itself (ochre php install, ochre nginx install). Remove it.", notice.first, notice.second);
+            return @tr("{}: the key {} is no longer used, since Okhre installs PHP and nginx itself (okhre php install, okhre nginx install). Remove it.", notice.first, notice.second);
         }
         if notice.code == "pipe_owner_mismatch" {
-            return @tr("The agent's pipe belongs to another Windows user; Ochre will not use it.");
+            return @tr("The agent's pipe belongs to another Windows user; Okhre will not use it.");
         }
         if notice.code == "agent_already_running" {
             return @tr("The agent is already running.");
@@ -395,10 +395,10 @@ export global Texts {
             return @tr("Not in the hosts file yet: {}.", notice.first);
         }
         if notice.code == "commands_not_approved" {
-            return @tr("The commands in its .ochre.toml wait for your approval.");
+            return @tr("The commands in its .okhre.toml wait for your approval.");
         }
         if notice.code == "commands_changed" {
-            return @tr("The commands in the .ochre.toml of {} changed since you read them. Read them again.", notice.first);
+            return @tr("The commands in the .okhre.toml of {} changed since you read them. Read them again.", notice.first);
         }
         if notice.code == "file_exists" {
             return @tr("{} is already there.", notice.first);
@@ -410,10 +410,10 @@ export global Texts {
             return @tr("The hosts file still lists {}, which no site uses.", notice.first);
         }
         if notice.code == "hosts_malformed" || notice.code == "helper_failed_6" {
-            return @tr("The ochre block of the hosts file is damaged: fix its # BEGIN ochre and # END ochre lines by hand.");
+            return @tr("The okhre block of the hosts file is damaged: fix its # BEGIN okhre and # END okhre lines by hand.");
         }
         if notice.code == "ca_not_trusted" {
-            return @tr("Windows does not trust Ochre's certificate authority yet, so HTTPS sites show a warning.");
+            return @tr("Windows does not trust Okhre's certificate authority yet, so HTTPS sites show a warning.");
         }
         if notice.code == "restart_required" {
             return @tr("{} must restart to apply the new {}.", notice.first, notice.second);
@@ -553,7 +553,7 @@ export global Texts {
             return @tr("{} has no published checksum.", notice.first);
         }
         if notice.code == "php_build_unsupported" {
-            return @tr("This PHP build cannot be used: Ochre needs the x64 non-thread-safe build.");
+            return @tr("This PHP build cannot be used: Okhre needs the x64 non-thread-safe build.");
         }
         if notice.code == "binary_not_identified" {
             return @tr("{} does not say which version it is.", notice.first);
@@ -562,7 +562,7 @@ export global Texts {
             return @tr("Cancelled: the hosts file is unchanged.");
         }
         if notice.code == "helper_failed_3" || notice.code == "helper_failed_4" {
-            return @tr("The hosts file is unchanged: the list of domains Ochre left for it is not valid.");
+            return @tr("The hosts file is unchanged: the list of domains Okhre left for it is not valid.");
         }
         if notice.code == "helper_failed_5" || notice.code == "helper_failed_8" {
             return @tr("The hosts file could not be read or written; another program may hold it.");
@@ -574,19 +574,19 @@ export global Texts {
             return @tr("The hosts file is updated, but Windows' DNS cache could not be flushed: new domains may take a minute.");
         }
         if notice.code == "helper_failed" {
-            return @tr("ochre-helper failed: {}", notice.first);
+            return @tr("okhre-helper failed: {}", notice.first);
         }
         if notice.code == "trust_cancelled" {
-            return @tr("Cancelled: Ochre's certificate authority is not trusted.");
+            return @tr("Cancelled: Okhre's certificate authority is not trusted.");
         }
         if notice.code == "trust_failed" {
-            return @tr("Windows did not add Ochre's certificate authority: {}", notice.first);
+            return @tr("Windows did not add Okhre's certificate authority: {}", notice.first);
         }
         if notice.code == "untrust_cancelled" {
-            return @tr("Cancelled: Ochre's certificate authority is still trusted.");
+            return @tr("Cancelled: Okhre's certificate authority is still trusted.");
         }
         if notice.code == "untrust_failed" {
-            return @tr("Windows did not remove Ochre's certificate authority: {}", notice.first);
+            return @tr("Windows did not remove Okhre's certificate authority: {}", notice.first);
         }
         if notice.code == "rescan_found" {
             return @tr("Found and registered: {}.", notice.first);
@@ -679,7 +679,7 @@ export global Texts {
             return @tr("{} does not match its signature; nothing was installed.", notice.first);
         }
         if notice.code == "signature_unavailable" {
-            return @tr("{} cannot be checked: Ochre cannot verify its signature.", notice.first);
+            return @tr("{} cannot be checked: Okhre cannot verify its signature.", notice.first);
         }
         if notice.code == "download_refused" {
             return @tr("MySQL's server refused the download. Download the ZIP from {} in your browser, then install it from the file.", notice.first);
@@ -706,7 +706,7 @@ export global Texts {
             return @tr("{} exited with code {}.", notice.first, notice.second);
         }
         if notice.code == "agent_unknown" {
-            return @tr("The agent sent a message this version of Ochre does not know. Update Ochre.");
+            return @tr("The agent sent a message this version of Okhre does not know. Update Okhre.");
         }
         return @tr("The agent failed: {}", notice.first);
     }
@@ -742,28 +742,28 @@ export global Texts {
             return @tr("Remove {}? Its downloaded files are deleted.", ask.first);
         }
         if ask.code == "install_unverified" {
-            return @tr("{} has no published checksum, so Ochre cannot check the download. Install it anyway?", ask.first);
+            return @tr("{} has no published checksum, so Okhre cannot check the download. Install it anyway?", ask.first);
         }
         if ask.code == "update_hosts" {
             return @tr("Add {} to the hosts file? Windows asks for administrator rights.", ask.first);
         }
         if ask.code == "clear_hosts" {
-            return @tr("Remove Ochre's domains from the hosts file? Windows asks for administrator rights. Sites still answer on their localhost address.");
+            return @tr("Remove Okhre's domains from the hosts file? Windows asks for administrator rights. Sites still answer on their localhost address.");
         }
         if ask.code == "reset_settings" {
             return @tr("Put the window's settings back to their defaults? Sites, versions and services are not changed.");
         }
         if ask.code == "untrust" {
-            return @tr("Stop trusting Ochre's certificate authority? Browsers then warn on the sites' HTTPS addresses until it is trusted again. Windows asks to confirm.");
+            return @tr("Stop trusting Okhre's certificate authority? Browsers then warn on the sites' HTTPS addresses until it is trusted again. Windows asks to confirm.");
         }
         if ask.code == "drop_database" {
             return @tr("Drop the database {} and every table in it? This cannot be undone.", ask.target);
         }
         if ask.code == "xdebug_unverified" {
-            return @tr("php.net publishes no checksum for Xdebug, so Ochre cannot check the download for {}. Download it anyway?", ask.first);
+            return @tr("php.net publishes no checksum for Xdebug, so Okhre cannot check the download for {}. Download it anyway?", ask.first);
         }
         if ask.code == "signature_unverified" {
-            return @tr("{} is signed with a key Ochre does not know, so its signature cannot be checked. Install it anyway?", ask.first);
+            return @tr("{} is signed with a key Okhre does not know, so its signature cannot be checked. Install it anyway?", ask.first);
         }
         return "";
     }

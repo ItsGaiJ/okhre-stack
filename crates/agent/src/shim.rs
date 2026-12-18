@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The PATH shim: `bin/shim/php.exe` and `composer.exe`, copies of the
-//! `ochre-shim.exe` next to the agent, and its entry in the user's `Path`.
+//! `okhre-shim.exe` next to the agent, and its entry in the user's `Path`.
 
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
-use ochre_core::layout::Layout;
-use ochre_core::shim::{self, SHIMMED};
-use ochre_core::version::Slot;
-use ochre_platform::env::{self, PathValue};
-use ochre_proto as proto;
+use okhre_core::layout::Layout;
+use okhre_core::shim::{self, SHIMMED};
+use okhre_core::version::Slot;
+use okhre_platform::env::{self, PathValue};
+use okhre_proto as proto;
 
-const SHIM_EXE: &str = "ochre-shim.exe";
+const SHIM_EXE: &str = "okhre-shim.exe";
 
 /// Copies the shim into `bin/shim/` under each name when a copy is missing
 /// or differs. A copy a terminal is running cannot be replaced: it is

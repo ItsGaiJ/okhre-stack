@@ -44,7 +44,7 @@ pub enum StopError {
     #[error(transparent)]
     Client(#[from] ClientError),
     /// An agent from before protocol 9 closes the connection after
-    /// `protocol_mismatch`; only an `ochre.exe` of its own version stops it.
+    /// `protocol_mismatch`; only an `okhre.exe` of its own version stops it.
     #[error("the agent speaks protocol {0} and takes no request from this version")]
     TooOld(u32),
     #[error("the agent did not exit within {} s", .0.as_secs())]
@@ -106,7 +106,7 @@ impl Client {
                 Err(err) => return Err(ClientError::Connection(format!("{pipe_name}: {err}"))),
             }
         };
-        let server_pid = ochre_platform::pipe::server_process_id(&pipe).ok();
+        let server_pid = okhre_platform::pipe::server_process_id(&pipe).ok();
         if !served_by_us(server_pid) {
             return Err(ClientError::NotOurs);
         }
@@ -192,8 +192,8 @@ fn served_by_us(server_pid: Option<u32>) -> bool {
         return false;
     };
     match (
-        ochre_platform::pipe::process_user_sid(pid),
-        ochre_platform::pipe::current_user_sid(),
+        okhre_platform::pipe::process_user_sid(pid),
+        okhre_platform::pipe::current_user_sid(),
     ) {
         (Ok(owner), Ok(us)) => owner == us,
         _ => false,
@@ -231,7 +231,7 @@ pub async fn stop_agent(pipe_name: &str, hello: Hello, timeout: Duration) -> Res
     let (mut client, other) = Client::open(pipe_name, hello).await?;
     // Opened before the shutdown so the ID cannot be reused meanwhile.
     let watch = client.server_pid.and_then(|pid| {
-        ochre_platform::launch::ProcessWatch::open(pid)
+        okhre_platform::launch::ProcessWatch::open(pid)
             .ok()
             .flatten()
     });

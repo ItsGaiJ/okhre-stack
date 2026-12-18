@@ -1,4 +1,4 @@
-# French translation of the Ochre Stack GUI.
+# French translation of the Okhre Stack GUI.
 # SPDX-License-Identifier: GPL-3.0-or-later
 msgid ""
 msgstr ""
@@ -6,8 +6,8 @@ msgstr ""
 "Language: fr\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
-msgid "Ochre Stack"
-msgstr "Ochre Stack"
+msgid "Okhre Stack"
+msgstr "Okhre Stack"
 
 msgid "Expand sidebar"
 msgstr "Déplier la barre latérale"
@@ -74,8 +74,8 @@ msgstr "Vous pourrez le changer plus tard dans Réglages."
 msgid "Continue"
 msgstr "Continuer"
 
-msgid "Ochre"
-msgstr "Ochre"
+msgid "Okhre"
+msgstr "Okhre"
 
 msgid "Flat"
 msgstr "Flat"
@@ -122,8 +122,8 @@ msgstr "arrêté"
 msgid "Another version of the agent is running."
 msgstr "Une autre version de l'agent est en marche."
 
-msgid "An agent from an older Ochre is running. Stop it with the ochre.exe of its version: ochre agent stop"
-msgstr "Un agent d'une ancienne version d'Ochre est en marche. Arrêtez-le avec l'ochre.exe de sa version : ochre agent stop"
+msgid "An agent from an older Okhre is running. Stop it with the okhre.exe of its version: okhre agent stop"
+msgstr "Un agent d'une ancienne version d'Okhre est en marche. Arrêtez-le avec l'okhre.exe de sa version : okhre agent stop"
 
 msgid "Restart the agent"
 msgstr "Redémarrer l'agent"
@@ -152,14 +152,14 @@ msgstr "nginx a refusé la nouvelle configuration ; celle en service n'a pas cha
 msgid "{} cannot start: the Visual C++ runtime is missing. Install the latest Visual C++ Redistributable for x64 from Microsoft's download page."
 msgstr "{} ne peut pas démarrer : le runtime Visual C++ est absent. Installez le dernier Visual C++ Redistributable x64 depuis la page de téléchargement de Microsoft."
 
-msgid "Ochre cannot run in {}: choose a folder whose path has only letters A–Z, digits, spaces and punctuation, such as C:\\Ochre."
-msgstr "Ochre ne peut pas fonctionner dans {} : choisissez un dossier dont le chemin n'a que des lettres A–Z, des chiffres, des espaces et de la ponctuation, comme C:\\Ochre."
+msgid "Okhre cannot run in {}: choose a folder whose path has only letters A–Z, digits, spaces and punctuation, such as C:\\Okhre."
+msgstr "Okhre ne peut pas fonctionner dans {} : choisissez un dossier dont le chemin n'a que des lettres A–Z, des chiffres, des espaces et de la ponctuation, comme C:\\Okhre."
 
 msgid "{} does not exist."
 msgstr "{} n'existe pas."
 
-msgid "{0} is not installed. Install it with: ochre {0} install"
-msgstr "{0} n'est pas installé. Installez-le avec : ochre {0} install"
+msgid "{0} is not installed. Install it with: okhre {0} install"
+msgstr "{0} n'est pas installé. Installez-le avec : okhre {0} install"
 
 msgid "Port {} is held by {}, so nginx uses a fallback port."
 msgstr "Le port {} est occupé par {}, nginx utilise donc un port de repli."
@@ -197,11 +197,11 @@ msgstr "{} : clé manquante {}."
 msgid "{}: invalid value for {}."
 msgstr "{} : valeur invalide pour {}."
 
-msgid "{}: the key {} is no longer used, since Ochre installs PHP and nginx itself (ochre php install, ochre nginx install). Remove it."
-msgstr "{} : la clé {} ne sert plus, car Ochre installe PHP et nginx lui-même (ochre php install, ochre nginx install). Supprimez-la."
+msgid "{}: the key {} is no longer used, since Okhre installs PHP and nginx itself (okhre php install, okhre nginx install). Remove it."
+msgstr "{} : la clé {} ne sert plus, car Okhre installe PHP et nginx lui-même (okhre php install, okhre nginx install). Supprimez-la."
 
-msgid "The agent's pipe belongs to another Windows user; Ochre will not use it."
-msgstr "Le canal de l'agent appartient à un autre utilisateur Windows ; Ochre ne l'utilise pas."
+msgid "The agent's pipe belongs to another Windows user; Okhre will not use it."
+msgstr "Le canal de l'agent appartient à un autre utilisateur Windows ; Okhre ne l'utilise pas."
 
 msgid "The agent did not start: {}"
 msgstr "L'agent n'a pas démarré : {}"
@@ -278,11 +278,11 @@ msgstr "Afficher chaque processus PHP"
 msgid "About"
 msgstr "À propos"
 
-msgid "Ochre Stack {}"
-msgstr "Ochre Stack {}"
+msgid "Okhre Stack {}"
+msgstr "Okhre Stack {}"
 
-msgid "Ochre Stack {} (build {})"
-msgstr "Ochre Stack {} (build {})"
+msgid "Okhre Stack {} (build {})"
+msgstr "Okhre Stack {} (build {})"
 
 msgid "agent {}"
 msgstr "agent {}"
@@ -431,11 +431,11 @@ msgstr "Ajouté. {} sert déjà ce dossier lui aussi."
 msgid "The hosts file still lists {}, which no site uses."
 msgstr "Le fichier hosts liste encore {}, qu'aucun site n'utilise."
 
-msgid "The ochre block of the hosts file is damaged: fix its # BEGIN ochre and # END ochre lines by hand."
-msgstr "Le bloc ochre du fichier hosts est abîmé : corrigez ses lignes # BEGIN ochre et # END ochre à la main."
+msgid "The okhre block of the hosts file is damaged: fix its # BEGIN okhre and # END okhre lines by hand."
+msgstr "Le bloc okhre du fichier hosts est abîmé : corrigez ses lignes # BEGIN okhre et # END okhre à la main."
 
-msgid "Windows does not trust Ochre's certificate authority yet, so HTTPS sites show a warning."
-msgstr "Windows ne fait pas encore confiance à l'autorité de certification d'Ochre : les sites HTTPS affichent un avertissement."
+msgid "Windows does not trust Okhre's certificate authority yet, so HTTPS sites show a warning."
+msgstr "Windows ne fait pas encore confiance à l'autorité de certification d'Okhre : les sites HTTPS affichent un avertissement."
 
 msgid "{} must restart to apply the new {}."
 msgstr "{} doit redémarrer pour appliquer le nouveau réglage {}."
@@ -530,8 +530,8 @@ msgstr "{} ne correspond pas à sa somme de contrôle publiée ; rien n'a été 
 msgid "{} has no published checksum."
 msgstr "{} n'a pas de somme de contrôle publiée."
 
-msgid "This PHP build cannot be used: Ochre needs the x64 non-thread-safe build."
-msgstr "Cette build de PHP ne convient pas : Ochre a besoin de la build x64 non thread-safe."
+msgid "This PHP build cannot be used: Okhre needs the x64 non-thread-safe build."
+msgstr "Cette build de PHP ne convient pas : Okhre a besoin de la build x64 non thread-safe."
 
 msgid "{} does not say which version it is."
 msgstr "{} n'indique pas sa version."
@@ -539,8 +539,8 @@ msgstr "{} n'indique pas sa version."
 msgid "Cancelled: the hosts file is unchanged."
 msgstr "Annulé : le fichier hosts n'a pas changé."
 
-msgid "The hosts file is unchanged: the list of domains Ochre left for it is not valid."
-msgstr "Le fichier hosts n'a pas changé : la liste de domaines préparée par Ochre n'est pas valide."
+msgid "The hosts file is unchanged: the list of domains Okhre left for it is not valid."
+msgstr "Le fichier hosts n'a pas changé : la liste de domaines préparée par Okhre n'est pas valide."
 
 msgid "The hosts file could not be read or written; another program may hold it."
 msgstr "Le fichier hosts n'a pas pu être lu ou écrit ; un autre programme le bloque peut-être."
@@ -551,14 +551,14 @@ msgstr "Le fichier hosts n'a pas changé : sa sauvegarde n'a pas pu être écrit
 msgid "The hosts file is updated, but Windows' DNS cache could not be flushed: new domains may take a minute."
 msgstr "Le fichier hosts est à jour, mais le cache DNS de Windows n'a pas pu être vidé : les nouveaux domaines peuvent mettre une minute à répondre."
 
-msgid "ochre-helper failed: {}"
-msgstr "ochre-helper a échoué : {}"
+msgid "okhre-helper failed: {}"
+msgstr "okhre-helper a échoué : {}"
 
-msgid "Cancelled: Ochre's certificate authority is not trusted."
-msgstr "Annulé : l'autorité de certification d'Ochre n'est pas approuvée."
+msgid "Cancelled: Okhre's certificate authority is not trusted."
+msgstr "Annulé : l'autorité de certification d'Okhre n'est pas approuvée."
 
-msgid "Windows did not add Ochre's certificate authority: {}"
-msgstr "Windows n'a pas ajouté l'autorité de certification d'Ochre : {}"
+msgid "Windows did not add Okhre's certificate authority: {}"
+msgstr "Windows n'a pas ajouté l'autorité de certification d'Okhre : {}"
 
 msgid "Cannot open {}: {}"
 msgstr "Impossible d'ouvrir {} : {}"
@@ -578,8 +578,8 @@ msgstr "Supprimer {} ? Son dossier et ses fichiers restent sur le disque."
 msgid "Remove {}? Its downloaded files are deleted."
 msgstr "Supprimer {} ? Ses fichiers téléchargés sont effacés."
 
-msgid "{} has no published checksum, so Ochre cannot check the download. Install it anyway?"
-msgstr "{} n'a pas de somme de contrôle publiée : Ochre ne peut pas vérifier le téléchargement. L'installer quand même ?"
+msgid "{} has no published checksum, so Okhre cannot check the download. Install it anyway?"
+msgstr "{} n'a pas de somme de contrôle publiée : Okhre ne peut pas vérifier le téléchargement. L'installer quand même ?"
 
 msgid "Add {} to the hosts file? Windows asks for administrator rights."
 msgstr "Ajouter {} au fichier hosts ? Windows demande les droits d'administrateur."
@@ -701,8 +701,8 @@ msgstr "D:\\work\\shop"
 msgid "Browse…"
 msgstr "Parcourir…"
 
-msgid "Choose the folder that holds the site, or type its path and press Enter. Ochre reads it and fills in the rest, which you can change before saving."
-msgstr "Choisissez le dossier du site, ou tapez son chemin et appuyez sur Entrée. Ochre le lit et remplit le reste, que vous pouvez modifier avant d'enregistrer."
+msgid "Choose the folder that holds the site, or type its path and press Enter. Okhre reads it and fills in the rest, which you can change before saving."
+msgstr "Choisissez le dossier du site, ou tapez son chemin et appuyez sur Entrée. Okhre le lit et remplit le reste, que vous pouvez modifier avant d'enregistrer."
 
 msgid "Check for new versions"
 msgstr "Rechercher de nouvelles versions"
@@ -725,8 +725,8 @@ msgstr "Afficher les actions de maintenance"
 msgid "Hosts file"
 msgstr "Fichier hosts"
 
-msgid "Remove Ochre's domains"
-msgstr "Retirer les domaines d'Ochre"
+msgid "Remove Okhre's domains"
+msgstr "Retirer les domaines d'Okhre"
 
 msgid "Local CA"
 msgstr "Autorité locale"
@@ -737,11 +737,11 @@ msgstr "Ne plus faire confiance"
 msgid "Rescan bin folder"
 msgstr "Réexaminer le dossier bin"
 
-msgid "Cancelled: Ochre's certificate authority is still trusted."
-msgstr "Annulé : l'autorité de certification d'Ochre reste approuvée."
+msgid "Cancelled: Okhre's certificate authority is still trusted."
+msgstr "Annulé : l'autorité de certification d'Okhre reste approuvée."
 
-msgid "Windows did not remove Ochre's certificate authority: {}"
-msgstr "Windows n'a pas retiré l'autorité de certification d'Ochre : {}"
+msgid "Windows did not remove Okhre's certificate authority: {}"
+msgstr "Windows n'a pas retiré l'autorité de certification d'Okhre : {}"
 
 msgid "Found and registered: {}."
 msgstr "Trouvé et enregistré : {}."
@@ -752,11 +752,11 @@ msgstr "Rien de nouveau enregistré. Non reconnu dans le dossier bin : {}."
 msgid "No new build in the bin folder."
 msgstr "Aucune nouvelle version dans le dossier bin."
 
-msgid "Remove Ochre's domains from the hosts file? Windows asks for administrator rights. Sites still answer on their localhost address."
-msgstr "Retirer les domaines d'Ochre du fichier hosts ? Windows demande les droits d'administrateur. Les sites répondent toujours sur leur adresse localhost."
+msgid "Remove Okhre's domains from the hosts file? Windows asks for administrator rights. Sites still answer on their localhost address."
+msgstr "Retirer les domaines d'Okhre du fichier hosts ? Windows demande les droits d'administrateur. Les sites répondent toujours sur leur adresse localhost."
 
-msgid "Stop trusting Ochre's certificate authority? Browsers then warn on the sites' HTTPS addresses until it is trusted again. Windows asks to confirm."
-msgstr "Ne plus faire confiance à l'autorité de certification d'Ochre ? Les navigateurs avertiront alors sur les adresses HTTPS des sites jusqu'à ce qu'elle soit de nouveau approuvée. Windows demande de confirmer."
+msgid "Stop trusting Okhre's certificate authority? Browsers then warn on the sites' HTTPS addresses until it is trusted again. Windows asks to confirm."
+msgstr "Ne plus faire confiance à l'autorité de certification d'Okhre ? Les navigateurs avertiront alors sur les adresses HTTPS des sites jusqu'à ce qu'elle soit de nouveau approuvée. Windows demande de confirmer."
 
 msgid "Looking for builds in the bin folder…"
 msgstr "Recherche de versions dans le dossier bin…"
@@ -785,8 +785,8 @@ msgstr "{} n'est pas installé."
 msgid "Its data stays in {}."
 msgstr "Ses données restent dans {}."
 
-msgid "The agent sent a message this version of Ochre does not know. Update Ochre."
-msgstr "L'agent a envoyé un message que cette version d'Ochre ne connaît pas. Mettez Ochre à jour."
+msgid "The agent sent a message this version of Okhre does not know. Update Okhre."
+msgstr "L'agent a envoyé un message que cette version d'Okhre ne connaît pas. Mettez Okhre à jour."
 
 msgid "MySQL {} is an Innovation release: it gets no fixes once the next one is out."
 msgstr "MySQL {} est une version Innovation : elle ne reçoit plus de correctifs dès que la suivante sort."
@@ -797,8 +797,8 @@ msgstr "MySQL {} ne reçoit plus de correctifs."
 msgid "{} does not match its signature; nothing was installed."
 msgstr "{} ne correspond pas à sa signature ; rien n'a été installé."
 
-msgid "{} cannot be checked: Ochre cannot verify its signature."
-msgstr "{} ne peut pas être vérifié : Ochre ne peut pas contrôler sa signature."
+msgid "{} cannot be checked: Okhre cannot verify its signature."
+msgstr "{} ne peut pas être vérifié : Okhre ne peut pas contrôler sa signature."
 
 msgid "MySQL's server refused the download. Download the ZIP from {} in your browser, then install it from the file."
 msgstr "Le serveur de MySQL a refusé le téléchargement. Téléchargez le ZIP depuis {} dans votre navigateur, puis installez-le depuis le fichier."
@@ -1043,11 +1043,11 @@ msgstr "{} n'a pas pu démarrer : {}"
 msgid "Drop the database {} and every table in it? This cannot be undone."
 msgstr "Supprimer la base {} et toutes ses tables ? Cette action est définitive."
 
-msgid "php.net publishes no checksum for Xdebug, so Ochre cannot check the download for {}. Download it anyway?"
-msgstr "php.net ne publie pas de somme de contrôle pour Xdebug : Ochre ne peut pas vérifier le téléchargement pour {}. Le télécharger quand même ?"
+msgid "php.net publishes no checksum for Xdebug, so Okhre cannot check the download for {}. Download it anyway?"
+msgstr "php.net ne publie pas de somme de contrôle pour Xdebug : Okhre ne peut pas vérifier le téléchargement pour {}. Le télécharger quand même ?"
 
-msgid "{} is signed with a key Ochre does not know, so its signature cannot be checked. Install it anyway?"
-msgstr "{} est signé avec une clé qu'Ochre ne connaît pas : sa signature ne peut pas être vérifiée. L'installer quand même ?"
+msgid "{} is signed with a key Okhre does not know, so its signature cannot be checked. Install it anyway?"
+msgstr "{} est signé avec une clé qu'Okhre ne connaît pas : sa signature ne peut pas être vérifiée. L'installer quand même ?"
 
 msgid "Download"
 msgstr "Télécharger"
@@ -1257,8 +1257,8 @@ msgstr "Ajouter une tâche planifiée à {}"
 msgid "Terminals"
 msgstr "Terminaux"
 
-msgid "Use Ochre's PHP in terminals"
-msgstr "Utiliser le PHP d'Ochre dans les terminaux"
+msgid "Use Okhre's PHP in terminals"
+msgstr "Utiliser le PHP d'Okhre dans les terminaux"
 
 msgid "PHP outside sites"
 msgstr "PHP hors des sites"
@@ -1269,8 +1269,8 @@ msgstr "Le plus récent"
 msgid "php.exe and composer.exe are missing from {}: restart the agent to copy them."
 msgstr "php.exe et composer.exe manquent dans {} : redémarrez l'agent pour les copier."
 
-msgid "New terminals find {} first, and Ochre leaves it in place. To use Ochre's in one PowerShell window: {}"
-msgstr "Les nouveaux terminaux trouvent d'abord {}, et Ochre n'y touche pas. Pour utiliser ceux d'Ochre dans une seule fenêtre PowerShell : {}"
+msgid "New terminals find {} first, and Okhre leaves it in place. To use Okhre's in one PowerShell window: {}"
+msgstr "Les nouveaux terminaux trouvent d'abord {}, et Okhre n'y touche pas. Pour utiliser ceux d'Okhre dans une seule fenêtre PowerShell : {}"
 
 msgid "{} is in your Path, but after other folders. Turn this off and on to put it first."
 msgstr "{} est dans votre Path, mais après d'autres dossiers. Désactivez puis réactivez pour le mettre en premier."
@@ -1284,8 +1284,8 @@ msgstr "Place {} en premier dans votre Path Windows, pour que php et composer su
 msgid "Shared"
 msgstr "Partagé"
 
-msgid "The commands in its .ochre.toml wait for your approval."
-msgstr "Les commandes de son .ochre.toml attendent votre approbation."
+msgid "The commands in its .okhre.toml wait for your approval."
+msgstr "Les commandes de son .okhre.toml attendent votre approbation."
 
 msgid "Review"
 msgstr "Vérifier"
@@ -1299,8 +1299,8 @@ msgstr "{} existe déjà. Le remplacer par :"
 msgid "Writes {}:"
 msgstr "Écrit {} :"
 
-msgid "The env of {} is left out: .ochre.toml never holds it."
-msgstr "L'env de {} est laissé de côté : .ochre.toml ne le contient jamais."
+msgid "The env of {} is left out: .okhre.toml never holds it."
+msgstr "L'env de {} est laissé de côté : .okhre.toml ne le contient jamais."
 
 msgid "Commit it with the site. Adding the folder on another computer reads it, and runs its commands there only once approved."
 msgstr "Committez-le avec le site. Ajouter le dossier sur un autre ordinateur le lit, et n'y lance ses commandes qu'une fois approuvées."
@@ -1311,14 +1311,14 @@ msgstr "Approuver"
 msgid "Replace"
 msgstr "Remplacer"
 
-msgid "Write .ochre.toml"
-msgstr "Écrire .ochre.toml"
+msgid "Write .okhre.toml"
+msgstr "Écrire .okhre.toml"
 
 msgid "Review shared commands"
 msgstr "Vérifier les commandes partagées"
 
-msgid "Share settings (.ochre.toml)"
-msgstr "Partager les réglages (.ochre.toml)"
+msgid "Share settings (.okhre.toml)"
+msgstr "Partager les réglages (.okhre.toml)"
 
 msgid "Filled in from {}."
 msgstr "Rempli depuis {}."
@@ -1344,8 +1344,8 @@ msgstr "Partager les réglages de {}"
 msgid "{} is off."
 msgstr "{} est arrêté."
 
-msgid "The commands in the .ochre.toml of {} changed since you read them. Read them again."
-msgstr "Les commandes du .ochre.toml de {} ont changé depuis votre lecture. Relisez-les."
+msgid "The commands in the .okhre.toml of {} changed since you read them. Read them again."
+msgstr "Les commandes du .okhre.toml de {} ont changé depuis votre lecture. Relisez-les."
 
 msgid "{} is already there."
 msgstr "{} existe déjà."
@@ -1356,22 +1356,22 @@ msgstr "Général"
 msgid "Start with Windows"
 msgstr "Lancer avec Windows"
 
-msgid "When you sign in, Ochre Stack starts in the notification area, with the agent."
-msgstr "À l'ouverture de session, Ochre Stack se lance dans la zone de notification, avec l'agent."
+msgid "When you sign in, Okhre Stack starts in the notification area, with the agent."
+msgstr "À l'ouverture de session, Okhre Stack se lance dans la zone de notification, avec l'agent."
 
 msgid "Cannot change Start with Windows: {}"
 msgstr "Impossible de modifier Lancer avec Windows : {}"
 
-msgid "Ochre Stack: the agent is not running"
-msgstr "Ochre Stack : l'agent n'est pas lancé"
+msgid "Okhre Stack: the agent is not running"
+msgstr "Okhre Stack : l'agent n'est pas lancé"
 
-msgid "Open Ochre Stack"
-msgstr "Ouvrir Ochre Stack"
+msgid "Open Okhre Stack"
+msgstr "Ouvrir Okhre Stack"
 
 msgid "Quit"
 msgstr "Quitter"
 
-msgid "Ochre Stack: {n} service running"
-msgid_plural "Ochre Stack: {n} services running"
-msgstr[0] "Ochre Stack : {n} service en marche"
-msgstr[1] "Ochre Stack : {n} services en marche"
+msgid "Okhre Stack: {n} service running"
+msgid_plural "Okhre Stack: {n} services running"
+msgstr[0] "Okhre Stack : {n} service en marche"
+msgstr[1] "Okhre Stack : {n} services en marche"

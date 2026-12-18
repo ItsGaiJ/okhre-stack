@@ -9,9 +9,9 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use anyhow::Context;
-use ochre_core::database;
-use ochre_core::layout::Layout;
-use ochre_core::version::{Slot, Version};
+use okhre_core::database;
+use okhre_core::layout::Layout;
+use okhre_core::version::{Slot, Version};
 
 use crate::error::AgentError;
 use crate::extract::{remove_if_present, rename_retrying};
@@ -211,7 +211,7 @@ mod tests {
     use super::*;
 
     fn temp(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("ochre-mysql-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("okhre-mysql-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

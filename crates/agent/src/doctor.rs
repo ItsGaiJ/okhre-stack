@@ -7,15 +7,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use ochre_core::plan;
-use ochre_core::ports::{
+use okhre_core::plan;
+use okhre_core::ports::{
     self, ExcludedRange, HTTP_FALLBACK_PORT, HTTPS_FALLBACK_PORT, php_dispatcher_port,
     php_pool_port,
 };
-use ochre_core::slots::{SlotKey, Tool};
-use ochre_core::version::Slot;
-use ochre_platform::ports::PortOwner;
-use ochre_proto::{Check, CheckResult, DoctorCheck, HostsStatus, ShimInfo, TlsStatus};
+use okhre_core::slots::{SlotKey, Tool};
+use okhre_core::version::Slot;
+use okhre_platform::ports::PortOwner;
+use okhre_proto::{Check, CheckResult, DoctorCheck, HostsStatus, ShimInfo, TlsStatus};
 use serde_json::json;
 
 use crate::installer::Installer;
@@ -42,7 +42,7 @@ pub enum PhpStart {
     Failed,
 }
 
-/// A port Ochre gives one of its services.
+/// A port Okhre gives one of its services.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Watched {
     port: u16,
@@ -126,20 +126,20 @@ pub async fn run(installer: &Installer) -> Vec<DoctorCheck> {
         let held: Vec<Held> = watched
             .into_iter()
             .flat_map(|watched| {
-                ochre_platform::ports::port_owners(watched.port)
+                okhre_platform::ports::port_owners(watched.port)
                     .into_iter()
-                    .filter(|owner| !is_ochre(owner, &ours, &blocking_root))
+                    .filter(|owner| !is_okhre(owner, &ours, &blocking_root))
                     .map(move |owner| Held {
                         watched: watched.clone(),
                         owner,
                     })
             })
             .collect();
-        let ranges = ochre_platform::system::excluded_port_ranges()
+        let ranges = okhre_platform::system::excluded_port_ranges()
             .map(|text| ports::parse_excluded_ranges(&text))
             .map_err(|err| tracing::warn!("cannot read the excluded port ranges: {err}"))
             .ok();
-        let free = ochre_platform::system::free_space(&blocking_root)
+        let free = okhre_platform::system::free_space(&blocking_root)
             .map_err(|err| tracing::warn!("cannot read the free space: {err}"))
             .ok();
         (held, ranges, free)
@@ -173,7 +173,7 @@ fn pool_ports(key: SlotKey, max: u8) -> Vec<u16> {
 }
 
 /// A service, the agent itself (its dispatchers), or a program under the root.
-fn is_ochre(owner: &PortOwner, ours: &BTreeSet<u32>, root: &Path) -> bool {
+fn is_okhre(owner: &PortOwner, ours: &BTreeSet<u32>, root: &Path) -> bool {
     ours.contains(&owner.pid)
         || owner
             .path
@@ -301,7 +301,7 @@ fn excluded_ports(ranges: Option<&[ExcludedRange]>, used: &BTreeSet<u16>) -> Doc
     let Some(ranges) = ranges else {
         return DoctorCheck::new(Check::ExcludedPorts, CheckResult::Info);
     };
-    // By range: each one once, with the ports of Ochre's it covers.
+    // By range: each one once, with the ports of Okhre's it covers.
     let mut hits: BTreeMap<(u16, u16), (bool, Vec<u16>)> = BTreeMap::new();
     for &port in used {
         for range in ranges.iter().filter(|range| range.contains(port)) {
@@ -381,7 +381,7 @@ pub const PHP_START_TIMEOUT: Duration = Duration::from_secs(10);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ochre_proto::Shadow;
+    use okhre_proto::Shadow;
 
     fn slot(major: u16, minor: u16) -> Slot {
         Slot { major, minor }
@@ -436,26 +436,26 @@ mod tests {
     }
 
     #[test]
-    fn ochre_owns_its_processes_and_whatever_runs_from_the_root() {
+    fn okhre_owns_its_processes_and_whatever_runs_from_the_root() {
         let ours = BTreeSet::from([10]);
-        let root = Path::new(r"D:\ochre-dev");
+        let root = Path::new(r"D:\okhre-dev");
         let owner = |pid, path: Option<&str>| PortOwner {
             pid,
             process: None,
             path: path.map(PathBuf::from),
         };
-        assert!(is_ochre(&owner(10, None), &ours, root));
-        assert!(is_ochre(
-            &owner(11, Some(r"d:\Ochre-Dev\bin\redis\8.12.0\redis-server.exe")),
+        assert!(is_okhre(&owner(10, None), &ours, root));
+        assert!(is_okhre(
+            &owner(11, Some(r"d:\Okhre-Dev\bin\redis\8.12.0\redis-server.exe")),
             &ours,
             root
         ));
-        assert!(!is_ochre(
-            &owner(11, Some(r"D:\ochre-dev2\x.exe")),
+        assert!(!is_okhre(
+            &owner(11, Some(r"D:\okhre-dev2\x.exe")),
             &ours,
             root
         ));
-        assert!(!is_ochre(&owner(4, None), &ours, root));
+        assert!(!is_okhre(&owner(4, None), &ours, root));
     }
 
     fn hosts(missing: &[&str], extra: &[&str], malformed: bool) -> HostsStatus {
@@ -463,7 +463,7 @@ mod tests {
             in_sync: missing.is_empty() && extra.is_empty(),
             missing: missing.iter().map(|d| d.to_string()).collect(),
             extra: extra.iter().map(|d| d.to_string()).collect(),
-            root: "D:/ochre-dev".to_owned(),
+            root: "D:/okhre-dev".to_owned(),
             malformed,
         }
     }
@@ -489,8 +489,8 @@ mod tests {
         TlsStatus {
             ca_exists: exists,
             ca_trusted: trusted,
-            ca_cert: "D:/ochre-dev/certs/ca/ca.pem".to_owned(),
-            ca_key: "D:/ochre-dev/certs/ca/ca-key.pem".to_owned(),
+            ca_cert: "D:/okhre-dev/certs/ca/ca.pem".to_owned(),
+            ca_key: "D:/okhre-dev/certs/ca/ca-key.pem".to_owned(),
             imported_from_mkcert: false,
         }
     }
@@ -519,7 +519,7 @@ mod tests {
     }
 
     #[test]
-    fn a_dynamic_range_over_an_ochre_port_is_a_problem() {
+    fn a_dynamic_range_over_an_okhre_port_is_a_problem() {
         let used = BTreeSet::from([80, 15379, 15841]);
         let range = |start, end, administered| ExcludedRange {
             start,
@@ -568,8 +568,8 @@ mod tests {
             on,
             first,
             ready,
-            folder: r"D:\ochre-dev\bin\shim".to_owned(),
-            root: "D:/ochre-dev".to_owned(),
+            folder: r"D:\okhre-dev\bin\shim".to_owned(),
+            root: "D:/okhre-dev".to_owned(),
             shadowed: if shadowed {
                 vec![Shadow {
                     name: "php".to_owned(),

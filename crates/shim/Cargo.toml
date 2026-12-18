@@ -1,6 +1,6 @@
 [package]
-name = "ochre-shim"
-description = "Ochre Stack PATH shim: runs the PHP version a folder asks for, or Composer with it"
+name = "okhre-shim"
+description = "Okhre Stack PATH shim: runs the PHP version a folder asks for, or Composer with it"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,11 +9,11 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-ochre-core.workspace = true
+okhre-core.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 # Without the pipe, and tokio with it: the shim starts on every `php` call.
-ochre-platform = { path = "../platform", default-features = false }
+okhre-platform = { path = "../platform", default-features = false }
 
 [build-dependencies]
 winresource.workspace = true

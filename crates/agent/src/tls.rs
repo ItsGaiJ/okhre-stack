@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Ochre's local CA (`certs/ca/`) and the projects' certificates
+//! Okhre's local CA (`certs/ca/`) and the projects' certificates
 //! (`certs/sites/`), made with rcgen. Trusting the CA is the clients' job.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use anyhow::Context;
-use ochre_core::certs::{self, SiteCert};
-use ochre_core::layout::{Layout, forward_slashes};
-use ochre_core::project::Project;
-use ochre_proto::{TlsImported, TlsStatus};
+use okhre_core::certs::{self, SiteCert};
+use okhre_core::layout::{Layout, forward_slashes};
+use okhre_core::project::Project;
+use okhre_proto::{TlsImported, TlsStatus};
 use rcgen::{
     BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
     KeyUsagePurpose, PKCS_ECDSA_P256_SHA256,
@@ -71,7 +71,7 @@ impl Certs {
         let text = std::fs::read_to_string(&cert).ok();
         let der = text.as_deref().and_then(certs::pem_to_der);
         let ca_trusted = der.as_ref().is_some_and(|der| {
-            ochre_platform::certstore::user_roots()
+            okhre_platform::certstore::user_roots()
                 .map(|roots| roots.iter().any(|root| root.der == *der))
                 .unwrap_or(false)
         });
@@ -167,7 +167,7 @@ impl Certs {
             .push(DnType::CommonName, certs::ca_common_name(&user, &computer));
         params
             .distinguished_name
-            .push(DnType::OrganizationName, "Ochre Stack");
+            .push(DnType::OrganizationName, "Okhre Stack");
         params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
         params.key_usages = vec![
             KeyUsagePurpose::KeyCertSign,
@@ -197,7 +197,7 @@ impl Certs {
         params.distinguished_name.push(DnType::CommonName, first);
         params
             .distinguished_name
-            .push(DnType::OrganizationName, "Ochre Stack");
+            .push(DnType::OrganizationName, "Okhre Stack");
         params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
         params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
         params.use_authority_key_identifier_extension = true;
@@ -325,7 +325,7 @@ mod tests {
     use super::*;
 
     fn temp_root(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("ochre-tls-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("okhre-tls-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -340,11 +340,11 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join(", ")
         );
-        let checks = ochre_core::project::Checks {
+        let checks = okhre_core::project::Checks {
             is_dir: &|_| true,
             preset_exists: &|_| true,
         };
-        ochre_core::project::parse(id, &text, &checks).unwrap().0
+        okhre_core::project::parse(id, &text, &checks).unwrap().0
     }
 
     #[test]

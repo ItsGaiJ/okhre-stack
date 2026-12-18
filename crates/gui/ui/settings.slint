@@ -61,7 +61,7 @@ export component Settings inherits VerticalLayout {
                 title: @tr("Start with Windows");
                 first: false;
                 last: false;
-                note: @tr("When you sign in, Ochre Stack starts in the notification area, with the agent.");
+                note: @tr("When you sign in, Okhre Stack starts in the notification area, with the agent.");
                 Switch {
                     checked: root.start-with-windows;
                     label: @tr("Start with Windows");
@@ -90,10 +90,10 @@ export component Settings inherits VerticalLayout {
                 title: @tr("Style");
                 last: false;
                 Segmented {
-                    options: [@tr("Ochre"), @tr("Flat"), @tr("Crisp"), @tr("Glass")];
+                    options: [@tr("Okhre"), @tr("Flat"), @tr("Crisp"), @tr("Glass")];
                     current: Theme.style == Style.flat ? 1 : Theme.style == Style.crisp ? 2 : Theme.style == Style.glass ? 3 : 0;
                     selected(index) => {
-                        Theme.style = index == 1 ? Style.flat : index == 2 ? Style.crisp : index == 3 ? Style.glass : Style.ochre;
+                        Theme.style = index == 1 ? Style.flat : index == 2 ? Style.crisp : index == 3 ? Style.glass : Style.okhre;
                         root.style-chosen = true;
                     }
                 }
@@ -139,13 +139,13 @@ export component Settings inherits VerticalLayout {
             }
 
             if root.connection == Conn.connected && root.terminals.known: SettingCard {
-                title: @tr("Use Ochre's PHP in terminals");
+                title: @tr("Use Okhre's PHP in terminals");
                 last: false;
                 note: Texts.shim-note(root.terminals);
                 note-color: root.terminals.shadowed != "" || !root.terminals.ready ? Theme.warn-text : Theme.muted;
                 Switch {
                     checked: root.terminals.on;
-                    label: @tr("Use Ochre's PHP in terminals");
+                    label: @tr("Use Okhre's PHP in terminals");
                     toggled => {
                         if !root.terminals.busy && (root.terminals.on || root.terminals.ready) {
                             root.set-shim(!root.terminals.on);
@@ -231,7 +231,7 @@ export component Settings inherits VerticalLayout {
                 first: false;
                 last: false;
                 Button {
-                    text: @tr("Remove Ochre's domains");
+                    text: @tr("Remove Okhre's domains");
                     enabled: root.connection == Conn.connected;
                     clicked => {
                         root.ask({ code: "clear_hosts", first: "", tool: "", target: "" });
@@ -255,7 +255,7 @@ export component Settings inherits VerticalLayout {
             }
 
             SettingCard {
-                title: (root.build == "" ? @tr("Ochre Stack {}", root.app-version) : @tr("Ochre Stack {} (build {})", root.app-version, root.build))
+                title: (root.build == "" ? @tr("Okhre Stack {}", root.app-version) : @tr("Okhre Stack {} (build {})", root.app-version, root.build))
                     + "  ·  " + (root.connection == Conn.connected ? @tr("agent {}", root.agent-version) : @tr("agent not running"));
             }
         }

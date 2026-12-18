@@ -3,7 +3,7 @@
 //! The Sites page in plain Rust: one row per project, grouped, with a status
 //! dot taken from the services that serve it. No Slint types here.
 
-use ochre_proto::{
+use okhre_proto::{
     ErrorBody, ProcessRecord, ProjectInfo, ProjectState, RestartPolicy, ServiceState, SharedInfo,
     Warning, WarningCode,
 };
@@ -25,7 +25,7 @@ pub struct ProcView {
     pub restart: &'static str,
     pub state: ServiceState,
     pub exit_code: Option<i32>,
-    /// From the site's `.ochre.toml`; waiting: not approved, so not run.
+    /// From the site's `.okhre.toml`; waiting: not approved, so not run.
     pub shared: bool,
     pub waiting: bool,
 }
@@ -71,7 +71,7 @@ pub struct SiteView {
     pub schedules: Vec<SchedView>,
     /// Its processes are folded away on the Commands page.
     pub collapsed: bool,
-    /// Its folder's `.ochre.toml`; empty without one.
+    /// Its folder's `.okhre.toml`; empty without one.
     pub shared_path: String,
     /// Why the file is not used.
     pub shared_error: Option<ErrorBody>,
@@ -142,7 +142,7 @@ fn site(info: &ProjectInfo, groups: &[GroupView]) -> SiteView {
     }
 }
 
-/// The commands of a `.ochre.toml`, as the file writes them: what approving
+/// The commands of a `.okhre.toml`, as the file writes them: what approving
 /// lets run.
 pub fn shared_commands(shared: &SharedInfo) -> String {
     let mut blocks = Vec::new();
@@ -168,7 +168,7 @@ pub fn shared_commands(shared: &SharedInfo) -> String {
     blocks.join("\n\n")
 }
 
-/// The `.ochre.toml` of the site, when it can be used.
+/// The `.okhre.toml` of the site, when it can be used.
 fn usable(info: &ProjectInfo) -> Option<&SharedInfo> {
     info.shared.as_ref().filter(|shared| shared.error.is_none())
 }
@@ -346,7 +346,7 @@ pub fn up(rows: &[SiteView]) -> Vec<SiteView> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ochre_proto::{ErrorCode, ProjectRecord};
+    use okhre_proto::{ErrorCode, ProjectRecord};
 
     fn info(id: &str, group: &str, php: Option<&str>, state: ProjectState) -> ProjectInfo {
         ProjectInfo {
@@ -429,11 +429,11 @@ mod tests {
     #[test]
     fn processes_show_their_service_state_or_stopped() {
         let mut shop = info("shop", "w", Some("8.4"), ProjectState::Enabled);
-        let process = |name: &str| ochre_proto::ProcessRecord {
+        let process = |name: &str| okhre_proto::ProcessRecord {
             name: name.to_owned(),
             cmd: format!("php {name}.php"),
             autostart: true,
-            restart: ochre_proto::RestartPolicy::OnFailure,
+            restart: okhre_proto::RestartPolicy::OnFailure,
             cwd: None,
             env: std::collections::BTreeMap::new(),
         };
@@ -464,7 +464,7 @@ mod tests {
 
     #[test]
     fn shared_commands_follow_the_sites_own() {
-        let process = |name: &str, cmd: &str| ochre_proto::ProcessRecord {
+        let process = |name: &str, cmd: &str| okhre_proto::ProcessRecord {
             name: name.to_owned(),
             cmd: cmd.to_owned(),
             autostart: true,
@@ -472,7 +472,7 @@ mod tests {
             cwd: None,
             env: std::collections::BTreeMap::new(),
         };
-        let schedule = |cmd: &str| ochre_proto::ScheduleRecord {
+        let schedule = |cmd: &str| okhre_proto::ScheduleRecord {
             cron: "* * * * *".to_owned(),
             cmd: cmd.to_owned(),
         };
@@ -482,7 +482,7 @@ mod tests {
             record.schedules = vec![schedule("php artisan schedule:run")];
         }
         shop.shared = Some(SharedInfo {
-            path: "D:/www/shop/.ochre.toml".to_owned(),
+            path: "D:/www/shop/.okhre.toml".to_owned(),
             processes: vec![
                 process("queue", "php artisan queue:work"),
                 process("vite", "npm run dev"),
@@ -492,10 +492,10 @@ mod tests {
                 schedule("php backup.php"),
             ],
             schedule_status: vec![
-                ochre_proto::ScheduleStatus::default(),
-                ochre_proto::ScheduleStatus {
+                okhre_proto::ScheduleStatus::default(),
+                okhre_proto::ScheduleStatus {
                     running: true,
-                    ..ochre_proto::ScheduleStatus::default()
+                    ..okhre_proto::ScheduleStatus::default()
                 },
             ],
             replaced: vec!["queue".to_owned()],
@@ -526,7 +526,7 @@ mod tests {
             ]
         );
         assert!(row.shared_waiting);
-        assert_eq!(row.shared_path, "D:\\www\\shop\\.ochre.toml");
+        assert_eq!(row.shared_path, "D:\\www\\shop\\.okhre.toml");
         assert_eq!(row.shared_hash, "sha256:ab");
         assert!(
             row.shared_commands

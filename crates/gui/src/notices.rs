@@ -4,7 +4,7 @@
 //! one at a time, on the page it concerns. Errors from the user's own actions
 //! show above it; see `view::Ui::notice`.
 
-use ochre_proto::{ErrorCode, HostsStatus, TlsStatus, WarningCode};
+use okhre_proto::{ErrorCode, HostsStatus, TlsStatus, WarningCode};
 
 use crate::state::GroupView;
 use crate::view::NoticeView;
@@ -127,7 +127,7 @@ fn candidates(facts: &Facts) -> Vec<NoticeView> {
             out.push(NoticeView::new(
                 "vc_runtime_missing",
                 &group.title,
-                ochre_core::VC_REDIST_PAGE,
+                okhre_core::VC_REDIST_PAGE,
             ));
         }
     }
@@ -162,7 +162,7 @@ fn candidates(facts: &Facts) -> Vec<NoticeView> {
 mod tests {
     use super::*;
     use crate::state::Tone;
-    use ochre_proto::Warning;
+    use okhre_proto::Warning;
 
     /// The notice the page shows, if any.
     fn on(page: usize, facts: &Facts, dismissed: &[NoticeView]) -> Option<NoticeView> {
@@ -175,7 +175,7 @@ mod tests {
             in_sync: missing.is_empty() && extra.is_empty(),
             missing: missing.iter().map(|d| (*d).to_owned()).collect(),
             extra: extra.iter().map(|d| (*d).to_owned()).collect(),
-            root: "D:/ochre".to_owned(),
+            root: "D:/okhre".to_owned(),
             malformed: false,
         }
     }
@@ -257,7 +257,7 @@ mod tests {
     #[test]
     fn a_service_kept_from_starting_names_the_program() {
         let blocked = |process: Option<&str>| {
-            let mut error = ochre_proto::ErrorBody::new(ErrorCode::PortInUse).with("port", 18025);
+            let mut error = okhre_proto::ErrorBody::new(ErrorCode::PortInUse).with("port", 18025);
             if let Some(process) = process {
                 error = error.with("pid", 812).with("process", process);
             }
@@ -295,8 +295,8 @@ mod tests {
     fn a_php_without_its_runtime_links_to_microsofts_page() {
         let groups = [GroupView {
             error: Some(
-                ochre_proto::ErrorBody::new(ErrorCode::VcRuntimeMissing)
-                    .with("path", r"D:\ochre\bin\php\8.4.29\php-cgi.exe"),
+                okhre_proto::ErrorBody::new(ErrorCode::VcRuntimeMissing)
+                    .with("path", r"D:\okhre\bin\php\8.4.29\php-cgi.exe"),
             ),
             warnings: Vec::new(),
             ..pool_to_restart()

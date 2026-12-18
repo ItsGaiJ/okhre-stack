@@ -5,11 +5,11 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use ochre_core::provider::{Sha256, sha256_hex};
+use okhre_core::provider::{Sha256, sha256_hex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::Instant;
 
-/// The only hosts Ochre downloads from, redirects included.
+/// The only hosts Okhre downloads from, redirects included.
 pub const ALLOWED_HOSTS: &[&str] = &[
     "downloads.php.net",
     "www.php.net",
@@ -24,10 +24,10 @@ pub const ALLOWED_HOSTS: &[&str] = &[
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 const MAX_REDIRECTS: usize = 5;
-/// Ochre's own name, with where to find out what it is; never another
+/// Okhre's own name, with where to find out what it is; never another
 /// client's.
 const USER_AGENT: &str = concat!(
-    "OchreStack/",
+    "OkhreStack/",
     env!("CARGO_PKG_VERSION"),
     " (+",
     env!("CARGO_PKG_REPOSITORY"),
@@ -342,7 +342,7 @@ pub async fn hash_file(path: &Path) -> std::io::Result<[u8; 32]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ochre_core::provider::parse_sha256;
+    use okhre_core::provider::parse_sha256;
 
     const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
@@ -356,7 +356,7 @@ mod tests {
     }
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("ochre-dl-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("okhre-dl-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

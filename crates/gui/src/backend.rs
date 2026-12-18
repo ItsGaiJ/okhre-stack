@@ -8,10 +8,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
-use ochre_core::connection;
-use ochre_core::layout::{Layout, agent_root};
-use ochre_proto::client::{Caller, Client, ClientError, StopError, stop_agent};
-use ochre_proto::{
+use okhre_core::connection;
+use okhre_core::layout::{Layout, agent_root};
+use okhre_proto::client::{Caller, Client, ClientError, StopError, stop_agent};
+use okhre_proto::{
     Available, Call, Databases, DbName, DbSlot, ErrorBody, ErrorCode, Event,
     FIRST_STOPPABLE_PROTOCOL, Hello, HostsStatus, InitResult, LogLines, LogsTail, NginxSelected,
     NginxUse, PROTOCOL_VERSION, PhpSetDefault, PhpSetPool, PhpXdebug, PoolSettings, ProcessRecord,
@@ -30,8 +30,8 @@ use crate::state::{GroupView, State};
 use crate::view::{Connection, NoticeView, TaskView, TerminalsView, Ui, tool_title};
 use crate::{databases, sites, versions};
 
-const AGENT_EXE: &str = "ochre-agent.exe";
-const HELPER_EXE: &str = "ochre-helper.exe";
+const AGENT_EXE: &str = "okhre-agent.exe";
+const HELPER_EXE: &str = "okhre-helper.exe";
 const RETRY: Duration = Duration::from_secs(2);
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 const STOP_TIMEOUT: Duration = Duration::from_secs(60);
@@ -114,10 +114,10 @@ pub enum UiCommand {
     },
     Eject(String, bool),
     UpdateHosts,
-    /// Removes the hosts block through ochre-helper.
+    /// Removes the hosts block through okhre-helper.
     ClearHosts,
     Trust,
-    /// Removes every CA Ochre made from the user's root store.
+    /// Removes every CA Okhre made from the user's root store.
     Untrust,
     Rescan,
     /// Closes a page's status notice until its content changes.
@@ -196,18 +196,18 @@ pub enum UiCommand {
         slot: String,
         name: String,
     },
-    /// Settings › *Use Ochre's PHP in terminals*.
+    /// Settings › *Use Okhre's PHP in terminals*.
     SetShim(bool),
     /// Settings › PHP outside sites; "" for the newest.
     SetPhpDefault(String),
-    /// A site's id: show the `.ochre.toml` it would write.
+    /// A site's id: show the `.okhre.toml` it would write.
     ShareSite(String),
     /// Write it; `force` replaces the one there.
     WriteShared {
         id: String,
         force: bool,
     },
-    /// Let a site's `.ochre.toml` commands run, as read (`hash`).
+    /// Let a site's `.okhre.toml` commands run, as read (`hash`).
     ApproveShared {
         id: String,
         hash: String,
@@ -252,7 +252,7 @@ pub fn spawn(ui: Ui) -> anyhow::Result<mpsc::UnboundedSender<UiCommand>> {
         .build()?;
     let back = commands_tx.clone();
     std::thread::Builder::new()
-        .name("ochre-backend".to_owned())
+        .name("okhre-backend".to_owned())
         .spawn(move || {
             let backend = Backend {
                 ui,
@@ -283,7 +283,7 @@ struct AgentView {
     dismissed: Vec<NoticeView>,
     /// The saved record of the site being edited.
     editing: Option<ProjectRecord>,
-    /// The folder of the Add site form, while its `.ochre.toml` asks for
+    /// The folder of the Add site form, while its `.okhre.toml` asks for
     /// something: read again after each install or switch.
     suggested: Option<String>,
     task: Option<TaskView>,
@@ -910,7 +910,7 @@ impl Backend {
                     self.ui.set_form_path(path);
                     return;
                 }
-                let call = Call::ProjectSuggest(ochre_proto::PathParams { path: path.clone() });
+                let call = Call::ProjectSuggest(okhre_proto::PathParams { path: path.clone() });
                 match caller.call(call).await.and_then(parse::<Suggestion>) {
                     Ok(suggestion) => {
                         let record = &suggestion.project;
@@ -1026,12 +1026,12 @@ impl Backend {
         }
     }
 
-    /// What the Add site form's `.ochre.toml` still asks for.
+    /// What the Add site form's `.okhre.toml` still asks for.
     async fn refresh_needs(&mut self, caller: &Caller, note: Option<NoticeView>) {
         let Some(path) = self.agent.suggested.clone() else {
             return;
         };
-        let call = Call::ProjectSuggest(ochre_proto::PathParams { path });
+        let call = Call::ProjectSuggest(okhre_proto::PathParams { path });
         if let Ok(suggestion) = caller.call(call).await.and_then(parse::<Suggestion>) {
             if suggestion.needs.is_empty() {
                 self.agent.suggested = None;
@@ -1231,7 +1231,7 @@ impl Backend {
             let old = processes.remove(at);
             process.env = old.env;
         }
-        if !ochre_core::process::valid_name(&process.name) {
+        if !okhre_core::process::valid_name(&process.name) {
             self.ui
                 .panel_notice(NoticeView::new("process_name_invalid", "", ""));
             return;
@@ -1458,8 +1458,8 @@ impl Backend {
         let back = self.back.clone();
         let ui = self.ui.clone();
         let spawned = std::thread::Builder::new()
-            .name("ochre-folder-picker".to_owned())
-            .spawn(move || match ochre_platform::dialog::pick_folder(&title) {
+            .name("okhre-folder-picker".to_owned())
+            .spawn(move || match okhre_platform::dialog::pick_folder(&title) {
                 Ok(Some(path)) => {
                     let _ = back.send(UiCommand::Done(Done::FolderPicked { path, for_form }));
                 }
@@ -1484,9 +1484,9 @@ impl Backend {
         let back = self.back.clone();
         let ui = self.ui.clone();
         let spawned = std::thread::Builder::new()
-            .name("ochre-file-picker".to_owned())
+            .name("okhre-file-picker".to_owned())
             .spawn(
-                move || match ochre_platform::dialog::pick_download(&title) {
+                move || match okhre_platform::dialog::pick_download(&title) {
                     Ok(Some(path)) => {
                         let _ = back.send(UiCommand::Done(Done::FilePicked { tool, path }));
                     }
@@ -1520,7 +1520,7 @@ impl Backend {
         self.agent.editing = Some(record);
     }
 
-    /// Adds or updates the site; an added one's `.ochre.toml` commands are
+    /// Adds or updates the site; an added one's `.okhre.toml` commands are
     /// then approved when the form says so.
     fn save_site(&mut self, caller: &Caller, data: &FormData) {
         let call = match (&self.agent.editing, data.editing) {
@@ -1569,8 +1569,8 @@ impl Backend {
         });
     }
 
-    /// Starts `ochre-helper.exe` through the UAC prompt, like `ochre hosts sync`.
-    /// Starts ochre-helper elevated: it writes the block, or removes it
+    /// Starts `okhre-helper.exe` through the UAC prompt, like `okhre hosts sync`.
+    /// Starts okhre-helper elevated: it writes the block, or removes it
     /// with `clear`.
     fn update_hosts(&self, clear: bool) {
         let Some(root) = self.agent.hosts.as_ref().map(|hosts| hosts.root.clone()) else {
@@ -1597,14 +1597,14 @@ impl Backend {
             let der = std::fs::read_to_string(&path)
                 .map_err(|err| err.to_string())
                 .and_then(|text| {
-                    ochre_core::certs::pem_to_der(&text)
+                    okhre_core::certs::pem_to_der(&text)
                         .ok_or_else(|| format!("{path} holds no certificate"))
                 });
             let problem = match der {
                 Err(detail) => Some(NoticeView::new("trust_failed", &detail, "")),
-                Ok(der) => match ochre_platform::certstore::add_user_root(&der) {
+                Ok(der) => match okhre_platform::certstore::add_user_root(&der) {
                     Ok(()) => None,
-                    Err(ochre_platform::PlatformError::Cancelled) => {
+                    Err(okhre_platform::PlatformError::Cancelled) => {
                         Some(NoticeView::new("trust_cancelled", "", ""))
                     }
                     Err(err) => Some(NoticeView::new("trust_failed", &err.to_string(), "")),
@@ -1617,8 +1617,8 @@ impl Backend {
         });
     }
 
-    /// Like `ochre tls untrust`: every root named as Ochre's CA, and the CA
-    /// in use when it is Ochre's own; an imported mkcert CA stays.
+    /// Like `okhre tls untrust`: every root named as Okhre's CA, and the CA
+    /// in use when it is Okhre's own; an imported mkcert CA stays.
     fn untrust(&self) {
         let own = self
             .agent
@@ -1836,7 +1836,7 @@ impl Backend {
         self.push_log();
     }
 
-    /// Launches the agent like `ochre agent start` and waits until it answers.
+    /// Launches the agent like `okhre agent start` and waits until it answers.
     /// Stops an agent of another version, then starts this one's.
     async fn restart_agent(&mut self) -> Option<Client> {
         self.ui.connection(Connection::StartingAgent, String::new());
@@ -1868,13 +1868,13 @@ impl Backend {
                 return None;
             }
         };
-        // Started without --root, the agent takes OCHRE_ROOT or its own folder.
+        // Started without --root, the agent takes OKHRE_ROOT or its own folder.
         let startup_error = exe
             .parent()
             .and_then(|dir| agent_root(None, dir).ok())
             .map(|root| Layout::new(root).startup_error_file());
         let launched = SystemTime::now();
-        let mut child = match ochre_platform::launch::spawn_detached(&exe, &[]) {
+        let mut child = match okhre_platform::launch::spawn_detached(&exe, &[]) {
             Ok(child) => child,
             Err(err) => {
                 self.ui.notice(failed(format!("{}: {err}", exe.display())));
@@ -1894,7 +1894,7 @@ impl Backend {
             if let Ok(Some(status)) = child.try_wait() {
                 let saved = startup_error
                     .as_deref()
-                    .and_then(|path| ochre_proto::read_startup_error(path, launched));
+                    .and_then(|path| okhre_proto::read_startup_error(path, launched));
                 self.ui.notice(match saved {
                     Some(body) => agent_notice(&body),
                     None => failed(status.to_string()),
@@ -1986,7 +1986,7 @@ struct Unverified {
     target: String,
 }
 
-/// The question that lets the user accept a build Ochre cannot check.
+/// The question that lets the user accept a build Okhre cannot check.
 fn unverified_question(code: ErrorCode) -> Option<&'static str> {
     match code {
         ErrorCode::ChecksumUnavailable => Some("install_unverified"),
@@ -2008,7 +2008,7 @@ fn empty_list() -> SlotList {
 
 /// The built-in presets, and the site's own when it is a user preset.
 fn presets(current: &str) -> Vec<String> {
-    let mut presets: Vec<String> = ochre_core::project::BUILT_IN_PRESETS
+    let mut presets: Vec<String> = okhre_core::project::BUILT_IN_PRESETS
         .iter()
         .map(|preset| (*preset).to_owned())
         .collect();
@@ -2020,16 +2020,16 @@ fn presets(current: &str) -> Vec<String> {
 
 /// Runs the helper next to this exe; what to tell the user, if anything.
 fn untrust_all(own_cert: Option<&str>) -> Option<NoticeView> {
-    use ochre_platform::{PlatformError, certstore};
+    use okhre_platform::{PlatformError, certstore};
     let own = own_cert
         .and_then(|path| std::fs::read_to_string(path).ok())
-        .and_then(|text| ochre_core::certs::pem_to_der(&text));
+        .and_then(|text| okhre_core::certs::pem_to_der(&text));
     let roots = match certstore::user_roots() {
         Ok(roots) => roots,
         Err(err) => return Some(NoticeView::new("untrust_failed", &err.to_string(), "")),
     };
     let ours = roots.iter().filter(|root| {
-        root.name.starts_with(ochre_core::certs::CA_NAME_PREFIX) || own.as_ref() == Some(&root.der)
+        root.name.starts_with(okhre_core::certs::CA_NAME_PREFIX) || own.as_ref() == Some(&root.der)
     });
     for root in ours {
         match certstore::remove_user_root(&root.der) {
@@ -2044,7 +2044,7 @@ fn untrust_all(own_cert: Option<&str>) -> Option<NoticeView> {
 }
 
 fn run_helper(root: &str, clear: bool) -> Option<NoticeView> {
-    use ochre_core::hosts::exit;
+    use okhre_core::hosts::exit;
     let helper = match std::env::current_exe() {
         Ok(exe) => exe.with_file_name(HELPER_EXE),
         Err(err) => return Some(NoticeView::new("helper_failed", &err.to_string(), "")),
@@ -2054,10 +2054,10 @@ fn run_helper(root: &str, clear: bool) -> Option<NoticeView> {
     if clear {
         args.push("--clear");
     }
-    match ochre_platform::launch::run_elevated(&helper, &args) {
+    match okhre_platform::launch::run_elevated(&helper, &args) {
         Ok(code) if code == exit::OK as u32 => None,
         Ok(code) => Some(NoticeView::new(&format!("helper_failed_{code}"), "", "")),
-        Err(ochre_platform::PlatformError::Cancelled) => {
+        Err(okhre_platform::PlatformError::Cancelled) => {
             Some(NoticeView::new("helper_cancelled", "", ""))
         }
         Err(err) => Some(NoticeView::new(
@@ -2073,9 +2073,9 @@ async fn connect() -> Result<Client, ClientError> {
 }
 
 fn agent_pipe() -> Result<String, ClientError> {
-    let sid = ochre_platform::pipe::current_user_sid()
+    let sid = okhre_platform::pipe::current_user_sid()
         .map_err(|err| ClientError::Connection(err.to_string()))?;
-    Ok(ochre_proto::pipe_name(&sid))
+    Ok(okhre_proto::pipe_name(&sid))
 }
 
 fn hello() -> Hello {
@@ -2258,7 +2258,7 @@ pub fn agent_notice(body: &ErrorBody) -> NoticeView {
             code.push_str("_tool");
             (param("tool"), String::new())
         }
-        ErrorCode::VcRuntimeMissing => (param("path"), ochre_core::VC_REDIST_PAGE.to_owned()),
+        ErrorCode::VcRuntimeMissing => (param("path"), okhre_core::VC_REDIST_PAGE.to_owned()),
         ErrorCode::BinaryNotFound | ErrorCode::RootPathNotAscii => (param("path"), String::new()),
         ErrorCode::ProtocolMismatch | ErrorCode::AgentAlreadyRunning => {
             (String::new(), String::new())
@@ -2386,13 +2386,13 @@ mod tests {
     #[test]
     fn config_errors_name_the_reason_and_the_place() {
         let body = ErrorBody::new(ErrorCode::ConfigInvalid)
-            .with("file", r"D:\ochre\etc\app.toml")
+            .with("file", r"D:\okhre\etc\app.toml")
             .with("reason", "unknown_key")
             .with("key", "nginx.port")
             .with("line", 3);
         let view = agent_notice(&body);
         assert_eq!(view.code, "config_invalid_unknown_key");
-        assert_eq!(view.first, r"D:\ochre\etc\app.toml:3");
+        assert_eq!(view.first, r"D:\okhre\etc\app.toml:3");
         assert_eq!(view.second, "nginx.port");
 
         let body = ErrorBody::new(ErrorCode::ConfigInvalid)

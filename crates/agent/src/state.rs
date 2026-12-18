@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use ochre_core::slots::Slots;
+use okhre_core::slots::Slots;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
@@ -121,7 +121,7 @@ mod tests {
 
     #[test]
     fn round_trips_slots() {
-        let dir = std::env::temp_dir().join(format!("ochre-state-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("okhre-state-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("state.json");
         let mut state = StateFile::default();
@@ -142,7 +142,7 @@ mod tests {
 
     #[test]
     fn missing_or_broken_file_yields_no_slots() {
-        let dir = std::env::temp_dir().join(format!("ochre-state-bad-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("okhre-state-bad-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         assert!(load(&dir.join("absent.json")).slots.is_none());
         let broken = dir.join("broken.json");

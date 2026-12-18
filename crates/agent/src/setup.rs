@@ -5,11 +5,11 @@
 use std::path::Path;
 
 use anyhow::{Context, anyhow};
-use ochre_core::config::{AppConfig, ConfigError, DEFAULT_APP_TOML, PhpPool};
-use ochre_core::layout::{Layout, forward_slashes};
-use ochre_core::service::ServiceSpec;
-use ochre_core::version::Slot;
-use ochre_core::{php_ini, plan, xdebug};
+use okhre_core::config::{AppConfig, ConfigError, DEFAULT_APP_TOML, PhpPool};
+use okhre_core::layout::{Layout, forward_slashes};
+use okhre_core::service::ServiceSpec;
+use okhre_core::version::Slot;
+use okhre_core::{php_ini, plan, xdebug};
 
 use crate::error::AgentError;
 
@@ -50,7 +50,7 @@ pub fn load_or_create_config(layout: &Layout) -> anyhow::Result<AppConfig> {
     Ok(load_config(layout)?)
 }
 
-/// Creates missing folders, each pool's php.ini and its `00-ochre.ini`.
+/// Creates missing folders, each pool's php.ini and its `00-okhre.ini`.
 /// Safe to run again.
 pub fn prepare(layout: &Layout, pools: &[PhpPool]) -> anyhow::Result<()> {
     let slots: Vec<_> = pools.iter().map(|pool| pool.slot).collect();
@@ -60,7 +60,7 @@ pub fn prepare(layout: &Layout, pools: &[PhpPool]) -> anyhow::Result<()> {
     }
     for pool in pools {
         ensure_php_ini(layout, pool)?;
-        write_ochre_ini(layout, pool)?;
+        write_okhre_ini(layout, pool)?;
         write_xdebug_ini(layout, pool)?;
     }
     Ok(())
@@ -108,15 +108,15 @@ fn extension_dlls(ext_dir: &Path) -> Vec<String> {
 
 /// Points `extension_dir` at the active patch and the temp folders into the
 /// root; written only when it changes.
-fn write_ochre_ini(layout: &Layout, pool: &PhpPool) -> anyhow::Result<()> {
-    let path = layout.php_ochre_ini(pool.slot);
+fn write_okhre_ini(layout: &Layout, pool: &PhpPool) -> anyhow::Result<()> {
+    let path = layout.php_okhre_ini(pool.slot);
     let ext_dir = layout.resolve(&pool.path).join("ext");
-    let text = php_ini::ochre_ini(&forward_slashes(&ext_dir), layout, pool.slot);
+    let text = php_ini::okhre_ini(&forward_slashes(&ext_dir), layout, pool.slot);
     if std::fs::read_to_string(&path).is_ok_and(|old| old == text) {
         return Ok(());
     }
     write_atomically(&path, text.as_bytes())?;
-    tracing::info!(path = %path.display(), "wrote 00-ochre.ini");
+    tracing::info!(path = %path.display(), "wrote 00-okhre.ini");
     Ok(())
 }
 
@@ -145,7 +145,7 @@ fn write_xdebug_ini(layout: &Layout, pool: &PhpPool) -> anyhow::Result<()> {
 }
 
 /// A MySQL slot's files before its service is made: `my.ini` the first
-/// time, `conf.d/00-ochre.cnf` for its build and port, its temp folder, and
+/// time, `conf.d/00-okhre.cnf` for its build and port, its temp folder, and
 /// the statements its first start runs.
 pub fn write_mysql_files(layout: &Layout, slot: Slot, spec: &ServiceSpec) -> anyhow::Result<()> {
     let ini = layout.mysql_ini(slot);
@@ -160,21 +160,21 @@ pub fn write_mysql_files(layout: &Layout, slot: Slot, spec: &ServiceSpec) -> any
         .ok_or_else(|| anyhow!("{} is not in a bin folder", spec.exe.display()))?;
     let temp = layout.mysql_temp_dir(slot);
     std::fs::create_dir_all(&temp).with_context(|| format!("cannot create {}", temp.display()))?;
-    let cnf = plan::mysql_ochre_cnf(layout, slot, basedir, spec.port);
-    write_if_changed(&layout.mysql_ochre_cnf(slot), &cnf)?;
+    let cnf = plan::mysql_okhre_cnf(layout, slot, basedir, spec.port);
+    write_if_changed(&layout.mysql_okhre_cnf(slot), &cnf)?;
     write_if_changed(&layout.mysql_init_sql(slot), plan::MYSQL_INIT_SQL)
 }
 
 /// A Redis slot's files before its service is made: `redis.conf` the first
-/// time, and `00-ochre.conf` for its port.
+/// time, and `00-okhre.conf` for its port.
 pub fn write_redis_files(layout: &Layout, slot: Slot, spec: &ServiceSpec) -> anyhow::Result<()> {
     let conf = layout.redis_conf(slot);
     if !conf.exists() {
         write_atomically(&conf, plan::redis_user_conf(slot).as_bytes())?;
         tracing::info!(path = %conf.display(), "created redis.conf");
     }
-    let ochre = plan::redis_ochre_conf(layout, slot, spec.port);
-    write_if_changed(&layout.redis_ochre_conf(slot), &ochre)
+    let okhre = plan::redis_okhre_conf(layout, slot, spec.port);
+    write_if_changed(&layout.redis_okhre_conf(slot), &okhre)
 }
 
 /// The folders RustFS is told to write in, besides its data folder.

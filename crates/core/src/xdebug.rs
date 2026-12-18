@@ -26,7 +26,7 @@ pub fn release_url(version: Version) -> String {
     format!("{RELEASES}{version}/")
 }
 
-/// `php_xdebug-3.5.3-8.4-nts-vs17-x64.zip`: NTS and x64, the builds Ochre runs.
+/// `php_xdebug-3.5.3-8.4-nts-vs17-x64.zip`: NTS and x64, the builds Okhre runs.
 pub fn zip_name(version: Version, slot: Slot, compiler: &str) -> String {
     format!("php_xdebug-{version}-{slot}-nts-{compiler}-x64.zip")
 }
@@ -66,7 +66,7 @@ pub fn newest_folder<'a>(
 /// `dll` with forward slashes.
 pub fn ini(slot: Slot, dll: &str) -> String {
     format!(
-        "; Written by Ochre while Xdebug is on for PHP {slot}; `ochre php xdebug {slot} off` removes it.
+        "; Written by Okhre while Xdebug is on for PHP {slot}; `okhre php xdebug {slot} off` removes it.
 zend_extension=\"{dll}\"
 xdebug.mode = debug
 xdebug.start_with_request = trigger
@@ -139,10 +139,10 @@ mod tests {
     fn the_ini_loads_the_dll_and_waits_for_the_trigger() {
         let text = ini(
             "8.4".parse().unwrap(),
-            "D:/ochre dev/bin/pecl/xdebug/3.5.3-8.4-vs17/php_xdebug.dll",
+            "D:/okhre dev/bin/pecl/xdebug/3.5.3-8.4-vs17/php_xdebug.dll",
         );
         assert!(text.contains(
-            "zend_extension=\"D:/ochre dev/bin/pecl/xdebug/3.5.3-8.4-vs17/php_xdebug.dll\"\n"
+            "zend_extension=\"D:/okhre dev/bin/pecl/xdebug/3.5.3-8.4-vs17/php_xdebug.dll\"\n"
         ));
         for line in [
             "xdebug.mode = debug\n",

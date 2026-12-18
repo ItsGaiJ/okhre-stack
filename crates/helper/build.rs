@@ -4,5 +4,5 @@
 mod windows_resource;
 
 fn main() {
-    windows_resource::embed("Ochre Stack hosts file helper");
+    windows_resource::embed("Okhre Stack hosts file helper");
 }

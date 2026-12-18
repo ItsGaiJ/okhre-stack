@@ -12,7 +12,7 @@ component TextLine inherits Rectangle {
     border-radius: self.height / 2;
 }
 
-// A small Ochre window: the sidebar with its open page, a button, and a group
+// A small Okhre window: the sidebar with its open page, a button, and a group
 // of rows with their switches.
 component StyleSample inherits Rectangle {
     in property <Style> style;
@@ -269,7 +269,7 @@ export component StylePicker inherits Rectangle {
             Logo { }
 
             Text {
-                text: @tr("Ochre Stack");
+                text: @tr("Okhre Stack");
                 color: Theme.text;
                 font-size: Theme.font-brand;
                 font-weight: Theme.weight-strong;
@@ -297,7 +297,7 @@ export component StylePicker inherits Rectangle {
             alignment: center;
             spacing: root.gap;
             for option in [
-                { style: Style.ochre, name: @tr("Ochre") },
+                { style: Style.okhre, name: @tr("Okhre") },
                 { style: Style.flat, name: @tr("Flat") },
                 { style: Style.crisp, name: @tr("Crisp") },
                 { style: Style.glass, name: @tr("Glass") },

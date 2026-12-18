@@ -6,9 +6,9 @@
 
 use std::collections::{HashSet, VecDeque};
 
-use ochre_core::process::SCHEDULE;
-use ochre_core::time::parse_rfc3339;
-use ochre_proto::{ErrorBody, ServiceState, ServiceStatus, Tool, Warning};
+use okhre_core::process::SCHEDULE;
+use okhre_core::time::parse_rfc3339;
+use okhre_proto::{ErrorBody, ServiceState, ServiceStatus, Tool, Warning};
 
 /// Log entries kept for the followed service or pool, all members together.
 pub const LOG_ENTRIES: usize = 500;

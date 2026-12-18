@@ -188,7 +188,7 @@ pub enum ProjectError {
         value: String,
         reason: PathReason,
     },
-    #[error("{domain:?} is not a domain Ochre can serve")]
+    #[error("{domain:?} is not a domain Okhre can serve")]
     DomainInvalid { domain: String },
     #[error("{domain} is already used by project {project}")]
     DomainInUse { domain: String, project: String },
@@ -723,7 +723,7 @@ pub fn check_domain(raw: &str) -> Result<(String, Option<DomainWarningKind>), Pr
     Ok((domain, warning))
 }
 
-/// The `approved` key of a project file: the hash of the `.ochre.toml`
+/// The `approved` key of a project file: the hash of the `.okhre.toml`
 /// commands the user approved.
 pub fn approved(text: &str) -> Option<String> {
     let doc = text.parse::<DocumentMut>().ok()?;

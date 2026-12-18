@@ -8,10 +8,10 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
-use ochre_core::certs::pem_block;
-use ochre_core::layout::Layout;
-use ochre_core::provider::Sha384;
-use ochre_core::slots::{Slots, Tool};
+use okhre_core::certs::pem_block;
+use okhre_core::layout::Layout;
+use okhre_core::provider::Sha384;
+use okhre_core::slots::{Slots, Tool};
 
 /// Composer's *Tags* public key, from composer.github.io/pubkeys.html
 /// (also composer.github.io/releases.pub), read on 2026-12-06.
@@ -35,7 +35,7 @@ pub fn signed_by_composer(phar: &Path, signature: &[u8]) -> anyhow::Result<bool>
         }
         hasher.update(&buf[..read]);
     }
-    Ok(ochre_platform::crypto::rsa_sha384_signed(
+    Ok(okhre_platform::crypto::rsa_sha384_signed(
         &key,
         &hasher.finish(),
         signature,
@@ -70,7 +70,7 @@ pub fn probe_env() -> Vec<(&'static str, OsString)> {
         (
             "COMPOSER_HOME",
             std::env::temp_dir()
-                .join("ochre-composer-probe")
+                .join("okhre-composer-probe")
                 .into_os_string(),
         ),
         ("COMPOSER_DISABLE_NETWORK", "1".into()),
@@ -87,10 +87,10 @@ mod tests {
     #[test]
     fn the_embedded_key_is_composers() {
         let compact: String = TAGS_KEY.chars().filter(|c| !c.is_whitespace()).collect();
-        let mut hasher = ochre_core::provider::Sha256::default();
+        let mut hasher = okhre_core::provider::Sha256::default();
         hasher.update(compact.as_bytes());
         assert_eq!(
-            ochre_core::provider::sha256_hex(&hasher.finish()).to_uppercase(),
+            okhre_core::provider::sha256_hex(&hasher.finish()).to_uppercase(),
             "57815BA27E54DC317ECC7CC5573090D087719BA68F3BB7234E5D42D084A14642"
         );
         assert!(pem_block(TAGS_KEY, "PUBLIC KEY").is_some());
@@ -98,7 +98,7 @@ mod tests {
 
     #[test]
     fn a_file_signed_by_nobody_fails() {
-        let dir = std::env::temp_dir().join(format!("ochre-composer-sig-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("okhre-composer-sig-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let phar = dir.join("composer.phar");
         std::fs::write(&phar, b"not composer").unwrap();

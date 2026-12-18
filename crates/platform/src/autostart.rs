@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The `Ochre Stack` value in the current user's `Run` key: Windows runs it
+//! The `Okhre Stack` value in the current user's `Run` key: Windows runs it
 //! at sign-in. Nothing else in the key is read or written.
 
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE};
@@ -10,7 +10,7 @@ use crate::PlatformError;
 use crate::env::{Key, PathValue};
 
 const RUN_KEY: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
-const NAME: PCWSTR = w!("Ochre Stack");
+const NAME: PCWSTR = w!("Okhre Stack");
 
 /// The command line Windows runs at sign-in; None when autostart is off.
 pub fn command() -> Result<Option<String>, PlatformError> {
@@ -47,10 +47,10 @@ mod tests {
     fn the_path_is_quoted() {
         assert_eq!(
             command_line(
-                std::path::Path::new(r"D:\Ochre Stack\ochre-gui.exe"),
+                std::path::Path::new(r"D:\Okhre Stack\okhre-gui.exe"),
                 "--tray"
             ),
-            r#""D:\Ochre Stack\ochre-gui.exe" --tray"#
+            r#""D:\Okhre Stack\okhre-gui.exe" --tray"#
         );
     }
 }

@@ -1,6 +1,6 @@
 [package]
-name = "ochre-helper"
-description = "Ochre Stack elevated helper: rewrites the hosts file's ochre block"
+name = "okhre-helper"
+description = "Okhre Stack elevated helper: rewrites the hosts file's okhre block"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,10 +9,10 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-ochre-core.workspace = true
+okhre-core.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-ochre-platform.workspace = true
+okhre-platform.workspace = true
 
 [build-dependencies]
 winresource.workspace = true

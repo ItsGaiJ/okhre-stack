@@ -2,14 +2,14 @@
 
 //! Phase 0 Task 3 checks against a running agent (3 php84 members and nginx):
 //!
-//!   cargo test -p ochre-agent --test pipe -- --ignored --test-threads 1
+//!   cargo test -p okhre-agent --test pipe -- --ignored --test-threads 1
 
 mod common;
 
 use std::time::Duration;
 
 use common::Client;
-use ochre_proto::{
+use okhre_proto::{
     Call, ErrorCode, Event, Hello, LogsTail, NginxUse, Outcome, PathParams, ProjectId,
     ProjectRecord, ServerMessage, ServiceState, ServiceStatus, SlotParams, Subscribe, Target, Tool,
     ToolParams, Topic,
@@ -150,7 +150,7 @@ async fn every_method_answers() {
             .unwrap()
             .starts_with("http://localhost:15")
     );
-    let dollar = std::env::temp_dir().join("ochre $test");
+    let dollar = std::env::temp_dir().join("okhre $test");
     std::fs::create_dir_all(&dollar).unwrap();
     let outcome = client
         .call(Call::ProjectSuggest(PathParams {
@@ -281,7 +281,7 @@ async fn two_clients_see_the_same_status_events() {
 #[tokio::test]
 #[ignore = "needs a running agent; writes a snippet of the spike project"]
 async fn invalid_nginx_config_is_rejected() {
-    let root = std::env::var("OCHRE_ROOT").expect("set OCHRE_ROOT");
+    let root = std::env::var("OKHRE_ROOT").expect("set OKHRE_ROOT");
     let snippets = std::path::Path::new(&root)
         .join("etc")
         .join("projects")

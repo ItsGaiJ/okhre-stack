@@ -7,7 +7,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use ochre_core::provider::{UnsafeEntry, ZipLayout, entry_target};
+use okhre_core::provider::{UnsafeEntry, ZipLayout, entry_target};
 
 use crate::download::partial_path;
 
@@ -126,7 +126,7 @@ mod tests {
     use std::io::Write;
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("ochre-zip-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("okhre-zip-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! One window per user: the first GUI holds `\\.\pipe\ochre-gui-<user SID>`;
+//! One window per user: the first GUI holds `\\.\pipe\okhre-gui-<user SID>`;
 //! a later one asks it, through that pipe, to come to the front, and exits.
 
 use std::time::Duration;
 
-use ochre_platform::pipe::{PipeAcl, current_user_sid, process_user_sid, server_process_id};
+use okhre_platform::pipe::{PipeAcl, current_user_sid, process_user_sid, server_process_id};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeServer, ServerOptions};
 use tokio::runtime::Runtime;
@@ -49,7 +49,7 @@ fn try_claim() -> anyhow::Result<Claim> {
     let sid = current_user_sid()?;
     let name = format!(
         r"\\.\pipe\{}-{sid}",
-        ochre_proto::instance_name("ochre-gui")
+        okhre_proto::instance_name("okhre-gui")
     );
     let acl = PipeAcl::current_user_only(&sid)?;
     // Twice: the window that held the pipe may have closed in between.
@@ -119,7 +119,7 @@ impl Holder {
             name,
         } = self;
         std::thread::Builder::new()
-            .name("ochre-gui-pipe".to_owned())
+            .name("okhre-gui-pipe".to_owned())
             .spawn(move || {
                 runtime.block_on(async move {
                     let mut listening = first;

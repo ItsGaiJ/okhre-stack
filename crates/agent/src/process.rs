@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::SystemTime;
 
-use ochre_core::service::{ServiceKind, ServiceSpec};
-use ochre_core::time::rfc3339;
-use ochre_platform::{ChildJob, Platform};
+use okhre_core::service::{ServiceKind, ServiceSpec};
+use okhre_core::time::rfc3339;
+use okhre_platform::{ChildJob, Platform};
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::mpsc;

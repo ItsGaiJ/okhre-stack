@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! MySQL databases: which names Ochre creates and drops, what `SHOW
+//! MySQL databases: which names Okhre creates and drops, what `SHOW
 //! DATABASES` lists, and the clients that open one.
 
 /// MySQL's own schemas: never created, dropped or listed as the user's.
@@ -58,7 +58,7 @@ pub fn user_databases(output: &str) -> Vec<String> {
     names
 }
 
-/// A database client `ochre db open` starts.
+/// A database client `okhre db open` starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DbClient {
     HeidiSql,
@@ -67,7 +67,7 @@ pub enum DbClient {
 }
 
 impl DbClient {
-    /// In the order `ochre db open` tries them.
+    /// In the order `okhre db open` tries them.
     pub const ALL: [DbClient; 3] = [DbClient::HeidiSql, DbClient::Dbeaver, DbClient::TablePlus];
 
     pub fn name(self) -> &'static str {
@@ -117,7 +117,7 @@ impl DbClient {
             DbClient::Dbeaver => vec![
                 "-con".to_owned(),
                 format!(
-                    "\"driver=mysql|host=127.0.0.1|port={port}|database={database}|user=root|password=|name=ochre-{database}|connect=true\""
+                    "\"driver=mysql|host=127.0.0.1|port={port}|database={database}|user=root|password=|name=okhre-{database}|connect=true\""
                 ),
             ],
             DbClient::TablePlus => Vec::new(),
@@ -164,7 +164,7 @@ mod tests {
         );
         assert_eq!(
             DbClient::Dbeaver.args(15306, "shop")[1],
-            "\"driver=mysql|host=127.0.0.1|port=15306|database=shop|user=root|password=|name=ochre-shop|connect=true\""
+            "\"driver=mysql|host=127.0.0.1|port=15306|database=shop|user=root|password=|name=okhre-shop|connect=true\""
         );
         assert!(DbClient::TablePlus.args(15306, "shop").is_empty());
     }

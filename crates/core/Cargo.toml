@@ -1,6 +1,6 @@
 [package]
-name = "ochre-core"
-description = "Ochre Stack domain model, config model, port math and template rendering (no OS types)"
+name = "okhre-core"
+description = "Okhre Stack domain model, config model, port math and template rendering (no OS types)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

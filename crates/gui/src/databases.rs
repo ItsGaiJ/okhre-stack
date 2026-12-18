@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The database clients the databases panel opens, found where their
-//! installers put them, as `ochre db open` finds them.
+//! installers put them, as `okhre db open` finds them.
 
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Stdio;
 
-use ochre_core::database::DbClient;
-use ochre_platform::programs::{self, Base};
+use okhre_core::database::DbClient;
+use okhre_platform::programs::{self, Base};
 
 fn find(client: DbClient) -> Option<PathBuf> {
     let usual: Vec<(Base, &str)> = client
@@ -34,7 +34,7 @@ pub fn open(client: &str, port: u16, database: &str) -> Result<(), String> {
         .into_iter()
         .find(|known| known.name() == client)
     else {
-        return Err(format!("{client} is not a database client Ochre knows"));
+        return Err(format!("{client} is not a database client Okhre knows"));
     };
     let exe = find(client).ok_or_else(|| format!("{} is not installed", client.name()))?;
     let mut command = std::process::Command::new(&exe);

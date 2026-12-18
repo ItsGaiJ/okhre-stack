@@ -1,6 +1,6 @@
 [package]
-name = "ochre-gui"
-description = "Ochre Stack desktop client (Slint)"
+name = "okhre-gui"
+description = "Okhre Stack desktop client (Slint)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,9 +9,9 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-ochre-core.workspace = true
-ochre-platform.workspace = true
-ochre-proto = { workspace = true, features = ["client"] }
+okhre-core.workspace = true
+okhre-platform.workspace = true
+okhre-proto = { workspace = true, features = ["client"] }
 tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true

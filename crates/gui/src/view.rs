@@ -5,8 +5,8 @@
 
 use std::rc::Rc;
 
-use ochre_core::connection::Detail;
-use ochre_proto::{
+use okhre_core::connection::Detail;
+use okhre_proto::{
     InitResult, Need, NeedKind, ProjectState, ServiceState, SharedInfo, ShimInfo, Tool,
 };
 use slint::{Model, ModelRc, SharedString, VecModel};
@@ -119,15 +119,15 @@ pub struct TerminalsView {
 #[derive(Clone)]
 pub struct Ui {
     window: slint::Weak<ui::AppWindow>,
-    tray: Option<slint::Weak<ui::OchreTray>>,
+    tray: Option<slint::Weak<ui::OkhreTray>>,
 }
 
 impl Ui {
-    pub fn new(window: &ui::AppWindow, tray: Option<&ui::OchreTray>) -> Self {
+    pub fn new(window: &ui::AppWindow, tray: Option<&ui::OkhreTray>) -> Self {
         use slint::ComponentHandle;
         Ui {
             window: window.as_weak(),
-            tray: tray.map(ui::OchreTray::as_weak),
+            tray: tray.map(ui::OkhreTray::as_weak),
         }
     }
 
@@ -136,7 +136,7 @@ impl Ui {
         let _ = self.window.upgrade_in_event_loop(update);
     }
 
-    fn apply_tray(&self, update: impl FnOnce(ui::OchreTray) + Send + 'static) {
+    fn apply_tray(&self, update: impl FnOnce(ui::OkhreTray) + Send + 'static) {
         if let Some(tray) = &self.tray {
             let _ = tray.upgrade_in_event_loop(update);
         }
@@ -237,7 +237,7 @@ impl Ui {
                 busy: view.busy,
                 ready: info.ready,
                 folder: info.folder.as_str().into(),
-                one_window: ochre_core::shim::one_window(&info.folder).into(),
+                one_window: okhre_core::shim::one_window(&info.folder).into(),
                 shadowed: info
                     .shadowed
                     .first()
@@ -302,7 +302,7 @@ impl Ui {
                 open: true,
                 editing: data.editing,
                 filled: data.editing || !data.path.is_empty(),
-                php_allowed: ochre_core::project::php_allowed(&data.preset),
+                php_allowed: okhre_core::project::php_allowed(&data.preset),
                 id: data.id.into(),
                 path: data.path.into(),
                 name: data.name.into(),
@@ -319,7 +319,7 @@ impl Ui {
         });
     }
 
-    /// The folder's `.ochre.toml`, under the Add site form.
+    /// The folder's `.okhre.toml`, under the Add site form.
     pub fn form_shared(&self, shared: SharedInfo, needs: Vec<Need>) {
         self.apply(move |window| {
             let mut form = window.get_form();
@@ -344,7 +344,7 @@ impl Ui {
         });
     }
 
-    /// What the `.ochre.toml` still asks for, after an install or a switch.
+    /// What the `.okhre.toml` still asks for, after an install or a switch.
     pub fn form_needs(&self, needs: Vec<Need>, note: Option<NoticeView>) {
         self.apply(move |window| {
             window.set_form_needs(need_rows(&needs));
@@ -354,7 +354,7 @@ impl Ui {
         });
     }
 
-    /// The `.ochre.toml` a site would write, to read before writing it.
+    /// The `.okhre.toml` a site would write, to read before writing it.
     pub fn open_share(&self, id: String, title: String, init: InitResult) {
         self.apply(move |window| {
             window.set_panel_notice(ui::Notice::default());
@@ -582,7 +582,7 @@ pub fn ui_notice(notice: NoticeView) -> ui::Notice {
 }
 
 /// The sentence of a domain warning shown in the form.
-pub fn domain_warning(code: ochre_proto::WarningCode, domain: &str) -> ui::Notice {
+pub fn domain_warning(code: okhre_proto::WarningCode, domain: &str) -> ui::Notice {
     let code = serde_json::to_value(code)
         .ok()
         .and_then(|value| value.as_str().map(str::to_owned))
@@ -605,7 +605,7 @@ fn form_errors(field: Field, notice: NoticeView) -> ui::FormErrors {
     errors
 }
 
-fn notices(warnings: &[ochre_proto::Warning]) -> ModelRc<ui::Notice> {
+fn notices(warnings: &[okhre_proto::Warning]) -> ModelRc<ui::Notice> {
     ModelRc::from(Rc::new(VecModel::from(
         warnings
             .iter()
@@ -614,7 +614,7 @@ fn notices(warnings: &[ochre_proto::Warning]) -> ModelRc<ui::Notice> {
     )))
 }
 
-/// Its warnings, and why its `.ochre.toml` is not used.
+/// Its warnings, and why its `.okhre.toml` is not used.
 fn site_notices(view: &SiteView) -> ModelRc<ui::Notice> {
     let mut rows: Vec<ui::Notice> = view
         .warnings
@@ -728,8 +728,8 @@ fn sched(view: &SchedView) -> ui::Sched {
 /// An agent timestamp on this computer's clock: `14:03` today, else
 /// `2026-12-05 14:03`.
 fn clock_text(rfc3339: &str) -> String {
-    use ochre_platform::system::local_time;
-    let Some(at) = ochre_core::time::parse_rfc3339(rfc3339).and_then(local_time) else {
+    use okhre_platform::system::local_time;
+    let Some(at) = okhre_core::time::parse_rfc3339(rfc3339).and_then(local_time) else {
         return rfc3339.to_owned();
     };
     let time = format!("{:02}:{:02}", at.hour, at.minute);
@@ -745,8 +745,8 @@ fn clock_text(rfc3339: &str) -> String {
 /// A log line's time on this computer's clock, `2026-12-05 14:03:05`; empty
 /// for a line without one.
 fn log_time(rfc3339: &str) -> String {
-    use ochre_platform::system::local_time;
-    match ochre_core::time::parse_rfc3339(rfc3339).and_then(local_time) {
+    use okhre_platform::system::local_time;
+    match okhre_core::time::parse_rfc3339(rfc3339).and_then(local_time) {
         Some(at) => format!(
             "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
             at.year, at.month, at.day, at.hour, at.minute, at.second

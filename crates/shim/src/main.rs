@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `ochre-shim.exe`, copied by the agent to `<root>\bin\shim\php.exe` and
+//! `okhre-shim.exe`, copied by the agent to `<root>\bin\shim\php.exe` and
 //! `composer.exe`. Run as `php`, it runs the PHP version the current folder
-//! asks for (see `ochre_core::shim`) with that version's php.ini and
+//! asks for (see `okhre_core::shim`) with that version's php.ini and
 //! conf.d; as `composer`, the same PHP with the Composer it can run. The
 //! arguments, the console and the exit code are the child's. It never
 //! calls the agent.
@@ -12,7 +12,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use ochre_core::shim::Root;
+use okhre_core::shim::Root;
 
 enum Program {
     Php,
@@ -23,7 +23,7 @@ fn main() {
     let code = match run() {
         Ok(code) => code,
         Err(message) => {
-            let _ = writeln!(std::io::stderr(), "ochre: {message}");
+            let _ = writeln!(std::io::stderr(), "okhre: {message}");
             1
         }
     };
@@ -70,7 +70,7 @@ fn run() -> Result<i32, String> {
     command.args(std::env::args_os().skip(1).collect::<Vec<OsString>>());
 
     #[cfg(windows)]
-    ochre_platform::env::leave_interrupts_to_child().map_err(|err| err.to_string())?;
+    okhre_platform::env::leave_interrupts_to_child().map_err(|err| err.to_string())?;
     let status = command
         .status()
         .map_err(|err| format!("cannot run {}: {err}", php.exe.display()))?;
@@ -93,8 +93,8 @@ mod tests {
     #[test]
     fn the_root_is_two_folders_up() {
         assert_eq!(
-            root_of(Path::new(r"D:\ochre-dev\bin\shim\php.exe")).unwrap(),
-            PathBuf::from(r"D:\ochre-dev")
+            root_of(Path::new(r"D:\okhre-dev\bin\shim\php.exe")).unwrap(),
+            PathBuf::from(r"D:\okhre-dev")
         );
         assert!(root_of(Path::new("php.exe")).is_err());
     }

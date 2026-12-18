@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! What a project or a client needs to reach a service, as labelled values
-//! that suit any framework, for `ochre … env` and the window. Each label is
+//! that suit any framework, for `okhre … env` and the window. Each label is
 //! a snake_case code the CLI and the window turn into words.
 
 use crate::plan::{RUSTFS_ACCESS_KEY, RUSTFS_SECRET_KEY};

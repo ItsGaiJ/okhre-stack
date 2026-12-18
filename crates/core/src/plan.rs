@@ -105,7 +105,7 @@ pub fn service_spec(
         Tool::Mysql => {
             let port = settings.port?;
             let slot = key.slot;
-            let defaults = format!("--defaults-file={}", layout.mysql_ochre_cnf(slot).display());
+            let defaults = format!("--defaults-file={}", layout.mysql_okhre_cnf(slot).display());
             let staging = layout.mysql_data_beside(slot, "partial");
             Some(ServiceSpec {
                 exe: dir.join("bin").join("mysqld.exe"),
@@ -141,7 +141,7 @@ pub fn service_spec(
             let port = settings.port?;
             Some(ServiceSpec {
                 exe: dir.join("redis-server.exe"),
-                args: vec![cygwin_path(&layout.redis_ochre_conf(key.slot))],
+                args: vec![cygwin_path(&layout.redis_okhre_conf(key.slot))],
                 env: Vec::new(),
                 cwd: dir.to_path_buf(),
                 port,
@@ -210,12 +210,12 @@ pub fn service_spec(
 }
 
 /// `etc/mysql/<slot>/my.ini`, written once and the user's from then on.
-/// `conf.d/00-ochre.cnf` includes it first, so Ochre's values win for the
+/// `conf.d/00-okhre.cnf` includes it first, so Okhre's values win for the
 /// keys they set. It names no path of the root, which can then be moved.
 pub fn mysql_my_ini(slot: Slot) -> String {
     format!(
-        "# MySQL {slot}. This file is yours: Ochre wrote it once and never changes it.
-# Ochre's own settings (port, address, folders) are in conf.d/00-ochre.cnf,
+        "# MySQL {slot}. This file is yours: Okhre wrote it once and never changes it.
+# Okhre's own settings (port, address, folders) are in conf.d/00-okhre.cnf,
 # which reads this file first, so they win over the same keys here.
 
 [mysqld]
@@ -226,11 +226,11 @@ pub fn mysql_my_ini(slot: Slot) -> String {
 }
 
 /// `etc/redis/<slot>/redis.conf`, written once and the user's from then on.
-/// `00-ochre.conf` includes it first, so Ochre's values win.
+/// `00-okhre.conf` includes it first, so Okhre's values win.
 pub fn redis_user_conf(slot: Slot) -> String {
     format!(
-        "# Redis {slot}. This file is yours: Ochre wrote it once and never changes it.
-# Ochre's own settings (port, address, data folder) are in 00-ochre.conf,
+        "# Redis {slot}. This file is yours: Okhre wrote it once and never changes it.
+# Okhre's own settings (port, address, data folder) are in 00-okhre.conf,
 # which includes this file first, so they win over the same keys here.
 # Paths are Cygwin paths: /cygdrive/d/folder for D:\\folder.
 
@@ -240,17 +240,17 @@ pub fn redis_user_conf(slot: Slot) -> String {
     )
 }
 
-/// `etc/redis/<slot>/00-ochre.conf`, written before every start and the
+/// `etc/redis/<slot>/00-okhre.conf`, written before every start and the
 /// file redis-server runs on: the user's `redis.conf`, then the port,
 /// 127.0.0.1 only, the data folder, and the log on stdout, which the agent
 /// keeps in the service's log.
-pub fn redis_ochre_conf(layout: &Layout, slot: Slot, port: u16) -> String {
+pub fn redis_okhre_conf(layout: &Layout, slot: Slot, port: u16) -> String {
     let data = layout.data_dir(SlotKey {
         tool: Tool::Redis,
         slot,
     });
     format!(
-        "# Written by Ochre before every start: changes here are lost. Yours go in redis.conf.
+        "# Written by Okhre before every start: changes here are lost. Yours go in redis.conf.
 include \"{}\"
 port {port}
 bind 127.0.0.1
@@ -264,8 +264,8 @@ daemonize no
     )
 }
 
-/// The path as the Cygwin build of Redis reads it: `D:\ochre\x` is
-/// `/cygdrive/d/ochre/x`, a share `\\server\x` is `//server/x`.
+/// The path as the Cygwin build of Redis reads it: `D:\okhre\x` is
+/// `/cygdrive/d/okhre/x`, a share `\\server\x` is `//server/x`.
 pub fn cygwin_path(path: &Path) -> String {
     let text = path.to_string_lossy().replace('\\', "/");
     let bytes = text.as_bytes();
@@ -278,16 +278,16 @@ pub fn cygwin_path(path: &Path) -> String {
     }
 }
 
-/// `etc/mysql/<slot>/conf.d/00-ochre.cnf`, written before every start and
+/// `etc/mysql/<slot>/conf.d/00-okhre.cnf`, written before every start and
 /// the file mysqld runs on: the user's `my.ini`, then the port, 127.0.0.1
 /// only, no X Protocol, the active build and the folders.
-pub fn mysql_ochre_cnf(layout: &Layout, slot: Slot, basedir: &Path, port: u16) -> String {
+pub fn mysql_okhre_cnf(layout: &Layout, slot: Slot, basedir: &Path, port: u16) -> String {
     let data = layout.data_dir(SlotKey {
         tool: Tool::Mysql,
         slot,
     });
     format!(
-        "# Written by Ochre before every start: changes here are lost. Yours go in my.ini.
+        "# Written by Okhre before every start: changes here are lost. Yours go in my.ini.
 !include {}
 
 [mysqld]
@@ -424,7 +424,7 @@ pub fn php_member_spec(layout: &Layout, pool: &PhpPool, instance: u8, port: u16)
                 "PHPRC".to_owned(),
                 layout.php_etc_dir(pool.slot).to_string_lossy().into_owned(),
             ),
-            // Read after php.ini, so 00-ochre.ini's extension_dir wins.
+            // Read after php.ini, so 00-okhre.ini's extension_dir wins.
             (
                 "PHP_INI_SCAN_DIR".to_owned(),
                 layout.php_conf_d(pool.slot).to_string_lossy().into_owned(),
@@ -521,7 +521,7 @@ mod tests {
     use crate::slots::Patch;
 
     fn layout() -> Layout {
-        Layout::new(r"D:\ochre dev")
+        Layout::new(r"D:\okhre dev")
     }
 
     fn pool() -> PhpPool {
@@ -544,13 +544,13 @@ mod tests {
         assert_eq!(spec.kind, ServiceKind::PhpCgi);
         assert_eq!(
             forward_slashes(&spec.exe),
-            "D:/ochre dev/bin/php/8.4.27/php-cgi.exe"
+            "D:/okhre dev/bin/php/8.4.27/php-cgi.exe"
         );
         assert_eq!(spec.args[..2], ["-b", "127.0.0.1:15841"]);
         assert_eq!(spec.args[2], "-c");
         assert_eq!(
             forward_slashes(std::path::Path::new(&spec.args[3])),
-            "D:/ochre dev/etc/php/8.4/php.ini"
+            "D:/okhre dev/etc/php/8.4/php.ini"
         );
         assert!(
             spec.env
@@ -562,11 +562,11 @@ mod tests {
                 .any(|(k, v)| k == "PHPRC" && v.ends_with("8.4"))
         );
         assert!(spec.env.iter().any(|(k, v)| k == "PHP_INI_SCAN_DIR"
-            && forward_slashes(Path::new(v)) == "D:/ochre dev/etc/php/8.4/conf.d"));
+            && forward_slashes(Path::new(v)) == "D:/okhre dev/etc/php/8.4/conf.d"));
         assert_eq!(spec.port, 15841);
         assert_eq!(
             forward_slashes(&spec.log_file),
-            "D:/ochre dev/logs/php84/2.log"
+            "D:/okhre dev/logs/php84/2.log"
         );
     }
 
@@ -577,7 +577,7 @@ mod tests {
             args,
             [
                 "-p",
-                "D:/ochre dev/",
+                "D:/okhre dev/",
                 "-e",
                 "logs/nginx/error.log",
                 "-c",
@@ -643,7 +643,7 @@ mod tests {
         assert_eq!((pools[0].min, pools[0].max), (1, 2));
         assert_eq!(
             forward_slashes(&pools[0].path),
-            "D:/ochre dev/bin/php/8.4.28"
+            "D:/okhre dev/bin/php/8.4.28"
         );
         assert_eq!(pools[0].xdebug, None);
         let key = SlotKey {
@@ -656,7 +656,7 @@ mod tests {
         let (pools, _) = php_pools(&layout(), &config, &slots, &wanted);
         assert_eq!(
             pools[0].xdebug.as_deref().map(forward_slashes),
-            Some("D:/ochre dev/bin/pecl/xdebug/3.5.3-8.4-vs17/php_xdebug.dll".to_owned())
+            Some("D:/okhre dev/bin/pecl/xdebug/3.5.3-8.4-vs17/php_xdebug.dll".to_owned())
         );
         assert_eq!(
             missing,
@@ -676,14 +676,14 @@ mod tests {
                 .unwrap();
         }
         let dir = nginx_dir(&layout(), &config, &slots).unwrap();
-        assert_eq!(forward_slashes(&dir), "D:/ochre dev/bin/nginx/1.31.10");
+        assert_eq!(forward_slashes(&dir), "D:/okhre dev/bin/nginx/1.31.10");
 
         config.nginx.slot = Some(Slot {
             major: 1,
             minor: 30,
         });
         let dir = nginx_dir(&layout(), &config, &slots).unwrap();
-        assert_eq!(forward_slashes(&dir), "D:/ochre dev/bin/nginx/1.30.8");
+        assert_eq!(forward_slashes(&dir), "D:/okhre dev/bin/nginx/1.30.8");
 
         config.nginx.slot = Some(Slot {
             major: 1,
@@ -700,7 +700,7 @@ mod tests {
         assert_eq!(spec.args, nginx_base_args(&layout()));
         assert_eq!(
             forward_slashes(&spec.exe),
-            "D:/ochre dev/bin/nginx/1.28.0/nginx.exe"
+            "D:/okhre dev/bin/nginx/1.28.0/nginx.exe"
         );
         assert_eq!(spec.port, 15080);
     }
@@ -737,43 +737,43 @@ port = 15379
         assert_eq!(spec.kind, ServiceKind::Redis);
         assert_eq!(
             forward_slashes(&spec.exe),
-            "D:/ochre dev/bin/redis/8.12.0/redis-server.exe"
+            "D:/okhre dev/bin/redis/8.12.0/redis-server.exe"
         );
         assert_eq!(
             spec.args,
-            ["/cygdrive/d/ochre dev/etc/redis/8.12/00-ochre.conf"]
+            ["/cygdrive/d/okhre dev/etc/redis/8.12/00-okhre.conf"]
         );
         assert_eq!(spec.health, Health::RedisPing);
         assert_eq!(spec.held_ports, [15379]);
         assert_eq!(
             forward_slashes(&spec.log_file),
-            "D:/ochre dev/logs/redis-8.12.log"
+            "D:/okhre dev/logs/redis-8.12.log"
         );
 
         let slot = "8.12".parse().unwrap();
-        let ochre = redis_ochre_conf(&layout(), slot, 15379);
+        let okhre = redis_okhre_conf(&layout(), slot, 15379);
         for line in [
             "port 15379",
             "bind 127.0.0.1",
             "protected-mode yes",
-            "dir \"/cygdrive/d/ochre dev/data/redis/8.12\"",
+            "dir \"/cygdrive/d/okhre dev/data/redis/8.12\"",
             "logfile \"\"",
         ] {
-            assert!(ochre.lines().any(|l| l == line), "{line}");
+            assert!(okhre.lines().any(|l| l == line), "{line}");
         }
-        let settings: Vec<&str> = ochre.lines().filter(|l| !l.starts_with('#')).collect();
+        let settings: Vec<&str> = okhre.lines().filter(|l| !l.starts_with('#')).collect();
         assert_eq!(
             settings.first(),
-            Some(&"include \"/cygdrive/d/ochre dev/etc/redis/8.12/redis.conf\"")
+            Some(&"include \"/cygdrive/d/okhre dev/etc/redis/8.12/redis.conf\"")
         );
         let user = redis_user_conf(slot);
         assert!(!user.lines().any(|l| l.starts_with("include")), "{user}");
-        assert!(!user.contains("/cygdrive/d/ochre"), "{user}");
+        assert!(!user.contains("/cygdrive/d/okhre"), "{user}");
     }
 
     #[test]
     fn cygwin_paths() {
-        assert_eq!(cygwin_path(Path::new(r"D:\ochre\x")), "/cygdrive/d/ochre/x");
+        assert_eq!(cygwin_path(Path::new(r"D:\okhre\x")), "/cygdrive/d/okhre/x");
         assert_eq!(cygwin_path(Path::new("c:/a b")), "/cygdrive/c/a b");
         assert_eq!(
             cygwin_path(Path::new(r"\\server\share\x")),
@@ -827,15 +827,15 @@ console_port = 15091
             [
                 (
                     "RUSTFS_LOG_DIRECTORY".to_owned(),
-                    "D:/ochre dev/logs/rustfs".to_owned()
+                    "D:/okhre dev/logs/rustfs".to_owned()
                 ),
                 (
                     "RUSTFS_TARGET_STORE_DIR".to_owned(),
-                    "D:/ochre dev/run/rustfs".to_owned()
+                    "D:/okhre dev/run/rustfs".to_owned()
                 )
             ]
         );
-        assert_eq!(forward_slashes(&spec.cwd), "D:/ochre dev");
+        assert_eq!(forward_slashes(&spec.cwd), "D:/okhre dev");
         assert_eq!(spec.held_ports, [15090, 15091]);
         assert_eq!(
             spec.health,
@@ -875,7 +875,7 @@ web_port = 18025
         assert_eq!(spec.kind, ServiceKind::Mailpit);
         assert_eq!(
             forward_slashes(&spec.exe),
-            "D:/ochre dev/bin/mailpit/1.29.1/mailpit.exe"
+            "D:/okhre dev/bin/mailpit/1.29.1/mailpit.exe"
         );
         assert_eq!(
             spec.args[..4],
@@ -883,12 +883,12 @@ web_port = 18025
         );
         assert_eq!(
             forward_slashes(Path::new(&spec.args[5])),
-            "D:/ochre dev/data/mailpit/mailpit.db"
+            "D:/okhre dev/data/mailpit/mailpit.db"
         );
-        assert_eq!(forward_slashes(&spec.cwd), "D:/ochre dev/data/mailpit");
+        assert_eq!(forward_slashes(&spec.cwd), "D:/okhre dev/data/mailpit");
         assert_eq!(
             forward_slashes(&spec.log_file),
-            "D:/ochre dev/logs/mailpit.log"
+            "D:/okhre dev/logs/mailpit.log"
         );
         assert_eq!(spec.port, 11025);
         assert_eq!(spec.held_ports, [11025, 18025]);
@@ -941,11 +941,11 @@ port = 15307
         assert_eq!(spec.name, "mysql-8.4");
         assert_eq!(
             forward_slashes(&spec.exe),
-            "D:/ochre dev/bin/mysql/8.4.13.1/bin/mysqld.exe"
+            "D:/okhre dev/bin/mysql/8.4.13.1/bin/mysqld.exe"
         );
         assert_eq!(
             spec.args,
-            [r"--defaults-file=D:\ochre dev\etc\mysql\8.4\conf.d\00-ochre.cnf"]
+            [r"--defaults-file=D:\okhre dev\etc\mysql\8.4\conf.d\00-okhre.cnf"]
         );
         assert_eq!(spec.port, 15306);
         assert_eq!(spec.held_ports, [15306]);
@@ -958,20 +958,20 @@ port = 15307
         assert_eq!(spec.ready_timeout, Some(MYSQL_READY_TIMEOUT));
         assert_eq!(
             forward_slashes(&spec.followed_logs[0]),
-            "D:/ochre dev/logs/mysql-8.4-error.log"
+            "D:/okhre dev/logs/mysql-8.4-error.log"
         );
         let init = spec.init.as_ref().unwrap();
         assert_eq!(
             init.args[1..],
             [
                 "--initialize-insecure",
-                "--datadir=D:/ochre dev/data/mysql/8.4.partial",
-                "--init-file=D:/ochre dev/run/mysql-8.4-init.sql"
+                "--datadir=D:/okhre dev/data/mysql/8.4.partial",
+                "--init-file=D:/okhre dev/run/mysql-8.4-init.sql"
             ]
         );
         assert_eq!(
             forward_slashes(&init.creates),
-            "D:/ochre dev/data/mysql/8.4"
+            "D:/okhre dev/data/mysql/8.4"
         );
         assert_eq!(services[1].spec.port, 15307);
     }
@@ -979,10 +979,10 @@ port = 15307
     #[test]
     fn mysqls_generated_file_holds_the_port_address_and_folders() {
         let slot = Slot { major: 8, minor: 4 };
-        let cnf = mysql_ochre_cnf(
+        let cnf = mysql_okhre_cnf(
             &layout(),
             slot,
-            Path::new(r"D:\ochre dev\bin\mysql\8.4.13.1"),
+            Path::new(r"D:\okhre dev\bin\mysql\8.4.13.1"),
             15306,
         );
         for line in [
@@ -990,19 +990,19 @@ port = 15307
             "port = 15306",
             "bind-address = 127.0.0.1",
             "mysqlx = OFF",
-            "basedir = \"D:/ochre dev/bin/mysql/8.4.13.1\"",
-            "datadir = \"D:/ochre dev/data/mysql/8.4\"",
-            "log-error = \"D:/ochre dev/logs/mysql-8.4-error.log\"",
-            "tmpdir = \"D:/ochre dev/temp/mysql/8.4\"",
+            "basedir = \"D:/okhre dev/bin/mysql/8.4.13.1\"",
+            "datadir = \"D:/okhre dev/data/mysql/8.4\"",
+            "log-error = \"D:/okhre dev/logs/mysql-8.4-error.log\"",
+            "tmpdir = \"D:/okhre dev/temp/mysql/8.4\"",
         ] {
             assert!(cnf.lines().any(|l| l == line), "{line} in {cnf}");
         }
-        // First, so Ochre's values come after the user's; MySQL takes the
+        // First, so Okhre's values come after the user's; MySQL takes the
         // rest of the line, quotes included, as the path.
         let settings: Vec<&str> = cnf.lines().filter(|l| !l.starts_with('#')).collect();
         assert_eq!(
             settings.first(),
-            Some(&"!include D:/ochre dev/etc/mysql/8.4/my.ini")
+            Some(&"!include D:/okhre dev/etc/mysql/8.4/my.ini")
         );
         let ini = mysql_my_ini(slot);
         assert!(ini.contains("[mysqld]"));

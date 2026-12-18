@@ -4,10 +4,10 @@
 
 use std::time::{Duration, SystemTime};
 
-use ochre_core::connection::Detail;
-use ochre_core::database::DbClient;
-use ochre_core::hosts::exit;
-use ochre_proto::{
+use okhre_core::connection::Detail;
+use okhre_core::database::DbClient;
+use okhre_core::hosts::exit;
+use okhre_proto::{
     Available, Check, CheckResult, Databases, DbChanged, DoctorCheck, ErrorBody, ErrorCode,
     HostsStatus, Need, NeedKind, NginxSelected, PhpDefault, PoolSettings, ProcessRecord,
     ProjectInfo, ProjectState, Rescanned, RestartPolicy, ScheduleRecord, ScheduleStatus,
@@ -57,7 +57,7 @@ pub fn tool_name(tool: Tool) -> &'static str {
     }
 }
 
-/// The tool's word in commands and folders: `ochre php`, `bin/php/`.
+/// The tool's word in commands and folders: `okhre php`, `bin/php/`.
 pub fn tool_command(tool: Tool) -> &'static str {
     match tool {
         Tool::Php => "php",
@@ -86,7 +86,7 @@ pub fn data_folder(tool: Tool, slot: &str) -> Option<(String, String)> {
 /// `protocol_mismatch` and takes no request from it.
 pub fn older_agent(protocol: u32) -> String {
     format!(
-        "the running agent is from an older version of Ochre (protocol {protocol}), which this ochre.exe cannot stop; stop it with the ochre.exe of that version (`ochre agent stop`), then start this one with `ochre agent start`"
+        "the running agent is from an older version of Okhre (protocol {protocol}), which this okhre.exe cannot stop; stop it with the okhre.exe of that version (`okhre agent stop`), then start this one with `okhre agent start`"
     )
 }
 
@@ -97,12 +97,12 @@ pub fn describe(error: &ErrorBody) -> String {
     let tool = || tool_label(&param("tool")).to_owned();
     match error.code {
         ErrorCode::ProtocolMismatch => match error.params.get("expected").and_then(Value::as_u64) {
-            Some(protocol) if protocol < u64::from(ochre_proto::FIRST_STOPPABLE_PROTOCOL) => {
+            Some(protocol) if protocol < u64::from(okhre_proto::FIRST_STOPPABLE_PROTOCOL) => {
                 older_agent(u32::try_from(protocol).unwrap_or_default())
             }
             Some(protocol) => format!(
-                "the running agent is another version of Ochre (protocol {protocol}, this ochre.exe speaks {}); `ochre agent stop` stops it, then `ochre agent start` starts this one",
-                ochre_proto::PROTOCOL_VERSION
+                "the running agent is another version of Okhre (protocol {protocol}, this okhre.exe speaks {}); `okhre agent stop` stops it, then `okhre agent start` starts this one",
+                okhre_proto::PROTOCOL_VERSION
             ),
             None => "the agent wants a hello first".to_owned(),
         },
@@ -119,7 +119,7 @@ pub fn describe(error: &ErrorBody) -> String {
                     .to_owned()
             }
             "service_not_running" => {
-                "it is not running: start it first (ochre status lists the names)".to_owned()
+                "it is not running: start it first (okhre status lists the names)".to_owned()
             }
             _ => format!("the agent rejected the request: {}", param("detail")),
         },
@@ -142,10 +142,10 @@ pub fn describe(error: &ErrorBody) -> String {
         ErrorCode::VcRuntimeMissing => format!(
             "{} cannot start: the Visual C++ runtime is missing. Install the latest Visual C++ Redistributable for x64 from {}",
             param("path"),
-            ochre_core::VC_REDIST_PAGE
+            okhre_core::VC_REDIST_PAGE
         ),
         ErrorCode::BinaryNotFound if has("tool") => format!(
-            "{} is not installed: ochre {} install",
+            "{} is not installed: okhre {} install",
             tool(),
             param("tool")
         ),
@@ -183,7 +183,7 @@ pub fn describe(error: &ErrorBody) -> String {
                 match param("reason").as_str() {
                     "stalled" => " (no data for 30 s)".to_owned(),
                     "host_not_allowed" => {
-                        " (Ochre only downloads from the publishers' own hosts)".to_owned()
+                        " (Okhre only downloads from the publishers' own hosts)".to_owned()
                     }
                     _ if has("detail") => format!(": {}", param("detail")),
                     _ => String::new(),
@@ -217,13 +217,13 @@ pub fn describe(error: &ErrorBody) -> String {
         ),
         ErrorCode::PhpBuildUnsupported => match param("reason").as_str() {
             "thread_safe" => {
-                "this is a thread-safe PHP build; Ochre runs NTS builds only".to_owned()
+                "this is a thread-safe PHP build; Okhre runs NTS builds only".to_owned()
             }
-            "not_x64" => "this PHP build is not 64-bit; Ochre runs x64 builds only".to_owned(),
-            other => format!("this PHP build cannot run under Ochre ({other})"),
+            "not_x64" => "this PHP build is not 64-bit; Okhre runs x64 builds only".to_owned(),
+            other => format!("this PHP build cannot run under Okhre ({other})"),
         },
         ErrorCode::BinaryNotIdentified if has("folder") => format!(
-            "{} does not hold a build Ochre recognises: {}",
+            "{} does not hold a build Okhre recognises: {}",
             param("folder"),
             param("detail")
         ),
@@ -275,7 +275,7 @@ pub fn describe(error: &ErrorBody) -> String {
             param("searched")
         ),
         ErrorCode::CaInUse => format!(
-            "Ochre's CA already signed the certificates of: {}. Add --replace to issue them again from mkcert's CA",
+            "Okhre's CA already signed the certificates of: {}. Add --replace to issue them again from mkcert's CA",
             param("projects")
         ),
         ErrorCode::InternalError => format!("the agent failed: {}", param("detail")),
@@ -301,8 +301,8 @@ pub fn describe(error: &ErrorBody) -> String {
         ErrorCode::SignatureUnavailable => {
             let why = match param("reason").as_str() {
                 "no_signature" => "no signature was found for it",
-                "other_key" => "it is signed with a key Ochre does not know",
-                "after_expiry" => "it was signed after Ochre's copy of the key expired",
+                "other_key" => "it is signed with a key Okhre does not know",
+                "after_expiry" => "it was signed after Okhre's copy of the key expired",
                 _ => "its signature cannot be read",
             };
             format!(
@@ -312,7 +312,7 @@ pub fn describe(error: &ErrorBody) -> String {
             )
         }
         ErrorCode::DownloadRefused => format!(
-            "the server refused the download of {}. Download the ZIP in your browser from {}, then: ochre mysql install --file <the zip>",
+            "the server refused the download of {}. Download the ZIP in your browser from {}, then: okhre mysql install --file <the zip>",
             param("url"),
             param("page")
         ),
@@ -351,12 +351,12 @@ pub fn describe(error: &ErrorBody) -> String {
             )
         }
         ErrorCode::CommandsChanged => format!(
-            "the commands in the .ochre.toml of {} changed since you read them: read them again",
+            "the commands in the .okhre.toml of {} changed since you read them: read them again",
             param("project")
         ),
         ErrorCode::FileExists => format!("{} is already there; --force replaces it", param("path")),
         ErrorCode::RootPathNotAscii => format!(
-            "Ochre cannot run in {}: choose a folder whose path has only letters A-Z, digits, spaces and punctuation, such as C:\\Ochre",
+            "Okhre cannot run in {}: choose a folder whose path has only letters A-Z, digits, spaces and punctuation, such as C:\\Okhre",
             param("path")
         ),
         ErrorCode::ScheduleRunning => format!(
@@ -365,7 +365,7 @@ pub fn describe(error: &ErrorBody) -> String {
             param("project")
         ),
         ErrorCode::Unknown => {
-            "the agent sent an error this version of ochre does not know; update ochre".to_owned()
+            "the agent sent an error this version of okhre does not know; update okhre".to_owned()
         }
     }
 }
@@ -382,13 +382,13 @@ fn helper_failure(code: Option<i64>) -> String {
     let code = code.and_then(|code| i32::try_from(code).ok());
     let why = match code {
         Some(exit::USAGE) => "it was started with wrong arguments",
-        Some(exit::WANTED_UNREADABLE) => "run\\hosts.wanted cannot be read; run ochre reload",
+        Some(exit::WANTED_UNREADABLE) => "run\\hosts.wanted cannot be read; run okhre reload",
         Some(exit::DOMAIN_INVALID) => {
             "run\\hosts.wanted holds an invalid domain, so nothing was written"
         }
         Some(exit::HOSTS_UNREADABLE) => "the hosts file cannot be read",
         Some(exit::BLOCK_MALFORMED) => {
-            "the hosts file's '# BEGIN ochre' and '# END ochre' lines do not pair up; fix them by hand"
+            "the hosts file's '# BEGIN okhre' and '# END okhre' lines do not pair up; fix them by hand"
         }
         Some(exit::BACKUP_FAILED) => {
             "run\\hosts.backup cannot be written, so the hosts file was left alone"
@@ -402,8 +402,8 @@ fn helper_failure(code: Option<i64>) -> String {
         _ => "it stopped unexpectedly",
     };
     match code {
-        Some(code) => format!("ochre-helper failed (code {code}): {why}"),
-        None => format!("ochre-helper failed: {why}"),
+        Some(code) => format!("okhre-helper failed (code {code}): {why}"),
+        None => format!("okhre-helper failed: {why}"),
     }
 }
 
@@ -422,9 +422,9 @@ fn config_problem(error: &ErrorBody, param: &dyn Fn(&str) -> String) -> String {
         "unknown_key" => format!("unknown key '{key}'"),
         "missing_key" => format!("missing key '{key}'"),
         "invalid_value" if has("key") => format!("invalid value for '{key}'"),
-        "key_removed" if key == "site" => "[[site]] is no longer used: each project has its own file in etc\\projects (ochre project add <folder>); remove the [[site]] sections".to_owned(),
+        "key_removed" if key == "site" => "[[site]] is no longer used: each project has its own file in etc\\projects (okhre project add <folder>); remove the [[site]] sections".to_owned(),
         "key_removed" => format!(
-            "'{key}' is no longer used, since Ochre installs PHP and nginx itself (ochre php install, ochre nginx install); remove it"
+            "'{key}' is no longer used, since Okhre installs PHP and nginx itself (okhre php install, okhre nginx install); remove it"
         ),
         _ => "invalid content".to_owned(),
     };
@@ -470,7 +470,7 @@ fn uptime(status: &ServiceStatus, now: SystemTime) -> String {
     if status.state != ServiceState::Running {
         return "-".to_owned();
     }
-    ochre_core::time::parse_rfc3339(&status.since)
+    okhre_core::time::parse_rfc3339(&status.since)
         .and_then(|since| now.duration_since(since).ok())
         .map_or_else(|| "-".to_owned(), format_duration)
 }
@@ -501,7 +501,7 @@ fn header(names: &[&str]) -> Vec<String> {
     names.iter().map(|name| (*name).to_owned()).collect()
 }
 
-/// `ochre php set`'s answer.
+/// `okhre php set`'s answer.
 pub fn pool_set(slot: &str, pool: &PoolSettings) -> String {
     format!(
         "PHP {slot}: {} to {} php-cgi processes; an extra one stops after {} s idle; {}.\n",
@@ -516,7 +516,7 @@ pub fn pool_set(slot: &str, pool: &PoolSettings) -> String {
     )
 }
 
-/// After `ochre php xdebug <slot> on | off`.
+/// After `okhre php xdebug <slot> on | off`.
 pub fn xdebug_set(result: &XdebugSet) -> String {
     let slot = &result.slot;
     let mut text = String::new();
@@ -543,7 +543,7 @@ pub fn xdebug_set(result: &XdebugSet) -> String {
     text
 }
 
-/// After `ochre service on | off`: the switch and where the service is now.
+/// After `okhre service on | off`: the switch and where the service is now.
 pub fn run_switched(status: &ServiceStatus, on: bool) -> String {
     let name = &status.service;
     if !on {
@@ -555,7 +555,7 @@ pub fn run_switched(status: &ServiceStatus, on: bool) -> String {
             status.port
         ),
         state => format!(
-            "{name} is on, but it is {}: ochre logs {name}\n",
+            "{name} is on, but it is {}: okhre logs {name}\n",
             state_name(state)
         ),
     }
@@ -642,7 +642,7 @@ fn holder(params: &Map<String, Value>) -> String {
     }
 }
 
-/// `ochre doctor`: the result, the check's name, what it found.
+/// `okhre doctor`: the result, the check's name, what it found.
 pub fn doctor(checks: &[DoctorCheck]) -> String {
     let mut text = String::new();
     for check in checks {
@@ -718,7 +718,7 @@ fn doctor_line(check: &DoctorCheck) -> String {
         (Check::VcRuntime, _) if has("missing") => format!(
             "PHP {} cannot start: the Visual C++ runtime is missing. Install the latest Visual C++ Redistributable for x64 from {}",
             and_list(&texts(params, "missing")),
-            ochre_core::VC_REDIST_PAGE
+            okhre_core::VC_REDIST_PAGE
         ),
         (Check::VcRuntime, _) if has("failed") => format!(
             "PHP {} did not answer `php-cgi -v`.",
@@ -768,7 +768,7 @@ fn doctor_line(check: &DoctorCheck) -> String {
         }
 
         (Check::HostsBlock, _) if flag("malformed") == Some(true) => {
-            "The ochre block's BEGIN and END lines do not pair up: fix the hosts file by hand, then `ochre hosts sync`.".to_owned()
+            "The okhre block's BEGIN and END lines do not pair up: fix the hosts file by hand, then `okhre hosts sync`.".to_owned()
         }
         (Check::HostsBlock, _) => {
             let mut parts = Vec::new();
@@ -785,7 +785,7 @@ fn doctor_line(check: &DoctorCheck) -> String {
                 "Every enabled site's domain is in the hosts file.".to_owned()
             } else {
                 parts.push(
-                    "`ochre hosts sync` puts it right (asks for admin rights).".to_owned(),
+                    "`okhre hosts sync` puts it right (asks for admin rights).".to_owned(),
                 );
                 parts.join(" ")
             }
@@ -800,9 +800,9 @@ fn doctor_line(check: &DoctorCheck) -> String {
         (Check::CaTrust, _) => {
             let days = number("days").unwrap_or(0);
             if days < 0 {
-                "Ochre's CA has expired: browsers warn on every HTTPS site.".to_owned()
+                "Okhre's CA has expired: browsers warn on every HTTPS site.".to_owned()
             } else if flag("trusted") == Some(false) {
-                "Windows does not trust Ochre's CA, so HTTPS sites show a warning: `ochre tls trust`.".to_owned()
+                "Windows does not trust Okhre's CA, so HTTPS sites show a warning: `okhre tls trust`.".to_owned()
             } else {
                 format!("Trusted; it expires in {days} days.")
             }
@@ -821,19 +821,19 @@ fn doctor_line(check: &DoctorCheck) -> String {
                     "Windows keeps {}-{} from programs ({}), which covers {}",
                     param_text(row, "start"),
                     param_text(row, "end"),
-                    if administered { "set by an administrator; Ochre's binds still work" } else { "reserved at boot, often by Hyper-V, WSL or Docker" },
+                    if administered { "set by an administrator; Okhre's binds still work" } else { "reserved at boot, often by Hyper-V, WSL or Docker" },
                     param_text(row, "ports"),
                 ));
             }
             let mut text = lines.join("; ");
             text.push('.');
             if check.result == CheckResult::Problem {
-                text.push_str(" Restarting Windows usually moves the range; then `ochre restart all`.");
+                text.push_str(" Restarting Windows usually moves the range; then `okhre restart all`.");
             }
             text
         }
         (Check::ExcludedPorts, _) => {
-            "No excluded range covers Ochre's ports.".to_owned()
+            "No excluded range covers Okhre's ports.".to_owned()
         }
 
         (Check::DiskSpace, CheckResult::Info) => {
@@ -861,17 +861,17 @@ fn doctor_line(check: &DoctorCheck) -> String {
 
         (Check::ShimPath, CheckResult::Info) => "Your Path cannot be read.".to_owned(),
         (Check::ShimPath, _) if flag("on") == Some(false) => {
-            "Off: `ochre shim on` makes `php` and `composer` in new terminals follow each project's PHP.".to_owned()
+            "Off: `okhre shim on` makes `php` and `composer` in new terminals follow each project's PHP.".to_owned()
         }
         (Check::ShimPath, _) if flag("ready") == Some(false) => format!(
             "php.exe and composer.exe are missing from {}: restart the agent to copy them there.",
             param("folder")
         ),
         (Check::ShimPath, _) if flag("first") == Some(false) => {
-            "On, but not first in your Path: `ochre shim on` puts it first.".to_owned()
+            "On, but not first in your Path: `okhre shim on` puts it first.".to_owned()
         }
         (Check::ShimPath, _) if has("shadowed") => format!(
-            "On, but new terminals find {} first, and Ochre does not change that. `ochre shim status` gives the line that uses Ochre's in one window.",
+            "On, but new terminals find {} first, and Okhre does not change that. `okhre shim status` gives the line that uses Okhre's in one window.",
             and_list(&texts(params, "shadowed"))
         ),
         (Check::ShimPath, _) => format!("{} is first in your Path.", param("folder")),
@@ -906,7 +906,7 @@ pub fn describe_warning(warning: &Warning) -> String {
             param("paths")
         ),
         WarningCode::SlotNotInstalled => format!(
-            "PHP {0} is used by an enabled project but not installed: ochre php install {0}",
+            "PHP {0} is used by an enabled project but not installed: okhre php install {0}",
             param("slot")
         ),
         WarningCode::NginxUnsupported => format!(
@@ -936,7 +936,7 @@ pub fn describe_warning(warning: &Warning) -> String {
             param("domain")
         ),
         WarningCode::HostsOutOfSync => format!(
-            "not in the hosts file yet: {}. Run ochre hosts sync (asks for admin rights)",
+            "not in the hosts file yet: {}. Run okhre hosts sync (asks for admin rights)",
             param("missing")
         ),
         WarningCode::RestartRequired => format!("restart it to apply the new {}", param("reason")),
@@ -955,7 +955,7 @@ pub fn describe_warning(warning: &Warning) -> String {
             _ => format!("{} exited", param("name")),
         },
         WarningCode::CommandsNotApproved => format!(
-            "the commands in its .ochre.toml do not run until you approve them: ochre project approve {}",
+            "the commands in its .okhre.toml do not run until you approve them: okhre project approve {}",
             param("project")
         ),
         WarningCode::DataKept => format!(
@@ -963,7 +963,7 @@ pub fn describe_warning(warning: &Warning) -> String {
             param("path")
         ),
         WarningCode::Unknown => {
-            "the agent sent a warning this version of ochre does not know; update ochre".to_owned()
+            "the agent sent a warning this version of okhre does not know; update okhre".to_owned()
         }
     }
 }
@@ -972,7 +972,7 @@ pub const FIREFOX_NOTE: &str = "Firefox 120 and later trust it too once restarte
 
 pub fn hosts_status(status: &HostsStatus) -> String {
     if status.malformed {
-        return "The hosts file's '# BEGIN ochre' and '# END ochre' lines do not pair up: fix them by hand, then run ochre hosts sync.\n".to_owned();
+        return "The hosts file's '# BEGIN okhre' and '# END okhre' lines do not pair up: fix them by hand, then run okhre hosts sync.\n".to_owned();
     }
     if status.in_sync {
         return "The hosts file is up to date.\n".to_owned();
@@ -984,7 +984,7 @@ pub fn hosts_status(status: &HostsStatus) -> String {
     if !status.extra.is_empty() {
         out.push_str(&format!("No longer used: {}\n", status.extra.join(", ")));
     }
-    out.push_str("Run ochre hosts sync to update the hosts file (asks for admin rights).\n");
+    out.push_str("Run okhre hosts sync to update the hosts file (asks for admin rights).\n");
     out
 }
 
@@ -994,7 +994,7 @@ pub fn tls_status(status: &TlsStatus) -> String {
     if !status.ca_exists {
         rows.push(line(
             "CA",
-            "not created yet: Ochre creates it for the first enabled project with a domain and tls = true".to_owned(),
+            "not created yet: Okhre creates it for the first enabled project with a domain and tls = true".to_owned(),
         ));
     } else {
         let origin = if status.imported_from_mkcert {
@@ -1008,7 +1008,7 @@ pub fn tls_status(status: &TlsStatus) -> String {
             if status.ca_trusted {
                 "yes".to_owned()
             } else {
-                "no: run ochre tls trust".to_owned()
+                "no: run okhre tls trust".to_owned()
             },
         ));
         rows.push(line(
@@ -1034,7 +1034,7 @@ pub fn tls_imported(imported: &TlsImported) -> String {
         ));
     }
     out.push_str(
-        "If mkcert -install was run, browsers already trust it; else run ochre tls trust.\n",
+        "If mkcert -install was run, browsers already trust it; else run okhre tls trust.\n",
     );
     out
 }
@@ -1071,7 +1071,7 @@ pub fn project_added(info: &ProjectInfo) -> String {
 
 pub fn project_list(projects: &[ProjectInfo]) -> String {
     if projects.is_empty() {
-        return "No project yet. Add one with: ochre project add <folder>\n".to_owned();
+        return "No project yet. Add one with: okhre project add <folder>\n".to_owned();
     }
     let mut rows = vec![header(&["ID", "STATE", "PRESET", "PHP", "URL", "PATH"])];
     for info in projects {
@@ -1160,7 +1160,7 @@ pub fn project_details(info: &ProjectInfo) -> String {
             );
         }
         if let Some(shared) = &info.shared {
-            line(".ochre.toml", shared.path.clone());
+            line(".okhre.toml", shared.path.clone());
             let state = |replaced: bool| {
                 if replaced {
                     " (replaced by its own)"
@@ -1204,7 +1204,7 @@ pub fn project_details(info: &ProjectInfo) -> String {
         .and_then(|shared| shared.error.as_ref())
     {
         out.push_str(&format!(
-            "error: .ochre.toml: {}; nothing in it runs\n",
+            "error: .okhre.toml: {}; nothing in it runs\n",
             describe(error)
         ));
     }
@@ -1212,27 +1212,27 @@ pub fn project_details(info: &ProjectInfo) -> String {
     out
 }
 
-/// What `ochre project add` says a folder's `.ochre.toml` asks for.
+/// What `okhre project add` says a folder's `.okhre.toml` asks for.
 pub fn needs(needs: &[Need]) -> String {
     if needs.is_empty() {
         return String::new();
     }
-    let mut out = "Its .ochre.toml asks for what is not here yet; nothing is installed or turned on for you:\n".to_owned();
+    let mut out = "Its .okhre.toml asks for what is not here yet; nothing is installed or turned on for you:\n".to_owned();
     for need in needs {
         let name = tool_name(need.tool);
         let tool = tool_command(need.tool);
         let line = match (need.kind, need.slot.as_deref()) {
             (NeedKind::Install, Some(slot)) => {
-                format!("{name} {slot} is not installed: ochre {tool} install {slot}")
+                format!("{name} {slot} is not installed: okhre {tool} install {slot}")
             }
-            (NeedKind::Install, None) => format!("{name} is not installed: ochre {tool} install"),
+            (NeedKind::Install, None) => format!("{name} is not installed: okhre {tool} install"),
             (NeedKind::TurnOn, slot) => {
                 let service = match (need.tool, slot) {
                     (Tool::Mysql | Tool::Redis, Some(slot)) => format!("{tool}-{slot}"),
                     _ => tool.to_owned(),
                 };
                 format!(
-                    "{name}{} is off: ochre service on {service}",
+                    "{name}{} is off: okhre service on {service}",
                     slot.map(|slot| format!(" {slot}")).unwrap_or_default()
                 )
             }
@@ -1242,7 +1242,7 @@ pub fn needs(needs: &[Need]) -> String {
     out
 }
 
-/// The commands of a `.ochre.toml`, as `approve` shows them before.
+/// The commands of a `.okhre.toml`, as `approve` shows them before.
 pub fn shared_commands(shared: &SharedInfo) -> String {
     let mut out = format!("Commands in {}:\n", shared.path);
     for process in &shared.processes {
@@ -1264,19 +1264,19 @@ pub fn shared_commands(shared: &SharedInfo) -> String {
 /// After `add`: the shared commands that wait for approval.
 pub fn shared_waiting(id: &str, shared: &SharedInfo) -> String {
     if let Some(error) = &shared.error {
-        return format!("Its .ochre.toml is not used: {}\n", describe(error));
+        return format!("Its .okhre.toml is not used: {}\n", describe(error));
     }
     if shared.approved {
         return String::new();
     }
     format!(
-        "{}They do not run until you approve them: ochre project approve {id}\n",
+        "{}They do not run until you approve them: okhre project approve {id}\n",
         shared_commands(shared)
     )
 }
 
-/// `ochre project process list`: each process with its state, its own and
-/// the `.ochre.toml`'s.
+/// `okhre project process list`: each process with its state, its own and
+/// the `.okhre.toml`'s.
 pub fn process_list(
     id: &str,
     processes: &[ProcessRecord],
@@ -1288,7 +1288,7 @@ pub fn process_list(
         .unwrap_or_default();
     if processes.is_empty() && shared_processes.is_empty() {
         return format!(
-            "{id} has no process. Add one with: ochre project process add {id} <name> --cmd \"...\"\n"
+            "{id} has no process. Add one with: okhre project process add {id} <name> --cmd \"...\"\n"
         );
     }
     let mut rows = vec![header(&[
@@ -1337,12 +1337,12 @@ pub fn process_list(
     table(&rows)
 }
 
-/// `ochre project schedule list`: each schedule with its last run, its own
-/// then the approved ones of its `.ochre.toml` (`true`).
+/// `okhre project schedule list`: each schedule with its last run, its own
+/// then the approved ones of its `.okhre.toml` (`true`).
 pub fn schedule_list(id: &str, schedules: &[(&ScheduleRecord, ScheduleStatus, bool)]) -> String {
     if schedules.is_empty() {
         return format!(
-            "{id} has no schedule. Add one with: ochre project schedule add {id} \"* * * * *\" --cmd \"...\"\n"
+            "{id} has no schedule. Add one with: okhre project schedule add {id} \"* * * * *\" --cmd \"...\"\n"
         );
     }
     let mut rows = vec![header(&[
@@ -1372,8 +1372,8 @@ pub fn schedule_list(id: &str, schedules: &[(&ScheduleRecord, ScheduleStatus, bo
 
 /// An agent timestamp on the local clock, `2026-12-06 14:03:05`.
 fn local_stamp(rfc3339: &str) -> String {
-    ochre_core::time::parse_rfc3339(rfc3339)
-        .and_then(ochre_platform::system::local_time)
+    okhre_core::time::parse_rfc3339(rfc3339)
+        .and_then(okhre_platform::system::local_time)
         .map_or_else(
             || rfc3339.to_owned(),
             |at| {
@@ -1389,7 +1389,7 @@ fn local_stamp(rfc3339: &str) -> String {
 /// `2026-12-06 14:03:05 GET /`. A line without that time is left as it is.
 pub fn log_line(line: &str) -> String {
     match line.split_once(' ') {
-        Some((stamp, rest)) if ochre_core::time::parse_rfc3339(stamp).is_some() => {
+        Some((stamp, rest)) if okhre_core::time::parse_rfc3339(stamp).is_some() => {
             format!("{} {rest}", local_stamp(stamp))
         }
         _ => line.to_owned(),
@@ -1398,7 +1398,7 @@ pub fn log_line(line: &str) -> String {
 
 /// Now on the local clock, for the lines the CLI adds to a followed log.
 pub fn now_stamp() -> String {
-    local_stamp(&ochre_core::time::rfc3339(std::time::SystemTime::now()))
+    local_stamp(&okhre_core::time::rfc3339(std::time::SystemTime::now()))
 }
 
 /// The agent counts schedules from 0; people, from 1.
@@ -1432,10 +1432,10 @@ pub fn slot_list(tool: Tool, list: &SlotList) -> String {
     if list.slots.is_empty() {
         out.push_str(&match tool {
             Tool::Php => {
-                "No PHP version is installed. Install one with: ochre php install 8.4\n".to_owned()
+                "No PHP version is installed. Install one with: okhre php install 8.4\n".to_owned()
             }
             other => format!(
-                "No {} version is installed. Install one with: ochre {} install\n",
+                "No {} version is installed. Install one with: okhre {} install\n",
                 tool_name(other),
                 tool_command(other)
             ),
@@ -1610,7 +1610,7 @@ pub fn updated(result: &SlotUpdated) -> String {
     let mut text = match (&result.from, result.updated) {
         (_, false) => format!("{tool} {} is up to date ({}).\n", result.slot, result.to),
         (Some(from), true) => format!(
-            "Updated {tool} {} from {from} to {}. {from} stays installed for 7 days: ochre {} rollback {}\n",
+            "Updated {tool} {} from {from} to {}. {from} stays installed for 7 days: okhre {} rollback {}\n",
             result.slot,
             result.to,
             tool_command(result.tool),
@@ -1642,29 +1642,29 @@ pub fn nginx_selected(result: &NginxSelected) -> String {
     }
 }
 
-/// `ochre shim on | off | status`.
+/// `okhre shim on | off | status`.
 pub fn shim_info(info: &ShimInfo) -> String {
     let mut text = if info.first && !info.shadowed.is_empty() {
         let found: Vec<String> = info.shadowed.iter().map(|s| s.path.clone()).collect();
         format!(
-            "On: {} is first in your Path, but Windows reads the machine's Path before yours.\nNew terminals find {} first, and Ochre does not change that. To use Ochre's in one PowerShell window:\n  {}\n",
+            "On: {} is first in your Path, but Windows reads the machine's Path before yours.\nNew terminals find {} first, and Okhre does not change that. To use Okhre's in one PowerShell window:\n  {}\n",
             info.folder,
             and_list(&found),
-            ochre_core::shim::one_window(&info.folder)
+            okhre_core::shim::one_window(&info.folder)
         )
     } else if info.first {
         format!(
-            "On: {} is first in your Path. Terminals opened from now on run Ochre's php and composer; those already open keep their old Path.\n",
+            "On: {} is first in your Path. Terminals opened from now on run Okhre's php and composer; those already open keep their old Path.\n",
             info.folder
         )
     } else if info.on {
         format!(
-            "On, but not first: {} is in your Path after other folders. `ochre shim on` puts it first.\n",
+            "On, but not first: {} is in your Path after other folders. `okhre shim on` puts it first.\n",
             info.folder
         )
     } else {
         format!(
-            "Off: {} is not in your Path. `ochre shim on` puts it there.\n",
+            "Off: {} is not in your Path. `okhre shim on` puts it there.\n",
             info.folder
         )
     };
@@ -1677,7 +1677,7 @@ pub fn shim_info(info: &ShimInfo) -> String {
     text
 }
 
-/// `ochre php default`.
+/// `okhre php default`.
 pub fn php_default(answer: &PhpDefault, changed: bool) -> String {
     match (&answer.slot, changed) {
         (Some(slot), true) => format!("PHP {slot} now runs outside projects.\n"),
@@ -1739,7 +1739,7 @@ pub fn saving_data_line(tool: Tool, slot: &str) -> String {
 pub fn databases(result: &Databases) -> String {
     let mut text = format!("MySQL {} on 127.0.0.1:{}\n", result.slot, result.port);
     if result.databases.is_empty() {
-        text.push_str("No databases yet: ochre db create <name>\n");
+        text.push_str("No databases yet: okhre db create <name>\n");
     }
     for name in &result.databases {
         text.push_str(&format!("  {name}\n"));
@@ -1749,12 +1749,12 @@ pub fn databases(result: &Databases) -> String {
 
 pub fn db_created(result: &DbChanged) -> String {
     format!(
-        "Created the database {} on MySQL {} (127.0.0.1:{}). To connect: ochre db env {}\n",
+        "Created the database {} on MySQL {} (127.0.0.1:{}). To connect: okhre db env {}\n",
         result.name, result.slot, result.port, result.name
     )
 }
 
-/// `ochre db env` and `ochre <tool> env`: one labelled value a line.
+/// `okhre db env` and `okhre <tool> env`: one labelled value a line.
 pub fn connection(details: &[Detail]) -> String {
     let rows: Vec<Vec<String>> = details
         .iter()
@@ -1831,7 +1831,7 @@ mod tests {
             DoctorCheck::new(Check::VcRuntime, CheckResult::Ok).with("php", vec!["7.2", "8.5"]),
             DoctorCheck::new(Check::PortHolders, CheckResult::Warning)
                 .with("held", vec![held(80), held(443)]),
-            DoctorCheck::new(Check::Defender, CheckResult::Info).with("root", r"D:\ochre-dev"),
+            DoctorCheck::new(Check::Defender, CheckResult::Info).with("root", r"D:\okhre-dev"),
         ];
         let text = doctor(&checks);
         let lines: Vec<&str> = text.lines().collect();
@@ -1844,19 +1844,19 @@ mod tests {
         );
         assert!(lines[2].starts_with("info     Defender"), "{text}");
         assert!(
-            lines[2].ends_with(r"-ExclusionPath 'D:\ochre-dev'"),
+            lines[2].ends_with(r"-ExclusionPath 'D:\okhre-dev'"),
             "{text}"
         );
     }
 
     #[test]
-    fn another_php_stays_first_and_one_window_can_use_ochres() {
+    fn another_php_stays_first_and_one_window_can_use_okhres() {
         let info = ShimInfo {
             on: true,
             first: true,
             ready: true,
-            folder: r"D:\ochre-dev\bin\shim".to_owned(),
-            shadowed: vec![ochre_proto::Shadow {
+            folder: r"D:\okhre-dev\bin\shim".to_owned(),
+            shadowed: vec![okhre_proto::Shadow {
                 name: "php".to_owned(),
                 path: r"C:\xampp\php\php.exe".to_owned(),
             }],
@@ -1864,25 +1864,25 @@ mod tests {
         };
         let text = shim_info(&info);
         assert!(
-            text.contains(r"find C:\xampp\php\php.exe first, and Ochre does not change that"),
+            text.contains(r"find C:\xampp\php\php.exe first, and Okhre does not change that"),
             "{text}"
         );
         assert!(
-            text.ends_with("\n  $env:Path = 'D:\\ochre-dev\\bin\\shim;' + $env:Path\n"),
+            text.ends_with("\n  $env:Path = 'D:\\okhre-dev\\bin\\shim;' + $env:Path\n"),
             "{text}"
         );
-        // Not first: `ochre shim on` can still move it ahead.
+        // Not first: `okhre shim on` can still move it ahead.
         let later = shim_info(&ShimInfo {
             first: false,
             ..info
         });
-        assert!(later.contains("`ochre shim on` puts it first"), "{later}");
+        assert!(later.contains("`okhre shim on` puts it first"), "{later}");
         assert!(!later.contains("does not change that"), "{later}");
     }
 
     #[test]
     fn connection_details_line_up_and_name_an_empty_password() {
-        let text = connection(&ochre_core::connection::redis(15379));
+        let text = connection(&okhre_core::connection::redis(15379));
         assert_eq!(
             text,
             "Host      127.0.0.1\nPort      15379\nPassword  (none)\nURL       redis://127.0.0.1:15379\n"
@@ -1940,7 +1940,7 @@ mod tests {
 
     #[test]
     fn table_aligns_columns_and_shows_uptime_when_running() {
-        let now = ochre_core::time::parse_rfc3339("2026-11-30T01:02:03Z").unwrap();
+        let now = okhre_core::time::parse_rfc3339("2026-11-30T01:02:03Z").unwrap();
         let table = status_table(
             &[
                 status("php84-1", ServiceState::Running, Some(4120)),
@@ -2014,7 +2014,7 @@ mod tests {
 
     #[test]
     fn status_names_what_keeps_nginx_from_its_port_or_from_running() {
-        let now = ochre_core::time::parse_rfc3339("2026-11-30T01:02:03Z").unwrap();
+        let now = okhre_core::time::parse_rfc3339("2026-11-30T01:02:03Z").unwrap();
         let mut nginx = status("nginx", ServiceState::Running, Some(77));
         nginx.port = 15080;
         nginx.warnings = vec![
@@ -2035,7 +2035,7 @@ mod tests {
         missing.error = Some(ErrorBody::new(ErrorCode::BinaryNotFound).with("tool", "nginx"));
         let table = status_table(&[missing], now);
         assert!(
-            table.ends_with("nginx: nginx is not installed: ochre nginx install\n"),
+            table.ends_with("nginx: nginx is not installed: okhre nginx install\n"),
             "{table}"
         );
     }
@@ -2128,7 +2128,7 @@ mod tests {
             text.contains("https://dev.mysql.com/downloads/mysql/8.4.html?os=3"),
             "{text}"
         );
-        assert!(text.contains("ochre mysql install --file"), "{text}");
+        assert!(text.contains("okhre mysql install --file"), "{text}");
         let error = ErrorBody::new(ErrorCode::DiskFull)
             .with("needed", 2_500_000_000u64)
             .with("free", 1_000_000_000u64);
@@ -2142,7 +2142,7 @@ mod tests {
             .with("reason", "other_key");
         assert_eq!(
             describe(&error),
-            "MySQL 8.0.30 cannot be checked: it is signed with a key Ochre does not know; add --unverified to install it anyway"
+            "MySQL 8.0.30 cannot be checked: it is signed with a key Okhre does not know; add --unverified to install it anyway"
         );
         let error = ErrorBody::new(ErrorCode::DbNameInvalid)
             .with("name", "Shop")

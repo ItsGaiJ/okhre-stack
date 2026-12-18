@@ -10,28 +10,28 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Context;
-use ochre_core::config::{self, AppConfig};
-use ochre_core::layout::Layout;
-use ochre_core::plan;
-use ochre_core::ports::{first_free, service_range, service_second_port};
-use ochre_core::project::Project;
-use ochre_core::provider::composer::{self as composer_pages, ComposerProvider};
-use ochre_core::provider::mailpit::MailpitProvider;
-use ochre_core::provider::mysql::{self as mysql_pages, MysqlProvider};
-use ochre_core::provider::nginx::NginxProvider;
-use ochre_core::provider::php::PhpProvider;
-use ochre_core::provider::redis::RedisProvider;
-use ochre_core::provider::rustfs::RustfsProvider;
-use ochre_core::provider::{
+use okhre_core::config::{self, AppConfig};
+use okhre_core::layout::Layout;
+use okhre_core::plan;
+use okhre_core::ports::{first_free, service_range, service_second_port};
+use okhre_core::project::Project;
+use okhre_core::provider::composer::{self as composer_pages, ComposerProvider};
+use okhre_core::provider::mailpit::MailpitProvider;
+use okhre_core::provider::mysql::{self as mysql_pages, MysqlProvider};
+use okhre_core::provider::nginx::NginxProvider;
+use okhre_core::provider::php::PhpProvider;
+use okhre_core::provider::redis::RedisProvider;
+use okhre_core::provider::rustfs::RustfsProvider;
+use okhre_core::provider::{
     Artifact, Catalog, Fetched, FileName, Identified, Provider, ProviderError, Support, ZipLayout,
     sha256_hex,
 };
-use ochre_core::slots::{Patch, SlotError, SlotKey, SlotRecord, Slots, Source, Tool};
-use ochre_core::time::rfc3339;
-use ochre_core::version::{Slot, Version};
-use ochre_core::xdebug;
-use ochre_proto as proto;
-use ochre_proto::{Warning, WarningCode};
+use okhre_core::slots::{Patch, SlotError, SlotKey, SlotRecord, Slots, Source, Tool};
+use okhre_core::time::rfc3339;
+use okhre_core::version::{Slot, Version};
+use okhre_core::xdebug;
+use okhre_proto as proto;
+use okhre_proto::{Warning, WarningCode};
 
 use crate::doctor::{PHP_START_TIMEOUT, PhpStart};
 use crate::download::{DownloadError, Http, hash_file, partial_path};
@@ -373,7 +373,7 @@ async fn identify(
             .spawn()
             .with_context(|| format!("cannot run {}", exe.display()))?;
         let watch = child.id().and_then(|pid| {
-            ochre_platform::launch::ProcessWatch::open(pid)
+            okhre_platform::launch::ProcessWatch::open(pid)
                 .ok()
                 .flatten()
         });
@@ -1506,7 +1506,7 @@ impl Installer {
                 }
             }
         }
-        // Every port is held: the first one Ochre has not given, which fails
+        // Every port is held: the first one Okhre has not given, which fails
         // the start with port_in_use naming its holder.
         let port = port.or_else(|| first_free(range.clone(), |port| taken.contains(&port)));
         let change = config::ServiceChange {
@@ -1595,7 +1595,7 @@ impl Installer {
             return Some(group);
         }
         #[cfg(debug_assertions)]
-        if update && std::env::var_os("OCHRE_TEST_FAIL_UPDATE").is_some() {
+        if update && std::env::var_os("OKHRE_TEST_FAIL_UPDATE").is_some() {
             return Some(match key.tool {
                 Tool::Php => plan::php_member_name(key.slot, 1),
                 _ => group,
@@ -1636,7 +1636,7 @@ impl Installer {
                 mysql::size(&data).with_context(|| format!("cannot read {}", data.display()))?;
             Ok((
                 mysql::room_for(size),
-                ochre_platform::system::free_space(&root)?,
+                okhre_platform::system::free_space(&root)?,
             ))
         })
         .await?;
@@ -2378,9 +2378,9 @@ async fn check_hashed_file(
     Ok((expected, verified, sha256))
 }
 
-/// A 403 or 429 from MySQL's servers: they refuse Ochre, and the user can
+/// A 403 or 429 from MySQL's servers: they refuse Okhre, and the user can
 /// download the build by hand from the line's page and install it from the
-/// file. Ochre never asks again as another client.
+/// file. Okhre never asks again as another client.
 fn refused(tool: Tool, slot: Option<Slot>, err: DownloadError) -> anyhow::Error {
     match err {
         DownloadError::Status {
@@ -2413,7 +2413,7 @@ fn signed_by_mysql(text: &str) -> Result<Signed, SignatureError> {
     Ok(Signed { signature, key })
 }
 
-/// A signature Ochre cannot check fails with `signature_unavailable`,
+/// A signature Okhre cannot check fails with `signature_unavailable`,
 /// unless the user accepted that (`unverified`): the build then installs
 /// as unverified.
 fn accept_signature(

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `ochre redis | mailpit | rustfs …` and `ochre service on | off`.
+//! `okhre redis | mailpit | rustfs …` and `okhre service on | off`.
 
 use std::process::ExitCode;
 
 use clap::Subcommand;
-use ochre_core::connection;
-use ochre_proto::{Call, ServiceSetRun, ServiceStatus, Tool};
+use okhre_core::connection;
+use okhre_proto::{Call, ServiceSetRun, ServiceStatus, Tool};
 
 use crate::slots::{self, SlotCommand};
 use crate::{Failure, client, output, parse};
@@ -106,11 +106,11 @@ async fn service_status(tool: Tool, slot: Option<&str>) -> Result<ServiceStatus,
     match found.len() {
         1 => Ok(found.remove(0)),
         0 => Err(Failure::Local(format!(
-            "{} is not installed: ochre {name} install",
+            "{} is not installed: okhre {name} install",
             output::tool_name(tool)
         ))),
         _ => Err(Failure::Local(format!(
-            "more than one {} is installed: ochre {name} env <version>",
+            "more than one {} is installed: okhre {name} env <version>",
             output::tool_name(tool)
         ))),
     }

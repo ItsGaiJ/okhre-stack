@@ -3,8 +3,8 @@
 //! Status snapshots and the event stream, kept in their wire form so the pipe
 //! server forwards them as they are.
 
-use ochre_core::lifecycle;
-pub use ochre_proto::{Event, ServiceState, ServiceStatus as Snapshot};
+use okhre_core::lifecycle;
+pub use okhre_proto::{Event, ServiceState, ServiceStatus as Snapshot};
 
 pub type EventSender = tokio::sync::broadcast::Sender<Event>;
 

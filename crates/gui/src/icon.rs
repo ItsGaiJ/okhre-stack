@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The app icon's frames, read from the `ochre.ico` every program carries,
+//! The app icon's frames, read from the `okhre.ico` every program carries,
 //! for the notification area.
 
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
-const ICO: &[u8] = include_bytes!("../../../assets/ochre.ico");
+const ICO: &[u8] = include_bytes!("../../../assets/okhre.ico");
 
 /// The frame drawn for `side` pixels, or the nearest larger one; the
 /// largest when none is larger.

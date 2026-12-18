@@ -205,7 +205,7 @@ mod tests {
         use tokio::net::windows::named_pipe::ClientOptions;
         let sid = current_user_sid().unwrap();
         let acl = PipeAcl::current_user_only(&sid).unwrap();
-        let name = format!(r"\\.\pipe\ochre-acl-test-{}", std::process::id());
+        let name = format!(r"\\.\pipe\okhre-acl-test-{}", std::process::id());
         let server = acl
             .create(
                 ServerOptions::new()

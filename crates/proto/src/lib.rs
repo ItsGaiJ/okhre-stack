@@ -20,22 +20,22 @@ pub const PROTOCOL_VERSION: u32 = 9;
 /// any version, after answering its `hello` with `protocol_mismatch`.
 pub const FIRST_STOPPABLE_PROTOCOL: u32 = 9;
 
-/// `\\.\pipe\ochre-agent-<SID>`: one agent per Windows user, so two users on
+/// `\\.\pipe\okhre-agent-<SID>`: one agent per Windows user, so two users on
 /// one PC neither clash nor see each other's pipe.
 pub fn pipe_name(user_sid: &str) -> String {
     agent_pipe_name(user_sid, test_name().as_deref())
 }
 
 fn agent_pipe_name(user_sid: &str, test: Option<&str>) -> String {
-    format!(r"\\.\pipe\{}-{user_sid}", tagged("ochre-agent", test))
+    format!(r"\\.\pipe\{}-{user_sid}", tagged("okhre-agent", test))
 }
 
-/// `OCHRE_TEST_NAME`, read by debug builds only: a test agent, CLI and window
+/// `OKHRE_TEST_NAME`, read by debug builds only: a test agent, CLI and window
 /// then use pipes and a job object of their own, beside the owner's.
 pub fn test_name() -> Option<String> {
     pick_test_name(
         cfg!(debug_assertions),
-        std::env::var("OCHRE_TEST_NAME").ok(),
+        std::env::var("OKHRE_TEST_NAME").ok(),
     )
 }
 
@@ -326,7 +326,7 @@ pub struct PhpSetDefault {
     pub slot: Option<String>,
 }
 
-/// `project.approve`: lets the project's `.ochre.toml` commands run, as
+/// `project.approve`: lets the project's `.okhre.toml` commands run, as
 /// long as they still have this hash (what the user read).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectApprove {
@@ -334,7 +334,7 @@ pub struct ProjectApprove {
     pub hash: String,
 }
 
-/// `project.init`: the `.ochre.toml` the project would share; with `write`,
+/// `project.init`: the `.okhre.toml` the project would share; with `write`,
 /// also written into its folder (an existing one only with `force`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectInit {
@@ -348,7 +348,7 @@ pub struct ProjectInit {
 /// The result of `project.init`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InitResult {
-    /// The `.ochre.toml` in the project's folder.
+    /// The `.okhre.toml` in the project's folder.
     pub path: String,
     pub text: String,
     /// The file was there before this call.
@@ -545,7 +545,7 @@ pub enum ProjectState {
     Invalid,
 }
 
-/// `hosts.status`: the hosts file's ochre block against the domains of the
+/// `hosts.status`: the hosts file's okhre block against the domains of the
 /// enabled projects.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HostsStatus {
@@ -554,7 +554,7 @@ pub struct HostsStatus {
     pub missing: Vec<String>,
     /// In the block, not wanted.
     pub extra: Vec<String>,
-    /// The agent's root, for `ochre-helper hosts --root`.
+    /// The agent's root, for `okhre-helper hosts --root`.
     pub root: String,
     /// The block's BEGIN and END lines do not pair up; the helper refuses to
     /// touch it until the user fixes it by hand.
@@ -610,12 +610,12 @@ pub struct ProjectInfo {
     /// One per schedule of `project`, in the same order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub schedules: Vec<ScheduleStatus>,
-    /// The project folder's `.ochre.toml`, when it has one.
+    /// The project folder's `.okhre.toml`, when it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared: Option<SharedInfo>,
 }
 
-/// A project folder's `.ochre.toml`: its commands, which run only while
+/// A project folder's `.okhre.toml`: its commands, which run only while
 /// approved as they are.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SharedInfo {
@@ -642,7 +642,7 @@ pub struct SharedInfo {
 }
 
 /// The result of `project.suggest`: the project's fields, filled from the
-/// folder's `.ochre.toml` when it has one, what that file asks for that is
+/// folder's `.okhre.toml` when it has one, what that file asks for that is
 /// not there yet, and its commands.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Suggestion {
@@ -654,7 +654,7 @@ pub struct Suggestion {
     pub shared: Option<SharedInfo>,
 }
 
-/// Something a `.ochre.toml` asks for. Nothing is installed or turned on
+/// Something a `.okhre.toml` asks for. Nothing is installed or turned on
 /// until the user does it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Need {
@@ -1056,7 +1056,7 @@ pub enum WarningCode {
     /// `domain`: its top-level domain may exist on the internet.
     DomainMayBePublic,
     /// `missing`: domains of the project not yet in the hosts file
-    /// (`ochre hosts sync` adds them).
+    /// (`okhre hosts sync` adds them).
     HostsOutOfSync,
     /// `reason`: the setting that takes effect when the service restarts
     /// (`max_requests`).
@@ -1078,7 +1078,7 @@ pub enum WarningCode {
     /// `slot`, `until`: a Composer line that only gets critical security
     /// fixes.
     ComposerSecurityOnly,
-    /// `project`: the commands in the project's `.ochre.toml` wait for
+    /// `project`: the commands in the project's `.okhre.toml` wait for
     /// `project.approve`; only the project's own run.
     CommandsNotApproved,
     /// A code from a newer agent.
@@ -1214,7 +1214,7 @@ pub struct ShimInfo {
     pub first: bool,
     /// `<root>\bin\shim`.
     pub folder: String,
-    /// The agent's root, for `ochre which`.
+    /// The agent's root, for `okhre which`.
     pub root: String,
     /// `php.exe` and `composer.exe` are in the folder.
     pub ready: bool,
@@ -1272,11 +1272,11 @@ pub enum Check {
     VcRuntime,
     /// Who else holds 80, 443 or a service's port.
     PortHolders,
-    /// The hosts file's ochre block against the enabled projects.
+    /// The hosts file's okhre block against the enabled projects.
     HostsBlock,
-    /// Ochre's CA in the user's store, and its expiry.
+    /// Okhre's CA in the user's store, and its expiry.
     CaTrust,
-    /// Windows' excluded TCP ranges against Ochre's ports.
+    /// Windows' excluded TCP ranges against Okhre's ports.
     ExcludedPorts,
     /// Free space on the root's drive.
     DiskSpace,
@@ -1495,12 +1495,12 @@ pub enum ErrorCode {
     ProjectNotFound,
     /// `id`.
     ProjectExists,
-    /// `code`: `ochre-helper`'s exit code (see `ochre_core::hosts::exit`).
+    /// `code`: `okhre-helper`'s exit code (see `okhre_core::hosts::exit`).
     /// Client-side: clients start the helper, the agent never does.
     HelperFailed,
     /// `searched`: the folders where mkcert's CA was looked for.
     MkcertNotFound,
-    /// `projects`: Ochre's CA already signed their certificates; `replace`
+    /// `projects`: Okhre's CA already signed their certificates; `replace`
     /// issues them again from the imported CA.
     CaInUse,
     /// `port`, and `pid` and `process` when they could be read: another
@@ -1514,7 +1514,7 @@ pub enum ErrorCode {
     /// GPG `.asc`, Composer's `.sig`); the file was deleted.
     SignatureInvalid,
     /// `tool`, `version`, `reason` (`no_signature`, `unreadable`,
-    /// `other_key`, `after_expiry`): no signature Ochre can check, and no
+    /// `other_key`, `after_expiry`): no signature Okhre can check, and no
     /// `unverified`.
     SignatureUnavailable,
     /// `url`, `page`: the publisher's server refused the download (HTTP 403
@@ -1538,7 +1538,7 @@ pub enum ErrorCode {
     ScheduleNotFound,
     /// `project`, `index`: its last run has not ended.
     ScheduleRunning,
-    /// `project`: its `.ochre.toml` commands are no longer those the
+    /// `project`: its `.okhre.toml` commands are no longer those the
     /// approval was for; read them again.
     CommandsChanged,
     /// `path`: the file is there; `force` replaces it.
@@ -2039,7 +2039,7 @@ mod tests {
 
     #[test]
     fn startup_errors_are_read_only_when_new() {
-        let dir = std::env::temp_dir().join(format!("ochre-startup-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("okhre-startup-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("startup-error.json");
         let before = SystemTime::now() - std::time::Duration::from_secs(5);
@@ -2057,11 +2057,11 @@ mod tests {
     fn pipe_name_is_per_user() {
         assert_eq!(
             agent_pipe_name("S-1-5-21-1-2-3-1001", None),
-            r"\\.\pipe\ochre-agent-S-1-5-21-1-2-3-1001"
+            r"\\.\pipe\okhre-agent-S-1-5-21-1-2-3-1001"
         );
         assert_eq!(
             agent_pipe_name("S-1-5-21-1-2-3-1001", Some("gate")),
-            r"\\.\pipe\ochre-agent-gate-S-1-5-21-1-2-3-1001"
+            r"\\.\pipe\okhre-agent-gate-S-1-5-21-1-2-3-1001"
         );
     }
 
@@ -2081,10 +2081,10 @@ mod tests {
             assert_eq!(pick_test_name(true, Some(bad.to_owned())), None, "{bad}");
         }
         assert_eq!(
-            tagged("ochre-supervisor", Some("gate")),
-            "ochre-supervisor-gate"
+            tagged("okhre-supervisor", Some("gate")),
+            "okhre-supervisor-gate"
         );
-        assert_eq!(tagged("ochre-gui", None), "ochre-gui");
+        assert_eq!(tagged("okhre-gui", None), "okhre-gui");
     }
 
     #[test]
@@ -2210,12 +2210,12 @@ mod tests {
             in_sync: false,
             missing: vec!["shop.test".into()],
             extra: Vec::new(),
-            root: "D:/ochre-dev".into(),
+            root: "D:/okhre-dev".into(),
             malformed: false,
         };
         assert_eq!(
             serde_json::to_value(&hosts).unwrap(),
-            json!({"in_sync": false, "missing": ["shop.test"], "extra": [], "root": "D:/ochre-dev"})
+            json!({"in_sync": false, "missing": ["shop.test"], "extra": [], "root": "D:/okhre-dev"})
         );
         let event = Event::HostsOutOfSync {
             missing: vec!["shop.test".into()],
@@ -2281,7 +2281,7 @@ mod tests {
             "id": "shop", "path": "E:/shop", "preset": "laravel", "php": "8.4",
             "needs": [{"tool": "php", "slot": "8.4", "kind": "install"},
                       {"tool": "redis", "kind": "install"}],
-            "shared": {"path": "E:/shop/.ochre.toml", "hash": "sha256:ab",
+            "shared": {"path": "E:/shop/.okhre.toml", "hash": "sha256:ab",
                        "processes": [{"name": "queue", "cmd": "php artisan queue:work"}]}
         }))
         .unwrap();
@@ -2314,8 +2314,8 @@ mod tests {
             serde_json::to_value(ShimInfo {
                 on: true,
                 first: false,
-                folder: "D:\\ochre-dev\\bin\\shim".into(),
-                root: "D:/ochre-dev".into(),
+                folder: "D:\\okhre-dev\\bin\\shim".into(),
+                root: "D:/okhre-dev".into(),
                 ready: true,
                 shadowed: vec![Shadow {
                     name: "php".into(),
@@ -2324,7 +2324,7 @@ mod tests {
                 php_default: None,
             })
             .unwrap(),
-            json!({"on": true, "first": false, "folder": "D:\\ochre-dev\\bin\\shim", "root": "D:/ochre-dev", "ready": true, "shadowed": [{"name": "php", "path": "C:\\xampp\\php\\php.exe"}]})
+            json!({"on": true, "first": false, "folder": "D:\\okhre-dev\\bin\\shim", "root": "D:/okhre-dev", "ready": true, "shadowed": [{"name": "php", "path": "C:\\xampp\\php\\php.exe"}]})
         );
         round_trip(
             Call::DoctorRun,

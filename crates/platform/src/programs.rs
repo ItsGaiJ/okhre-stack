@@ -92,8 +92,8 @@ mod tests {
     fn a_program_that_is_not_installed_is_not_found() {
         assert_eq!(
             find(
-                "ochre-no-such-program.exe",
-                &[(Base::ProgramFiles, r"Ochre\none.exe")]
+                "okhre-no-such-program.exe",
+                &[(Base::ProgramFiles, r"Okhre\none.exe")]
             ),
             None
         );

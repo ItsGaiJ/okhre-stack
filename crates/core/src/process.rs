@@ -106,7 +106,7 @@ pub fn exit_input(restart: Restart, code: Option<i32>) -> Input {
 /// The service that runs `def` in `shell`. `bin/shim` goes first on `PATH`
 /// (the agent's own `path`), so `php` and `composer` follow the project,
 /// then the project's PHP version folder (`php-cgi`, `phpize`), with
-/// Ochre's php.ini.
+/// Okhre's php.ini.
 pub fn process_spec(
     layout: &Layout,
     slots: &Slots,
@@ -201,7 +201,7 @@ mod tests {
 
     #[test]
     fn a_process_runs_in_its_folder_with_the_projects_php_first() {
-        let layout = Layout::new(r"D:\ochre");
+        let layout = Layout::new(r"D:\okhre");
         let slot = Slot { major: 8, minor: 4 };
         let mut slots = Slots::default();
         let version: Version = "8.4.14".parse().unwrap();
@@ -241,14 +241,14 @@ mod tests {
         assert_eq!(spec.cwd, PathBuf::from(r"E:\clients\my shop\frontend"));
         assert_eq!(
             spec.log_file,
-            PathBuf::from(r"D:\ochre\logs\projects\shop\vite.log")
+            PathBuf::from(r"D:\okhre\logs\projects\shop\vite.log")
         );
         assert_eq!(spec.restart, Some(Restart::Always));
         let env: Vec<&str> = spec.env.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(env, ["PATH", "PHPRC", "PHP_INI_SCAN_DIR", "NODE_ENV"]);
         assert_eq!(
             spec.env[0].1,
-            r"D:\ochre\bin\shim;D:\ochre\bin\php\8.4.14;C:\bin"
+            r"D:\okhre\bin\shim;D:\okhre\bin\php\8.4.14;C:\bin"
         );
 
         let mut static_site = project.clone();
@@ -256,7 +256,7 @@ mod tests {
         let spec = process_spec(&layout, &slots, &static_site, &def, shell, None);
         assert_eq!(
             spec.env[0],
-            ("PATH".to_owned(), r"D:\ochre\bin\shim".to_owned())
+            ("PATH".to_owned(), r"D:\okhre\bin\shim".to_owned())
         );
         assert_eq!(spec.env[1..], def.env);
     }

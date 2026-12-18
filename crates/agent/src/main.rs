@@ -32,9 +32,9 @@ use std::sync::Arc;
 
 use anyhow::{Context, anyhow};
 use clap::Parser;
-use ochre_core::layout::{Layout, agent_root, root_path_is_plain};
-use ochre_platform::pipe::{PipeAcl, current_user_sid};
-use ochre_platform::{Native, Platform};
+use okhre_core::layout::{Layout, agent_root, root_path_is_plain};
+use okhre_platform::pipe::{PipeAcl, current_user_sid};
+use okhre_platform::{Native, Platform};
 use tokio::sync::Notify;
 use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::layer::SubscriberExt;
@@ -49,9 +49,9 @@ use crate::server::Api;
 use crate::supervisor::{ALL, Desired, Preflight, Supervisor};
 
 #[derive(Debug, Parser)]
-#[command(name = "ochre-agent", version, about = "Ochre Stack agent")]
+#[command(name = "okhre-agent", version, about = "Okhre Stack agent")]
 struct Args {
-    /// Ochre root folder [default: $OCHRE_ROOT, else the folder containing this exe]
+    /// Okhre root folder [default: $OKHRE_ROOT, else the folder containing this exe]
     #[arg(long)]
     root: Option<PathBuf>,
     /// Log debug messages too
@@ -96,7 +96,7 @@ fn main() -> ExitCode {
             let written = startup_error
                 .parent()
                 .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|()| ochre_proto::write_startup_error(&startup_error, &error_body(&err)));
+                .and_then(|()| okhre_proto::write_startup_error(&startup_error, &error_body(&err)));
             if let Err(write_err) = written {
                 tracing::warn!(%write_err, path = %startup_error.display(), "cannot save the startup error");
             }
@@ -113,14 +113,14 @@ async fn run(layout: Layout) -> anyhow::Result<()> {
         }
         .into());
     }
-    if let Some(test) = ochre_proto::test_name() {
+    if let Some(test) = okhre_proto::test_name() {
         tracing::info!(%test, "test agent: its pipe and job object carry this name");
     }
 
     // Claimed first: holding the first pipe instance proves no other agent of
     // this user runs, before anything else is touched.
     let sid = current_user_sid().context("cannot read the current user's SID")?;
-    let pipe_name = ochre_proto::pipe_name(&sid);
+    let pipe_name = okhre_proto::pipe_name(&sid);
     let acl = PipeAcl::current_user_only(&sid).context("cannot build the pipe ACL")?;
     let first_pipe = server::claim(&acl, &pipe_name)?;
     let _ = std::fs::remove_file(layout.startup_error_file());
@@ -218,7 +218,7 @@ async fn run(layout: Layout) -> anyhow::Result<()> {
 /// Certificates are checked at start (by the first apply) and then once a
 /// day, so a long-running agent renews them before they expire.
 async fn renew_certificates_daily(supervisor: Arc<Supervisor>) {
-    let mut every = tokio::time::interval(ochre_core::certs::CHECK_EVERY);
+    let mut every = tokio::time::interval(okhre_core::certs::CHECK_EVERY);
     every.tick().await;
     loop {
         every.tick().await;
@@ -270,7 +270,7 @@ fn init_logging(
 }
 
 fn contain_children() -> anyhow::Result<(&'static dyn Platform, Containment)> {
-    let job = ochre_proto::instance_name("ochre-supervisor");
+    let job = okhre_proto::instance_name("okhre-supervisor");
     let native =
         Native::new(&job).with_context(|| format!("cannot create the {job} job object"))?;
     // Leaked on purpose: dropping it closes the job handle, and with this process

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `ochre`: a thin client. Each command sends one request to the agent and
+//! `okhre`: a thin client. Each command sends one request to the agent and
 //! prints the answer; only `agent run` / `agent start` launch a process.
 
 mod client;
@@ -18,23 +18,23 @@ use std::process::ExitCode;
 use std::time::{Duration, SystemTime};
 
 use clap::{Parser, Subcommand};
-use ochre_core::layout::{Layout, agent_root, root_path_is_plain};
-use ochre_proto::{
+use okhre_core::layout::{Layout, agent_root, root_path_is_plain};
+use okhre_proto::{
     Call, CheckResult, DEFAULT_TAIL_LINES, DoctorCheck, Event, LogLines, LogsTail, Restarted,
     ServiceStatus, Started, Stopped, Subscribe, Target, Topic,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use ochre_proto::client::{ClientError, StopError, stop_agent};
+use okhre_proto::client::{ClientError, StopError, stop_agent};
 
-const AGENT_EXE: &str = "ochre-agent.exe";
-const GUI_EXE: &str = "ochre-gui.exe";
+const AGENT_EXE: &str = "okhre-agent.exe";
+const GUI_EXE: &str = "okhre-gui.exe";
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 const STOP_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Parser)]
-#[command(name = "ochre", version, about = "Ochre Stack command-line client")]
+#[command(name = "okhre", version, about = "Okhre Stack command-line client")]
 struct Args {
     #[command(subcommand)]
     command: Command,
@@ -105,16 +105,16 @@ enum Command {
     /// Put the projects' domains in the hosts file
     #[command(subcommand)]
     Hosts(hosts::HostsCommand),
-    /// Trust or untrust Ochre's local CA for HTTPS
+    /// Trust or untrust Okhre's local CA for HTTPS
     #[command(subcommand)]
     Tls(tls::TlsCommand),
-    /// Put Ochre's `php` and `composer` in your Path, so terminals follow each project
+    /// Put Okhre's `php` and `composer` in your Path, so terminals follow each project
     #[command(subcommand)]
     Shim(shim::ShimCommand),
-    /// Write the project's settings to .ochre.toml in its folder, to share them through its repository
+    /// Write the project's settings to .okhre.toml in its folder, to share them through its repository
     Init {
         project: String,
-        /// Replace a .ochre.toml that is already there
+        /// Replace a .okhre.toml that is already there
         #[arg(long)]
         force: bool,
         /// Only print the file
@@ -153,7 +153,7 @@ enum Command {
 
 #[derive(Debug, Subcommand)]
 enum GuiCommand {
-    /// Delete the window's settings (%APPDATA%\Ochre Stack\gui.toml); it opens with the defaults
+    /// Delete the window's settings (%APPDATA%\Okhre Stack\gui.toml); it opens with the defaults
     Reset,
 }
 
@@ -161,7 +161,7 @@ enum GuiCommand {
 enum AgentCommand {
     /// Run the agent in this console (foreground), logging to stdout
     Run {
-        /// Ochre root folder (default: $OCHRE_ROOT, else the agent's folder)
+        /// Okhre root folder (default: $OKHRE_ROOT, else the agent's folder)
         #[arg(long)]
         root: Option<PathBuf>,
         /// Log debug messages too
@@ -170,7 +170,7 @@ enum AgentCommand {
     },
     /// Start the agent in the background and wait until it answers
     Start {
-        /// Ochre root folder (default: $OCHRE_ROOT, else the agent's folder)
+        /// Okhre root folder (default: $OKHRE_ROOT, else the agent's folder)
         #[arg(long)]
         root: Option<PathBuf>,
     },
@@ -180,7 +180,7 @@ enum AgentCommand {
 
 /// Exit codes: 0 success, 1 error from the agent, 2 agent unreachable, 3 usage.
 enum Failure {
-    Agent(ochre_proto::ErrorBody),
+    Agent(okhre_proto::ErrorBody),
     NotRunning,
     /// The pipe is served by another user's process; exits with 2.
     NotOurs,
@@ -232,13 +232,13 @@ fn main() -> ExitCode {
             ExitCode::from(1)
         }
         Err(Failure::NotRunning) => {
-            eprintln!("The Ochre agent is not running. Start it with: ochre agent start");
+            eprintln!("The Okhre agent is not running. Start it with: okhre agent start");
             ExitCode::from(2)
         }
         Err(Failure::NotOurs) => {
             eprintln!(
                 "error: the agent's pipe is held by a process of another Windows user; \
-                 ochre will not talk to it [pipe_owner_mismatch]"
+                 okhre will not talk to it [pipe_owner_mismatch]"
             );
             ExitCode::from(2)
         }
@@ -299,12 +299,12 @@ async fn run(command: Command) -> Result<ExitCode, Failure> {
         } => logs(service, lines, follow, json).await,
         Command::Php(command) => slots::run_php(command).await,
         Command::Nginx(command) => slots::run_nginx(command).await,
-        Command::Mysql(command) => slots::run(ochre_proto::Tool::Mysql, command).await,
+        Command::Mysql(command) => slots::run(okhre_proto::Tool::Mysql, command).await,
         Command::Db(command) => db::run(command).await,
-        Command::Redis(command) => services::run(ochre_proto::Tool::Redis, command).await,
-        Command::Mailpit(command) => services::run(ochre_proto::Tool::Mailpit, command).await,
-        Command::Rustfs(command) => services::run(ochre_proto::Tool::Rustfs, command).await,
-        Command::Composer(command) => slots::run(ochre_proto::Tool::Composer, command).await,
+        Command::Redis(command) => services::run(okhre_proto::Tool::Redis, command).await,
+        Command::Mailpit(command) => services::run(okhre_proto::Tool::Mailpit, command).await,
+        Command::Rustfs(command) => services::run(okhre_proto::Tool::Rustfs, command).await,
+        Command::Composer(command) => slots::run(okhre_proto::Tool::Composer, command).await,
         Command::Shim(command) => shim::run(command).await,
         Command::Which { program, json } => shim::which(program, json).await,
         Command::Doctor { json } => doctor(json).await,
@@ -348,9 +348,9 @@ async fn doctor(json: bool) -> Result<ExitCode, Failure> {
 /// Works without the agent, and with the window closed or open: an open
 /// window keeps what it shows and writes the file again only on a change.
 fn gui_reset() -> Result<ExitCode, Failure> {
-    let file = ochre_platform::gui_settings::file()
+    let file = okhre_platform::gui_settings::file()
         .ok_or_else(|| Failure::Local("APPDATA is not set".to_owned()))?;
-    let removed = ochre_platform::gui_settings::remove(&file)
+    let removed = okhre_platform::gui_settings::remove(&file)
         .map_err(|err| Failure::Local(format!("cannot remove {}: {err}", file.display())))?;
     if removed {
         println!("Removed {}.", file.display());
@@ -447,7 +447,7 @@ async fn logs(service: String, lines: u32, follow: bool, json: bool) -> Result<E
                     );
                 } else {
                     println!(
-                        "{} [ochre] {}",
+                        "{} [okhre] {}",
                         output::now_stamp(),
                         output::describe_warning(&warning)
                     );
@@ -455,7 +455,7 @@ async fn logs(service: String, lines: u32, follow: bool, json: bool) -> Result<E
             }
             Some(Event::EventsDropped { count }) => {
                 eprintln!(
-                    "{} [ochre] {count} log events were skipped: this console reads too slowly",
+                    "{} [okhre] {count} log events were skipped: this console reads too slowly",
                     output::now_stamp()
                 );
             }
@@ -467,7 +467,7 @@ async fn logs(service: String, lines: u32, follow: bool, json: bool) -> Result<E
 /// A window already open comes to the front instead; the GUI sees to that.
 fn gui_open() -> Result<ExitCode, Failure> {
     let exe = sibling_exe(GUI_EXE)?;
-    ochre_platform::launch::spawn_detached(&exe, &[])
+    okhre_platform::launch::spawn_detached(&exe, &[])
         .map_err(|err| Failure::Local(format!("cannot start {}: {err}", exe.display())))?;
     Ok(ExitCode::SUCCESS)
 }
@@ -481,7 +481,7 @@ fn sibling_exe(name: &str) -> Result<PathBuf, Failure> {
     let exe = std::env::current_exe()
         .ok()
         .and_then(|path| path.parent().map(|dir| dir.join(name)))
-        .ok_or_else(|| Failure::Local("cannot locate the ochre executable".to_owned()))?;
+        .ok_or_else(|| Failure::Local("cannot locate the okhre executable".to_owned()))?;
     if exe.is_file() {
         Ok(exe)
     } else {
@@ -508,7 +508,7 @@ async fn agent_run(root: Option<PathBuf>, verbose: bool) -> Result<ExitCode, Fai
         .spawn()
         .map_err(|err| Failure::Local(format!("cannot run {}: {err}", exe.display())))?;
     // Ctrl+C reaches every process on this console. The agent handles it and
-    // stops its services; ochre must stay alive until the agent has exited.
+    // stops its services; okhre must stay alive until the agent has exited.
     tokio::spawn(async { while tokio::signal::ctrl_c().await.is_ok() {} });
     let status = child
         .wait()
@@ -537,13 +537,13 @@ async fn agent_start(root: Option<PathBuf>) -> Result<ExitCode, Failure> {
         .filter(|path| !root_path_is_plain(path))
     {
         return Err(Failure::Agent(
-            ochre_proto::ErrorBody::new(ochre_proto::ErrorCode::RootPathNotAscii)
+            okhre_proto::ErrorBody::new(okhre_proto::ErrorCode::RootPathNotAscii)
                 .with("path", path.display().to_string()),
         ));
     }
     let startup_error = agent_root.map(|root| Layout::new(root).startup_error_file());
     let launched = SystemTime::now();
-    let mut child = ochre_platform::launch::spawn_detached(&exe, &agent_args(root, false))
+    let mut child = okhre_platform::launch::spawn_detached(&exe, &agent_args(root, false))
         .map_err(|err| Failure::Local(format!("cannot start {}: {err}", exe.display())))?;
 
     let deadline = tokio::time::Instant::now() + START_TIMEOUT;
@@ -559,7 +559,7 @@ async fn agent_start(root: Option<PathBuf>) -> Result<ExitCode, Failure> {
         if let Ok(Some(status)) = child.try_wait() {
             if let Some(error) = startup_error
                 .as_deref()
-                .and_then(|path| ochre_proto::read_startup_error(path, launched))
+                .and_then(|path| okhre_proto::read_startup_error(path, launched))
             {
                 return Err(Failure::Agent(error));
             }

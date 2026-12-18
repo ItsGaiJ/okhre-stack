@@ -3,8 +3,8 @@
 //! The Versions page in plain Rust: installed slots and what the publishers
 //! offer. No Slint types here.
 
-use ochre_core::version::Version;
-use ochre_proto::{Available, PoolSettings, ServiceState, SlotList, Tool, Warning};
+use okhre_core::version::Version;
+use okhre_proto::{Available, PoolSettings, ServiceState, SlotList, Tool, Warning};
 
 use crate::sites::pool_group;
 use crate::state::{GroupView, Tone};
@@ -172,7 +172,7 @@ pub fn calm_pools(php: &[SlotView], groups: &mut [GroupView]) {
 }
 
 /// The data folder a tool keeps for a slot, relative to the root, and the
-/// name the user types to delete it (as `ochre <tool> remove --delete-data`
+/// name the user types to delete it (as `okhre <tool> remove --delete-data`
 /// asks); None for PHP, nginx and Composer.
 pub fn data_folder(tool: Tool, slot: &str) -> Option<(String, String)> {
     let name = crate::view::tool_name(tool);
@@ -228,7 +228,7 @@ fn is_newer(candidate: &str, active: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ochre_proto::{AvailableVersion, BranchInfo, PatchInfo, PreviousInfo, SlotInfo};
+    use okhre_proto::{AvailableVersion, BranchInfo, PatchInfo, PreviousInfo, SlotInfo};
 
     fn list() -> SlotList {
         SlotList {
@@ -319,7 +319,7 @@ mod tests {
             states
                 .iter()
                 .enumerate()
-                .map(|(at, state)| ochre_proto::ServiceStatus {
+                .map(|(at, state)| okhre_proto::ServiceStatus {
                     service: format!("php84-{}", at + 1),
                     group: Some("php84".to_owned()),
                     state: *state,

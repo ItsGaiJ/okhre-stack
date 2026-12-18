@@ -4,5 +4,5 @@
 mod windows_resource;
 
 fn main() {
-    windows_resource::embed("Ochre Stack command line");
+    windows_resource::embed("Okhre Stack command line");
 }

@@ -5,7 +5,7 @@ use std::ops::RangeInclusive;
 use crate::slots::Tool;
 use crate::version::Slot;
 
-/// Windows' dynamic (ephemeral) range starts here; no Ochre port may reach it.
+/// Windows' dynamic (ephemeral) range starts here; no Okhre port may reach it.
 pub const DYNAMIC_RANGE_START: u16 = 49152;
 
 pub const PORT_BASE: u16 = 15000;

@@ -170,7 +170,7 @@ pub enum ProviderError {
     /// The folder's binary did not say what it is.
     #[error("binary_not_identified: {detail}")]
     NotIdentified { detail: String },
-    /// A build Ochre cannot run, such as thread-safe or 32-bit PHP.
+    /// A build Okhre cannot run, such as thread-safe or 32-bit PHP.
     #[error("php_build_unsupported: {reason}")]
     Unsupported { reason: &'static str },
 }

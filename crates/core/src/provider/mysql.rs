@@ -3,7 +3,7 @@
 //! MySQL Community Server for Windows. The versions are the tags of MySQL's
 //! GitHub repository; the ZIPs and their GPG signatures come from MySQL's CDN,
 //! whose pages refuse clients they do not know. How long each line gets fixes
-//! ships with Ochre (`mysql.toml`).
+//! ships with Okhre (`mysql.toml`).
 
 use std::collections::BTreeMap;
 

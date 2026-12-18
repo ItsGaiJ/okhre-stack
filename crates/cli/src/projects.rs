@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `ochre project …`.
+//! `okhre project …`.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Subcommand, ValueEnum};
-use ochre_proto::{
+use okhre_proto::{
     Call, InitResult, PathParams, ProcessRecord, ProjectApprove, ProjectId, ProjectInfo,
     ProjectInit, ProjectUpdate, RestartPolicy, ScheduleRecord, ScheduleRun, ScheduleStatus,
     ServiceStatus, SharedInfo, SlotList, Suggestion, Tool, ToolParams,
@@ -72,7 +72,7 @@ pub enum ProjectCommand {
     Eject { id: String },
     /// Go back to the preset's nginx config
     Uneject { id: String },
-    /// Let the commands in the project folder's .ochre.toml run, as they are now
+    /// Let the commands in the project folder's .okhre.toml run, as they are now
     Approve { id: String },
     /// Open the project in the default browser
     Open { id: String },
@@ -86,7 +86,7 @@ pub enum ProjectCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum ScheduleCommand {
-    /// Add a schedule: ochre project schedule add shop "* * * * *" --cmd "php artisan schedule:run"
+    /// Add a schedule: okhre project schedule add shop "* * * * *" --cmd "php artisan schedule:run"
     Add {
         project: String,
         /// Five fields in local time: minute, hour, day of month, month, day
@@ -318,7 +318,7 @@ pub async fn run(command: ProjectCommand) -> Result<ExitCode, Failure> {
             let info = find(&id).await?;
             let Some(url) = info.urls.first() else {
                 return Err(Failure::Local(format!(
-                    "{id} is not served: enable it with ochre project enable {id}"
+                    "{id} is not served: enable it with okhre project enable {id}"
                 )));
             };
             // Agent URLs only: http:// with a validated domain or localhost.
@@ -337,7 +337,7 @@ pub async fn run(command: ProjectCommand) -> Result<ExitCode, Failure> {
     }
 }
 
-/// `ochre init <project>`: writes the project's `.ochre.toml`, or only
+/// `okhre init <project>`: writes the project's `.okhre.toml`, or only
 /// prints it.
 pub async fn init(id: String, force: bool, print: bool, json: bool) -> Result<ExitCode, Failure> {
     let call = Call::ProjectInit(ProjectInit {
@@ -354,7 +354,7 @@ pub async fn init(id: String, force: bool, print: bool, json: bool) -> Result<Ex
     print!("{}", result.text);
     println!();
     for name in &result.left_out_env {
-        println!("The env of {name} is left out: it never goes into .ochre.toml.");
+        println!("The env of {name} is left out: it never goes into .okhre.toml.");
     }
     if result.written {
         println!("Written to {}. Commit it with the project.", result.path);
@@ -375,7 +375,7 @@ pub async fn init(id: String, force: bool, print: bool, json: bool) -> Result<Ex
 fn shared_of(info: &ProjectInfo) -> Result<&SharedInfo, Failure> {
     info.shared.as_ref().ok_or_else(|| {
         Failure::Local(format!(
-            "{} has no .ochre.toml in its folder; `ochre init {0}` writes one",
+            "{} has no .okhre.toml in its folder; `okhre init {0}` writes one",
             info.id
         ))
     })
@@ -411,7 +411,7 @@ async fn schedule(command: ScheduleCommand) -> Result<ExitCode, Failure> {
             let n = schedules.len();
             set_schedules(&project, schedules).await?;
             println!(
-                "Added schedule {n} to {project}. Its runs go to: ochre logs {project}/schedule"
+                "Added schedule {n} to {project}. Its runs go to: okhre logs {project}/schedule"
             );
             Ok(ExitCode::SUCCESS)
         }
@@ -420,7 +420,7 @@ async fn schedule(command: ScheduleCommand) -> Result<ExitCode, Failure> {
             let index = schedule_index(&project, n, all.count())?;
             if index >= all.own.len() {
                 return Err(Failure::Local(format!(
-                    "schedule {n} comes from the project's .ochre.toml: change it there"
+                    "schedule {n} comes from the project's .okhre.toml: change it there"
                 )));
             }
             let mut schedules = all.own;
@@ -479,7 +479,7 @@ async fn schedule(command: ScheduleCommand) -> Result<ExitCode, Failure> {
             }))
             .await?;
             println!(
-                "Started schedule {n} of {project}: {}. Its output: ochre logs {project}/schedule",
+                "Started schedule {n} of {project}: {}. Its output: okhre logs {project}/schedule",
                 all.get(index).map(|s| s.cmd.as_str()).unwrap_or_default()
             );
             Ok(ExitCode::SUCCESS)
@@ -572,11 +572,11 @@ async fn process(command: ProcessCommand) -> Result<ExitCode, Failure> {
             });
             let info = set_processes(&project, processes).await?;
             let service = format!("{project}/{name}");
-            let enabled = info.state == ochre_proto::ProjectState::Enabled;
+            let enabled = info.state == okhre_proto::ProjectState::Enabled;
             if autostart && enabled {
                 println!("Added {service}; it runs now and starts with the project.");
             } else {
-                println!("Added {service}. Start it with: ochre start {service}");
+                println!("Added {service}. Start it with: okhre start {service}");
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -591,12 +591,12 @@ async fn process(command: ProcessCommand) -> Result<ExitCode, Failure> {
                 .is_some_and(|shared| shared.processes.iter().any(|p| p.name == name));
             if processes.len() == before && shared {
                 return Err(Failure::Local(format!(
-                    "{project}/{name} comes from the project's .ochre.toml: change it there"
+                    "{project}/{name} comes from the project's .okhre.toml: change it there"
                 )));
             }
             if processes.len() == before {
                 return Err(Failure::Agent(
-                    ochre_proto::ErrorBody::new(ochre_proto::ErrorCode::ServiceNotFound)
+                    okhre_proto::ErrorBody::new(okhre_proto::ErrorCode::ServiceNotFound)
                         .with("name", format!("{project}/{name}")),
                 ));
             }
@@ -654,7 +654,7 @@ async fn find(id: &str) -> Result<ProjectInfo, Failure> {
         .find(|info| info.id == id)
         .ok_or_else(|| {
             Failure::Agent(
-                ochre_proto::ErrorBody::new(ochre_proto::ErrorCode::ProjectNotFound).with("id", id),
+                okhre_proto::ErrorBody::new(okhre_proto::ErrorCode::ProjectNotFound).with("id", id),
             )
         })
 }

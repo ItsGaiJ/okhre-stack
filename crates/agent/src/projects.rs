@@ -10,18 +10,18 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::Context;
-use ochre_core::config::ConfigError;
-use ochre_core::layout::Layout;
-use ochre_core::nginx::{Ports, Snippets, UserPreset};
-use ochre_core::ochre_toml::{self, ServiceNeed, Shared};
-use ochre_core::process::{ProcessDef, Restart, ScheduleDef};
-use ochre_core::project::{
+use okhre_core::config::ConfigError;
+use okhre_core::layout::Layout;
+use okhre_core::nginx::{Ports, Snippets, UserPreset};
+use okhre_core::okhre_toml::{self, ServiceNeed, Shared};
+use okhre_core::process::{ProcessDef, Restart, ScheduleDef};
+use okhre_core::project::{
     self, BUILT_IN_PRESETS, Checks, DomainWarning, DomainWarningKind, Fields, PathReason, Project,
     ProjectError,
 };
-use ochre_core::slots::{SlotError, SlotKey, Slots, Tool};
-use ochre_core::version::Slot;
-use ochre_proto::{
+use okhre_core::slots::{SlotError, SlotKey, Slots, Tool};
+use okhre_core::version::Slot;
+use okhre_proto::{
     ErrorBody, Event, InitResult, Need, NeedKind, ProcessRecord, ProjectInfo, ProjectInit,
     ProjectRecord, ProjectState, ProjectUpdate, RestartPolicy, ScheduleRecord, SharedInfo,
     Suggestion, Warning, WarningCode,
@@ -44,7 +44,7 @@ pub struct Entry {
     /// The file as read or last written; None when it could not be read.
     text: Option<String>,
     outcome: Result<Validated, ErrorBody>,
-    /// The project folder's `.ochre.toml`, read with the project file.
+    /// The project folder's `.okhre.toml`, read with the project file.
     shared: Option<SharedFile>,
     /// The project file's `approved`.
     approved: Option<String>,
@@ -73,7 +73,7 @@ impl Entry {
         }
     }
 
-    /// The `.ochre.toml` commands, when the user approved them as they are.
+    /// The `.okhre.toml` commands, when the user approved them as they are.
     fn approved_shared(&self) -> Option<&Shared> {
         let (shared, hash) = self.shared.as_ref()?.outcome.as_ref().ok()?;
         (shared.has_commands() && self.approved.as_ref() == Some(hash)).then_some(shared)
@@ -83,7 +83,7 @@ impl Entry {
     fn running(&self) -> Option<Project> {
         let (project, _) = self.outcome.as_ref().ok()?;
         Some(match self.approved_shared() {
-            Some(shared) => ochre_toml::merged(project, shared),
+            Some(shared) => okhre_toml::merged(project, shared),
             None => project.clone(),
         })
     }
@@ -102,16 +102,16 @@ pub fn running_projects(entries: &[Entry]) -> Vec<Project> {
     entries.iter().filter_map(Entry::running).collect()
 }
 
-/// `<folder>/.ochre.toml`.
+/// `<folder>/.okhre.toml`.
 fn shared_path(folder: &str) -> String {
-    format!("{}/{}", folder.trim_end_matches('/'), ochre_toml::FILE)
+    format!("{}/{}", folder.trim_end_matches('/'), okhre_toml::FILE)
 }
 
-/// The folder's `.ochre.toml`; None when it has none.
+/// The folder's `.okhre.toml`; None when it has none.
 fn read_shared(folder: &str) -> Option<SharedFile> {
     let path = shared_path(folder);
     let outcome = match std::fs::read_to_string(&path) {
-        Ok(text) => ochre_toml::parse(&text)
+        Ok(text) => okhre_toml::parse(&text)
             .map(|shared| {
                 let hash = shared.hash();
                 (shared, hash)
@@ -403,7 +403,7 @@ impl Projects {
         })
     }
 
-    /// What a `.ochre.toml` asks for that is not installed or not on.
+    /// What a `.okhre.toml` asks for that is not installed or not on.
     async fn needs(&self, shared: &Shared) -> Vec<Need> {
         let slots = self.store.snapshot();
         let config = self.supervisor.config().await;
@@ -443,7 +443,7 @@ impl Projects {
         needs
     }
 
-    /// `project.approve`: lets the folder's `.ochre.toml` commands run, if
+    /// `project.approve`: lets the folder's `.okhre.toml` commands run, if
     /// they are still those the user read.
     pub async fn approve(&self, id: &str, hash: &str) -> anyhow::Result<ProjectInfo> {
         let mut entries = self.entries.lock().await;
@@ -472,7 +472,7 @@ impl Projects {
         })
     }
 
-    /// `project.init`: the `.ochre.toml` for the project as it runs, written
+    /// `project.init`: the `.okhre.toml` for the project as it runs, written
     /// into its folder with `write`. The commands written are the user's
     /// own, so they are approved as written.
     pub async fn init(&self, params: ProjectInit) -> anyhow::Result<InitResult> {
@@ -484,7 +484,7 @@ impl Projects {
             .find(|entry| entry.id == id)
             .and_then(Entry::running)
             .unwrap_or_else(|| before.clone());
-        let init = ochre_toml::init(&project, &self.services_on().await);
+        let init = okhre_toml::init(&project, &self.services_on().await);
         let path = shared_path(&project.path);
         let exists = Path::new(&path).exists();
         let result = |written| InitResult {
@@ -501,8 +501,8 @@ impl Projects {
             return Err(AgentError::FileExists { path }.into());
         }
         std::fs::write(&path, &init.text).with_context(|| format!("cannot write {path}"))?;
-        tracing::info!(project = %id, path, "ochre_toml_written");
-        match ochre_toml::parse(&init.text) {
+        tracing::info!(project = %id, path, "okhre_toml_written");
+        match okhre_toml::parse(&init.text) {
             Ok(shared) if shared.has_commands() => {
                 let new_text = self.approved_text(&id, &text, &shared.hash())?;
                 let warnings = warnings_of(&entries, &id);
@@ -515,19 +515,19 @@ impl Projects {
                     .await?;
             }
             Err(err) => {
-                tracing::warn!(project = %id, "the written .ochre.toml does not read back: {err}")
+                tracing::warn!(project = %id, "the written .okhre.toml does not read back: {err}")
             }
         }
         Ok(result(true))
     }
 
-    /// The services switched on, as `.ochre.toml` names them: MySQL with
+    /// The services switched on, as `.okhre.toml` names them: MySQL with
     /// its version, as its data goes with it; the others by name.
     async fn services_on(&self) -> Vec<ServiceNeed> {
         let config = self.supervisor.config().await;
         let slots = self.store.snapshot();
         let mut services = Vec::new();
-        for tool in ochre_toml::SERVICES {
+        for tool in okhre_toml::SERVICES {
             for (key, _) in slots.installed(tool) {
                 let need = ServiceNeed {
                     tool,
@@ -695,8 +695,8 @@ impl Projects {
                 .with_context(|| format!("cannot rename {}", conf.display()))?;
         }
         let header = format!(
-            "# Ejected from the {} preset by `ochre project eject {id}`. Ochre uses this\n\
-             # file as it is; `ochre project uneject {id}` goes back to the preset.\n",
+            "# Ejected from the {} preset by `okhre project eject {id}`. Okhre uses this\n\
+             # file as it is; `okhre project uneject {id}` goes back to the preset.\n",
             before.preset
         );
         setup::write_atomically(&conf, format!("{header}{blocks}").as_bytes())?;
@@ -997,7 +997,7 @@ fn info(entry: &Entry, slots: &Slots, view: &View) -> ProjectInfo {
     }
 }
 
-/// A `.ochre.toml` as clients see it; with the project once it is added.
+/// A `.okhre.toml` as clients see it; with the project once it is added.
 fn shared_info(
     file: &SharedFile,
     project: Option<(&Project, &Arc<Scheduler>)>,
@@ -1027,7 +1027,7 @@ fn shared_info(
             })
             .unwrap_or_default(),
         replaced: project
-            .map(|(project, _)| ochre_toml::replaced(project, shared))
+            .map(|(project, _)| okhre_toml::replaced(project, shared))
             .unwrap_or_default(),
         hash: commands.then(|| hash.clone()),
         approved: !commands || approved == Some(hash.as_str()),

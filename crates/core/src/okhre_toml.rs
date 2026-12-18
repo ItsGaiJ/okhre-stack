@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `.ochre.toml`: what a project needs, committed in its repository. Its
+//! `.okhre.toml`: what a project needs, committed in its repository. Its
 //! `[project]` fills the add form once; its processes and schedules run only
 //! while the user has approved them as they are now.
 
@@ -20,12 +20,12 @@ use crate::provider::hex;
 use crate::slots::Tool;
 use crate::version::Slot;
 
-pub const FILE: &str = ".ochre.toml";
+pub const FILE: &str = ".okhre.toml";
 
-/// The services a `.ochre.toml` may ask for.
+/// The services a `.okhre.toml` may ask for.
 pub const SERVICES: [Tool; 4] = [Tool::Mysql, Tool::Redis, Tool::Mailpit, Tool::Rustfs];
 
-/// A validated `.ochre.toml`.
+/// A validated `.okhre.toml`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Shared {
     pub preset: Option<String>,
@@ -109,7 +109,7 @@ struct RawShared {
     domain: Option<String>,
 }
 
-/// Parses and checks a `.ochre.toml`; errors carry the line and key.
+/// Parses and checks a `.okhre.toml`; errors carry the line and key.
 pub fn parse(text: &str) -> Result<Shared, ProjectError> {
     let doc = parse_document(text)?;
     let at = Locator {
@@ -238,7 +238,7 @@ pub fn replaced(project: &Project, shared: &Shared) -> Vec<String> {
         .collect()
 }
 
-/// What `ochre init` writes: the preset, docroot, PHP version, `services`,
+/// What `okhre init` writes: the preset, docroot, PHP version, `services`,
 /// the first domain, and the processes and schedules. Never a path, a port
 /// or a process's `env`: the processes in `left_out_env` lose theirs.
 pub struct Init {
@@ -249,8 +249,8 @@ pub struct Init {
 pub fn init(project: &Project, services: &[ServiceNeed]) -> Init {
     let mut doc = DocumentMut::new();
     doc.decor_mut().set_prefix(
-        "# Ochre Stack settings for this project, shared through its repository.\n\
-         # `ochre project add` on another computer reads them; the commands below\n\
+        "# Okhre Stack settings for this project, shared through its repository.\n\
+         # `okhre project add` on another computer reads them; the commands below\n\
          # run there only once approved. No paths, ports or secrets here.\n",
     );
     let mut table = Table::new();

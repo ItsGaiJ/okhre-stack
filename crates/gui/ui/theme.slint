@@ -9,11 +9,11 @@ import { Tone } from "types.slint";
 
 export enum Appearance { system, light, dark }
 
-// Ochre, the default; Flat, the look before Ochre: no shadows or highlights,
+// Okhre, the default; Flat, the look before Okhre: no shadows or highlights,
 // one edge for everything, a flush sidebar and underlined tabs; Crisp, after
 // Windows' Fluent: small corners, thin edges, the pages on a lighter layer;
 // Glass: translucent panels over warm glows, pill buttons, highlight lines.
-export enum Style { ochre, flat, crisp, glass }
+export enum Style { okhre, flat, crisp, glass }
 
 // How much room rows, controls and the gaps between them take, the same in
 // every style; the text keeps its size.
@@ -58,7 +58,7 @@ export struct Look {
 
 export global Theme {
     in-out property <Appearance> appearance: Appearance.system;
-    in-out property <Style> style: Style.ochre;
+    in-out property <Style> style: Style.okhre;
     in-out property <Density> density: Density.compact;
     out property <bool> dark: appearance == Appearance.system ? Palette.color-scheme == ColorScheme.dark : appearance == Appearance.dark;
     property <bool> flat: style == Style.flat;
@@ -223,7 +223,7 @@ export global Theme {
     out property <color> muted: dark ? #b8aa9c : #66554a;
     // Light mode needs the dark ochre: #F28C28 is 2.45:1 on white.
     out property <color> accent: dark ? #f28c28 : #a34e0a;
-    // Ochre's own colour, for marks only, never text: the open page's icon.
+    // Okhre's own colour, for marks only, never text: the open page's icon.
     out property <color> brand: #f28c28;
     // The mark beside the name: the dark ochre on light, the bright on dark.
     out property <color> logo: dark ? #f28c28 : #a34e0a;

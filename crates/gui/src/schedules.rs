@@ -3,7 +3,7 @@
 //! The schedule panel's "When" choice, both ways: a cron line from it, and
 //! it from a cron line. No Slint types here.
 
-use ochre_core::cron::{Cron, Shape};
+use okhre_core::cron::{Cron, Shape};
 
 /// A line as the window shows and edits it.
 #[derive(Debug, Clone, PartialEq, Eq)]

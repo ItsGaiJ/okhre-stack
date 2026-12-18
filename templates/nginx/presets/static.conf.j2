@@ -4,14 +4,14 @@
 
 {% endif %}
 server {
-{% include "ochre/listen.j2" %}
+{% include "okhre/listen.j2" %}
     root   "{{ docroot }}";
     index  index.html index.htm;
 
     location / {
         try_files  $uri $uri/ =404;
     }
-{% include "ochre/locations.j2" %}
-{% include "ochre/server.j2" %}
+{% include "okhre/locations.j2" %}
+{% include "okhre/server.j2" %}
 }
 {% endfor %}

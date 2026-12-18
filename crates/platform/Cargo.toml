@@ -1,6 +1,6 @@
 [package]
-name = "ochre-platform"
-description = "Ochre Stack OS layer: trait Platform plus the Windows implementation"
+name = "okhre-platform"
+description = "Okhre Stack OS layer: trait Platform plus the Windows implementation"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

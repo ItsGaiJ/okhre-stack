@@ -7,7 +7,7 @@ mod windows_resource;
 
 fn main() {
     build_id();
-    windows_resource::embed("Ochre Stack");
+    windows_resource::embed("Okhre Stack");
     // No per-component context: a string moved to another component keeps
     // its translation.
     let config = CompilerConfiguration::new()
@@ -19,7 +19,7 @@ fn main() {
         .expect("failed to compile ui/app-window.slint");
 }
 
-/// Sets OCHRE_BUILD to the short commit id, or to nothing outside a git checkout.
+/// Sets OKHRE_BUILD to the short commit id, or to nothing outside a git checkout.
 fn build_id() {
     let id = std::process::Command::new("git")
         .args(["rev-parse", "--short=7", "HEAD"])
@@ -29,7 +29,7 @@ fn build_id() {
         .and_then(|out| String::from_utf8(out.stdout).ok())
         .map(|id| id.trim().to_owned())
         .unwrap_or_default();
-    println!("cargo:rustc-env=OCHRE_BUILD={id}");
+    println!("cargo:rustc-env=OKHRE_BUILD={id}");
     // A new commit moves the branch ref that HEAD names.
     let git = std::path::Path::new("../../.git");
     println!("cargo:rerun-if-changed={}", git.join("HEAD").display());

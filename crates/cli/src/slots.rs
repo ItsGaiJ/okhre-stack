@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `ochre php …`, `ochre nginx …`, `ochre mysql …` and `ochre rescan`.
+//! `okhre php …`, `okhre nginx …`, `okhre mysql …` and `okhre rescan`.
 
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Subcommand;
-use ochre_proto::client::ClientError;
-use ochre_proto::{
+use okhre_proto::client::ClientError;
+use okhre_proto::{
     Call, Event, NginxUse, PhpSetPool, PhpXdebug, SlotInstall, SlotParams, Subscribe, Tool,
     ToolParams, Topic,
 };
@@ -41,7 +41,7 @@ pub enum SlotCommand {
         /// Install a zip downloaded from the publisher instead
         #[arg(long, value_name = "ZIP")]
         file: Option<PathBuf>,
-        /// Accept a build Ochre cannot check (no checksum or signature)
+        /// Accept a build Okhre cannot check (no checksum or signature)
         #[arg(long)]
         unverified: bool,
         /// Print the agent's raw result as JSON, without a progress line
@@ -51,7 +51,7 @@ pub enum SlotCommand {
     /// Install the newest patch of a version and switch to it
     Update {
         slot: String,
-        /// Accept a build Ochre cannot check (no checksum or signature)
+        /// Accept a build Okhre cannot check (no checksum or signature)
         #[arg(long)]
         unverified: bool,
         /// Print the agent's raw result as JSON, without a progress line
@@ -82,7 +82,7 @@ pub enum SlotCommand {
 pub enum PhpCommand {
     #[command(flatten)]
     Slot(SlotCommand),
-    /// Set a version's php-cgi processes: ochre php set 8.4 --min 2 --max 4
+    /// Set a version's php-cgi processes: okhre php set 8.4 --min 2 --max 4
     Set {
         slot: String,
         /// Processes always running while the version runs (1-9)
@@ -104,8 +104,8 @@ pub enum PhpCommand {
         #[arg(long)]
         json: bool,
     },
-    /// The version `php` runs in a terminal outside any project (`ochre shim
-    /// on`): ochre php default 8.4; without a version, shows it
+    /// The version `php` runs in a terminal outside any project (`okhre shim
+    /// on`): okhre php default 8.4; without a version, shows it
     Default {
         #[arg(conflicts_with = "clear")]
         slot: Option<String>,
@@ -116,7 +116,7 @@ pub enum PhpCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Turn Xdebug on or off for a version: ochre php xdebug 8.4 on
+    /// Turn Xdebug on or off for a version: okhre php xdebug 8.4 on
     Xdebug {
         slot: String,
         #[arg(value_enum)]

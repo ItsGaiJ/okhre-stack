@@ -13,7 +13,7 @@ pub mod hosts;
 pub mod layout;
 pub mod lifecycle;
 pub mod nginx;
-pub mod ochre_toml;
+pub mod okhre_toml;
 pub mod php_ini;
 pub mod plan;
 pub mod ports;
