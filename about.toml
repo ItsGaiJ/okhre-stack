@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# cargo-about, for THIRD-PARTY-LICENSES.html (release workflow only):
+#   cargo about generate --workspace --locked --fail -o licences.html about.hbs
+# The accepted licences are deny.toml's, in its order of preference.
+accepted = [
+  "MIT", "Apache-2.0", "ISC",
+  "BSD-2-Clause", "BSD-3-Clause", "Zlib", "Unicode-3.0",
+  "BSL-1.0", "CC0-1.0",
+  "GPL-3.0-only", "GPL-3.0-or-later",
+]
+targets = ["x86_64-pc-windows-msvc"]
+# Build scripts and tests are not in the programs.
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# Okhre's own crates (publish = false): LICENSE covers them.
+private = { ignore = true }
