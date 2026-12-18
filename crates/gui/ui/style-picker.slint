@@ -260,8 +260,7 @@ export component StylePicker inherits Rectangle {
     property <length> card-width: Math.min(230px, (root.width - 2 * Theme.page-padding - 3 * root.gap) / 4);
 
     VerticalLayout {
-        alignment: center;
-        spacing: 16px;
+        padding-top: Theme.page-padding;
 
         HorizontalLayout {
             alignment: center;
@@ -278,46 +277,52 @@ export component StylePicker inherits Rectangle {
         }
 
         VerticalLayout {
-            spacing: 4px;
-            Text {
-                text: @tr("Choose a style");
-                color: Theme.text;
-                font-size: Theme.font-figure;
-                font-weight: Theme.weight-strong;
-                horizontal-alignment: center;
-            }
-
-            Hint {
-                text: @tr("You can change it later in Settings.");
-                horizontal-alignment: center;
-            }
-        }
-
-        HorizontalLayout {
+            vertical-stretch: 1;
             alignment: center;
-            spacing: root.gap;
-            for option in [
-                { style: Style.okhre, name: @tr("Okhre") },
-                { style: Style.flat, name: @tr("Flat") },
-                { style: Style.crisp, name: @tr("Crisp") },
-                { style: Style.glass, name: @tr("Glass") },
-            ]: StyleCard {
-                width: root.card-width;
-                style: option.style;
-                name: option.name;
-                clicked => {
-                    Theme.style = option.style;
+            spacing: 16px;
+
+            VerticalLayout {
+                spacing: 4px;
+                Text {
+                    text: @tr("Choose a style");
+                    color: Theme.text;
+                    font-size: Theme.font-figure;
+                    font-weight: Theme.weight-strong;
+                    horizontal-alignment: center;
+                }
+
+                Hint {
+                    text: @tr("You can change it later in Settings.");
+                    horizontal-alignment: center;
                 }
             }
-        }
 
-        HorizontalLayout {
-            alignment: center;
-            Button {
-                text: @tr("Continue");
-                primary: true;
-                clicked => {
-                    root.chosen();
+            HorizontalLayout {
+                alignment: center;
+                spacing: root.gap;
+                for option in [
+                    { style: Style.okhre, name: @tr("Okhre") },
+                    { style: Style.flat, name: @tr("Flat") },
+                    { style: Style.crisp, name: @tr("Crisp") },
+                    { style: Style.glass, name: @tr("Glass") },
+                ]: StyleCard {
+                    width: root.card-width;
+                    style: option.style;
+                    name: option.name;
+                    clicked => {
+                        Theme.style = option.style;
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                alignment: center;
+                Button {
+                    text: @tr("Continue");
+                    primary: true;
+                    clicked => {
+                        root.chosen();
+                    }
                 }
             }
         }
