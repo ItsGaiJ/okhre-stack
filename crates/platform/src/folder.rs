@@ -116,6 +116,30 @@ mod tests {
             )
         };
         assert_eq!(status, ERROR_SUCCESS);
+        to_sddl(descriptor)
+    }
+
+    /// Windows writes some accounts by an alias, such as LA for the built-in
+    /// Administrator that CI runs as, so the expected lists go through it too.
+    fn canonical(sddl: &str) -> String {
+        let text = HSTRING::from(sddl);
+        let mut descriptor = PSECURITY_DESCRIPTOR::default();
+        // SAFETY: `text` outlives the call; `descriptor` receives a
+        // LocalAlloc'd block, which `to_sddl` frees.
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                &text,
+                SDDL_REVISION_1,
+                &mut descriptor,
+                None,
+            )
+        }
+        .unwrap();
+        to_sddl(descriptor)
+    }
+
+    /// The access list of `descriptor`, which it frees.
+    fn to_sddl(descriptor: PSECURITY_DESCRIPTOR) -> String {
         let mut text = PWSTR::null();
         // SAFETY: `descriptor` is valid; `text` receives a LocalAlloc'd string.
         unsafe {
@@ -157,14 +181,16 @@ mod tests {
         // Windows marks the applied list auto-inherited (AI).
         assert_eq!(
             dacl_of(&folder),
-            private_sddl(&sid).replacen("D:P", "D:PAI", 1)
+            canonical(&private_sddl(&sid).replacen("D:P", "D:PAI", 1))
         );
 
         let file = folder.join("inside.txt");
         std::fs::write(&file, b"x").unwrap();
         assert_eq!(
             dacl_of(&file),
-            format!("D:AI(A;ID;FA;;;{sid})(A;ID;FA;;;BA)(A;ID;FA;;;SY)")
+            canonical(&format!(
+                "D:AI(A;ID;FA;;;{sid})(A;ID;FA;;;BA)(A;ID;FA;;;SY)"
+            ))
         );
         std::fs::remove_dir_all(&folder).unwrap();
     }
