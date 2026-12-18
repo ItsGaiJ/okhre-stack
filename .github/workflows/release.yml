@@ -51,6 +51,16 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
+      # The ignored tests that need neither a running agent nor a download; the
+      # others need an agent serving the test project and are run by hand.
+      - name: Test the job object and the shell
+        run: cargo test -p okhre-platform --lib --locked -- --ignored
+
+      - name: Test a service with a fake Mailpit
+        run: >-
+          cargo build -p okhre-agent --example fake_mailpit --locked &&
+          cargo test -p okhre-agent --test services --locked -- --ignored
+
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-deny,cargo-about@0.9.3
