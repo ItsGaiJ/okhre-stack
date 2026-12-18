@@ -1,0 +1,176 @@
+name: Release
+
+# A tag v<version> builds the zip and the installer and drafts a release; the
+# owner reads it and publishes it by hand. Run by hand, it is a trial run: the
+# files stay workflow artifacts only.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  build:
+    name: zip and installer
+    runs-on: windows-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Version
+        id: version
+        run: |
+          $meta = cargo metadata --no-deps --format-version 1 --locked | ConvertFrom-Json
+          $version = ($meta.packages | Where-Object name -eq 'okhre-cli').version
+          if (-not $version) { Write-Host '::error::no version found for okhre-cli'; exit 1 }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
+            Write-Host "::error::the tag $env:GITHUB_REF_NAME is not v$version, the workspace's version"
+            exit 1
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          Write-Host "Okhre Stack $version"
+
+      # No cache: a release is built from the commit alone.
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-deny,cargo-about@0.9.3
+
+      - name: Licences and advisories
+        run: cargo deny check
+
+      - name: Build the programs
+        run: cargo build --workspace --release --locked
+
+      - name: No program imports the C runtime
+        run: .github/scripts/check-imports.ps1 -Dir target\release
+
+      - name: Stage the files
+        run: |
+          $stage = (New-Item -ItemType Directory -Force dist\Okhre).FullName
+          foreach ($exe in 'okhre', 'okhre-agent', 'okhre-gui', 'okhre-helper', 'okhre-shim') {
+            Copy-Item "target\release\$exe.exe" $stage
+          }
+          Copy-Item LICENSE (Join-Path $stage LICENSE.txt)
+          Copy-Item installer\README.txt $stage
+          cargo about generate --workspace --locked --fail -o dist\licences.html about.hbs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $ofl = [System.Net.WebUtility]::HtmlEncode((Get-Content crates\gui\fonts\OFL.txt -Raw))
+          $page = (Get-Content dist\licences.html -Raw).Replace('@@INTER_OFL@@', $ofl)
+          Set-Content (Join-Path $stage THIRD-PARTY-LICENSES.html) $page -Encoding utf8NoBOM -NoNewline
+          Get-ChildItem $stage | Format-Table Name, Length
+
+      - name: Install Inno Setup 7.1.1
+        id: inno
+        run: |
+          $url = 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe'
+          $sha256 = '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0'
+          $setup = Join-Path $env:RUNNER_TEMP 'innosetup-7.1.1-x64.exe'
+          Invoke-WebRequest $url -OutFile $setup
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash
+          if ($hash -ne $sha256) { Write-Host "::error::Inno Setup's SHA-256 is $hash"; exit 1 }
+          $dir = Join-Path $env:RUNNER_TEMP 'InnoSetup7'
+          $switches = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/NOICONS', '/CURRENTUSER', "/DIR=`"$dir`""
+          $process = Start-Process $setup -ArgumentList $switches -Wait -PassThru
+          $iscc = Join-Path $dir 'ISCC.exe'
+          if ($process.ExitCode -or -not (Test-Path $iscc)) { Write-Host "::error::Inno Setup did not install ($($process.ExitCode))"; exit 1 }
+          "iscc=$iscc" >> $env:GITHUB_OUTPUT
+
+      - name: Zip, installer and checksums
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          ISCC: ${{ steps.inno.outputs.iscc }}
+        run: |
+          $out = (New-Item -ItemType Directory -Force out).FullName
+          Compress-Archive -Path dist\Okhre -DestinationPath (Join-Path $out "okhre-stack-$env:VERSION-x64.zip")
+          & $env:ISCC /Q "-dAppVersion=$env:VERSION" "-dSourceDir=$((Resolve-Path dist\Okhre).Path)" "-o$out" installer\okhre.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $sums = Get-ChildItem $out -File | Sort-Object Name | ForEach-Object {
+            '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
+          }
+          [System.IO.File]::WriteAllText((Join-Path $out SHA256SUMS.txt), ($sums -join "`n") + "`n")
+          Get-ChildItem $out | Format-Table Name, Length
+          Get-Content (Join-Path $out SHA256SUMS.txt)
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: okhre-stack-${{ steps.version.outputs.version }}
+          path: out/
+          if-no-files-found: error
+
+  release:
+    name: draft release
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: okhre-stack-${{ needs.build.outputs.version }}
+          path: out
+
+      # The section "## <version>" or "## [<version>]" of CHANGELOG.md.
+      - name: Notes
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          awk -v v="$VERSION" '
+            BEGIN { gsub(/\./, "\\.", v) }
+            /^## / { if (found) exit; if ($0 ~ "^## \\[?" v "\\]?( |$)") { found = 1; next } }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then echo "::error::CHANGELOG.md has no section for $VERSION"; exit 1; fi
+
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" out/*
+          --repo "$GITHUB_REPOSITORY" --draft --verify-tag
+          --title "Okhre Stack $VERSION" --notes-file notes.md
+
+  # GitHub attests files only for public repositories on the Free plan.
+  attest:
+    name: attestation
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.repository.private
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: okhre-stack-${{ needs.build.outputs.version }}
+          path: out
+
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: 'out/okhre-stack-*'
