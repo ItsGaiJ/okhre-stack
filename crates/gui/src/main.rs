@@ -25,6 +25,7 @@ mod ui {
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use anyhow::Context;
 use okhre_proto::Tool;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use tokio::sync::mpsc::UnboundedSender;
@@ -60,6 +61,11 @@ fn main() -> anyhow::Result<()> {
         .with_ansi(false)
         .init();
 
+    if std::env::args().skip(1).any(|a| a == "--quit") {
+        single::quit_open_window().context("cannot close the open window")?;
+        return Ok(());
+    }
+
     // Started by Windows at sign-in: the tray icon only, and the agent.
     let tray_only = std::env::args().skip(1).any(|a| a == "--tray");
 
@@ -86,9 +92,16 @@ fn main() -> anyhow::Result<()> {
     };
     if let single::Claim::Held(holder) = claim {
         let weak = window.as_weak();
-        let served = holder.serve(move || {
-            let _ = weak.upgrade_in_event_loop(|window| bring_to_front(&window));
-        });
+        let served = holder.serve(
+            move || {
+                let _ = weak.upgrade_in_event_loop(|window| bring_to_front(&window));
+            },
+            || {
+                let _ = slint::invoke_from_event_loop(|| {
+                    let _ = slint::quit_event_loop();
+                });
+            },
+        );
         if let Err(err) = served {
             tracing::warn!("cannot answer later windows: {err}");
         }
