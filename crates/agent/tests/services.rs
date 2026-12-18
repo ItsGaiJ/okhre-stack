@@ -81,17 +81,20 @@ fn target(name: &str) -> Target {
     }
 }
 
-/// Built by `cargo build --example fake_mailpit`, next to this test's folder.
+/// Built by `cargo build --example fake_mailpit` into `target/debug/examples`.
+/// Newer Cargo puts this test deeper (`build/<package>/<hash>/out`), so look
+/// up from it.
 fn fake_exe() -> PathBuf {
     let test = std::env::current_exe().expect("locate the test");
-    let debug = test.parent().and_then(Path::parent).expect("target/debug");
-    let exe = debug.join("examples").join("fake_mailpit.exe");
-    assert!(
-        exe.is_file(),
-        "{} is missing: cargo build -p okhre-agent --example fake_mailpit",
-        exe.display()
-    );
-    exe
+    test.ancestors()
+        .map(|dir| dir.join("examples").join("fake_mailpit.exe"))
+        .find(|exe| exe.is_file())
+        .unwrap_or_else(|| {
+            panic!(
+                "no examples/fake_mailpit.exe above {}: cargo build -p okhre-agent --example fake_mailpit",
+                test.display()
+            )
+        })
 }
 
 /// A zip named and laid out as Mailpit publishes it.
