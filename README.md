@@ -327,9 +327,9 @@ keep it to yourself. To use the CA mkcert already installed instead,
 `okhre tls import-mkcert` copies it from mkcert's CAROOT (`--replace` when Okhre's CA
 already signed certificates; they are issued again).
 
-To remove every trace: `okhre hosts clear` (removes the block), `okhre tls untrust`
-(removes every CA Okhre made from the store, and works without the agent), `okhre gui
-reset` (removes the window's settings), then delete the root folder.
+`okhre hosts clear` removes the block, and `okhre tls untrust` every CA Okhre made from
+the store (it works without the agent). `okhre uninstall` takes back these and the rest:
+see [Removing Okhre](#removing-okhre).
 
 ## Composer
 
@@ -521,6 +521,7 @@ cargo build --workspace
 | `okhre rescan [--json]` | Registers builds copied into `bin\php\`, `bin\nginx\` or another tool's `bin` folder by hand. |
 | `okhre gui` | Opens the window, or brings the open one to the front. |
 | `okhre gui reset` | Deletes the window's settings (`%APPDATA%\Okhre Stack\gui.toml`); the window opens with the defaults. Works without the agent. |
+| `okhre uninstall [--yes]` | Takes back what Okhre put outside its root folder, then stops the agent; see [Removing Okhre](#removing-okhre). Works without the agent. |
 
 The root can also come from the `OKHRE_ROOT` environment variable. Exit codes:
 0 success, 1 error reported by the agent, 2 agent not running (or its pipe belongs to
@@ -638,6 +639,29 @@ deletes the file, so the window asks for a style again. Outside the root folder,
 writes only that file, the hosts file's block, its CA in the current user's certificate
 store, its one entry in your Path while the shim is on, the *Start with Windows* value
 while that is on, and a project's `.okhre.toml` when you ask for it.
+
+## Removing Okhre
+
+```
+okhre uninstall
+```
+
+`okhre uninstall` takes back what Okhre put outside its root folder, in this order: its
+entry in your Path (`okhre shim on`), the *Start with Windows* value, the hosts file's
+block (Windows asks for admin rights), every CA Okhre made in your certificate store
+(Windows asks to confirm each), and the window's settings; then it stops the agent and
+its services. It lists only what is there and asks once; `--yes` skips that question,
+never Windows' own. What you refuse stays and is named at the end with the command that
+takes it back; the exit code is then 1, and running it again does only what is left.
+
+It leaves what this folder did not write: a *Start with Windows* value that starts
+another folder's window, another root's entry in your Path, and a CA Okhre did not make,
+such as mkcert's (`okhre tls import-mkcert`). It deletes nothing in the root folder: you
+can delete the folder afterwards, and the databases are in `<root>\data`. It names the
+projects whose folder holds a `.okhre.toml`; those files belong to the projects and stay.
+
+Settings › Advanced › *Remove Okhre from Windows* shows the same list and asks first; the
+window closes at the end.
 
 ## Development
 
