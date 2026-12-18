@@ -14,7 +14,7 @@ mod slots;
 mod tls;
 mod uninstall;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime};
 
@@ -151,7 +151,14 @@ enum Command {
         /// Do not ask first; Windows still asks for admin rights and to remove the CA
         #[arg(long)]
         yes: bool,
+        /// Okhre root folder (default: the running agent's, else $OKHRE_ROOT, else
+        /// okhre.exe's folder); a running agent of another folder keeps running
+        #[arg(long)]
+        root: Option<PathBuf>,
     },
+    /// Let only you, administrators and Windows itself change a folder and what
+    /// it holds; the installer runs it on the folder it creates
+    ProtectFolder { folder: PathBuf },
     /// Open the window, or bring the open one to the front
     Gui {
         #[command(subcommand)]
@@ -327,7 +334,8 @@ async fn run(command: Command) -> Result<ExitCode, Failure> {
         Command::Hosts(command) => hosts::run(command).await,
         Command::Tls(command) => tls::run(command).await,
         Command::Rescan { json } => slots::rescan(json).await,
-        Command::Uninstall { yes } => uninstall::run(yes).await,
+        Command::Uninstall { yes, root } => uninstall::run(yes, root).await,
+        Command::ProtectFolder { folder } => protect_folder(&folder),
         Command::Gui { command: None } => gui_open(),
         Command::Gui {
             command: Some(GuiCommand::Reset),
@@ -366,6 +374,27 @@ fn gui_reset() -> Result<ExitCode, Failure> {
     } else {
         println!("No window settings to remove.");
     }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn protect_folder(folder: &Path) -> Result<ExitCode, Failure> {
+    let folder = &std::path::absolute(folder).map_err(|err| Failure::Local(err.to_string()))?;
+    if !folder.is_dir() {
+        return Err(Failure::Local(format!(
+            "{} is not a folder",
+            folder.display()
+        )));
+    }
+    okhre_platform::folder::make_private(folder).map_err(|err| {
+        Failure::Local(format!(
+            "cannot change who may use {}: {err}",
+            folder.display()
+        ))
+    })?;
+    println!(
+        "Only you, administrators and Windows can use {} now.",
+        folder.display()
+    );
     Ok(ExitCode::SUCCESS)
 }
 

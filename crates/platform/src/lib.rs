@@ -16,6 +16,9 @@ pub mod crypto;
 pub mod dialog;
 #[cfg(windows)]
 pub mod env;
+// It names the user by the SID the pipe code reads.
+#[cfg(all(windows, feature = "pipe"))]
+pub mod folder;
 pub mod gui_settings;
 #[cfg(windows)]
 pub mod launch;

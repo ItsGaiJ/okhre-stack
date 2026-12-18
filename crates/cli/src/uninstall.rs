@@ -15,17 +15,28 @@ use okhre_proto::{Call, ErrorCode, ShimInfo};
 
 use crate::{Failure, STOP_TIMEOUT, client, hosts, output, parse};
 
-pub async fn run(yes: bool) -> Result<ExitCode, Failure> {
+pub async fn run(yes: bool, explicit: Option<PathBuf>) -> Result<ExitCode, Failure> {
     let programs = std::env::current_exe()
         .map_err(|err| Failure::Local(format!("cannot locate okhre.exe: {err}")))?
         .parent()
         .map(Path::to_path_buf)
         .ok_or_else(|| Failure::Local("okhre.exe has no folder".to_owned()))?;
-    let own_root = || agent_root(None, &programs).map_err(|err| Failure::Local(err.to_string()));
+    let explicit = explicit
+        .map(std::path::absolute)
+        .transpose()
+        .map_err(|err| Failure::Local(err.to_string()))?;
+    let own_root = || match &explicit {
+        Some(root) => Ok(root.clone()),
+        None => agent_root(None, &programs).map_err(|err| Failure::Local(err.to_string())),
+    };
     let (root, agent) = match client::connect().await {
         Ok(client) => {
             let info: ShimInfo = parse(client.call(Call::ShimStatus).await?)?;
-            (PathBuf::from(info.root), true)
+            let running = PathBuf::from(info.root);
+            match &explicit {
+                Some(root) if !same_folder(root, &running) => (root.clone(), false),
+                _ => (running, true),
+            }
         }
         Err(ClientError::NotRunning) => (own_root()?, false),
         Err(ClientError::Agent(body)) if body.code == ErrorCode::ProtocolMismatch => {
@@ -78,6 +89,17 @@ pub async fn run(yes: bool) -> Result<ExitCode, Failure> {
     } else {
         ExitCode::FAILURE
     })
+}
+
+/// Windows paths: case and the separator's direction do not matter.
+fn same_folder(a: &Path, b: &Path) -> bool {
+    let plain = |path: &Path| {
+        path.to_string_lossy()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_lowercase()
+    };
+    plain(a) == plain(b)
 }
 
 /// True only for an answer that starts with y; no answer is no.
@@ -209,6 +231,15 @@ fn windows_path(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn same_folder_ignores_case_separators_and_a_last_backslash() {
+        assert!(same_folder(Path::new(r"C:\Okhre"), Path::new(r"c:/okhre/")));
+        assert!(!same_folder(
+            Path::new(r"C:\Okhre"),
+            Path::new(r"C:\Okhre test")
+        ));
+    }
 
     fn found() -> Found {
         Found {
