@@ -37,22 +37,27 @@ none imports the runtime. `assets/logo.svg` is the logo. `assets/okhre.ico` hold
 from 16 to 256 px: `icon-16.svg` to `icon-32.svg` for the small sizes, `icon.svg` for the
 others.
 
-## Tests run by hand
+## Ignored tests
 
-Tests marked `#[ignore]` are run by hand. The pipe tests need a running agent that serves
-the fixture folder (`tests/fixtures/www`) as the project `spike`:
+Tests marked `#[ignore]` start programs or need an agent, so `cargo test` leaves them
+out. CI runs the ones that need neither a running agent nor a download:
+
+```powershell
+cargo test -p okhre-platform --lib -- --ignored
+cargo build -p okhre-agent --example fake_mailpit
+cargo test -p okhre-agent --test services -- --ignored
+```
+
+The services test starts its own agent on a temporary root with a fake Mailpit, so no
+other agent may be running.
+
+The pipe and measurement tests are run by hand. They need a running agent, with nginx and
+PHP installed, that serves the fixture folder (`tests/fixtures/www`) as the project
+`spike`:
 
 ```powershell
 $env:OKHRE_ROOT = 'D:\okhre-dev'
 cargo test -p okhre-agent --test pipe -- --ignored --test-threads 1
-```
-
-The services test starts its own agent on a temporary root with a fake Mailpit, so no
-other agent may be running:
-
-```powershell
-cargo build -p okhre-agent --example fake_mailpit
-cargo test -p okhre-agent --test services -- --ignored
 ```
 
 A debug build reads `OKHRE_TEST_NAME` (letters, digits and dashes): its agent, `okhre` and
