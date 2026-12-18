@@ -6,6 +6,7 @@
 mod backend;
 mod databases;
 mod form;
+mod icon;
 mod notices;
 mod schedules;
 mod settings;
@@ -159,32 +160,9 @@ fn connect_tray(tray: &ui::OchreTray, window: &AppWindow) {
     });
 }
 
-/// The window's logo, an ochre rounded square, drawn for the tray. The
-/// brighter ochre reads on both a dark and a light taskbar.
+/// The app icon at the notification area's size, from the programs' .ico.
 fn tray_icon() -> slint::Image {
-    const SIZE: u32 = 32;
-    const HALF: f32 = 14.0;
-    const RADIUS: f32 = 8.0;
-    let mut buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(SIZE, SIZE);
-    let centre = SIZE as f32 / 2.0;
-    for (index, pixel) in buffer.make_mut_slice().iter_mut().enumerate() {
-        let index = index as u32;
-        let x = (index % SIZE) as f32 + 0.5 - centre;
-        let y = (index / SIZE) as f32 + 0.5 - centre;
-        // Signed distance to the square's edge, negative inside.
-        let qx = x.abs() - (HALF - RADIUS);
-        let qy = y.abs() - (HALF - RADIUS);
-        let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
-        let distance = outside + qx.max(qy).min(0.0) - RADIUS;
-        let coverage = (0.5 - distance).clamp(0.0, 1.0);
-        *pixel = slint::Rgba8Pixel {
-            r: 0xf2,
-            g: 0x8c,
-            b: 0x28,
-            a: (coverage * 255.0).round() as u8,
-        };
-    }
-    slint::Image::from_rgba8(buffer)
+    icon::frame(ochre_platform::system::small_icon_size()).unwrap_or_default()
 }
 
 /// Whether the `Run` key starts Ochre; off when it cannot be read.

@@ -210,7 +210,7 @@ export global Theme {
     out property <brush> primary-hover: glass ? (dark ? @linear-gradient(180deg, #ee7414a6 0%, #ee74148c 100%) : @linear-gradient(180deg, #f6a75af2 0%, #f28c28cc 100%)) : accent.brighter(8%);
     out property <brush> primary-pressed: glass ? (dark ? @linear-gradient(180deg, #e86f0f73 0%, #e86f0f66 100%) : @linear-gradient(180deg, #f28c28b3 0%, #e07a18b3 100%)) : accent.darker(15%);
     out property <color> on-primary: look.on-primary;
-    // The primary button's and the logo's top edge.
+    // The primary button's top edge.
     out property <color> primary-highlight: flat || crisp ? transparent : glass ? (dark ? #ffe2c499 : #ffffffb3) : #ffffff4d;
     out property <color> primary-edge: look.primary-edge;
     out property <color> primary-shadow: flat || crisp ? transparent : glass ? (dark ? #00000040 : #b4581240) : #0000004d;
@@ -223,9 +223,10 @@ export global Theme {
     out property <color> muted: dark ? #b8aa9c : #66554a;
     // Light mode needs the dark ochre: #F28C28 is 2.45:1 on white.
     out property <color> accent: dark ? #f28c28 : #a34e0a;
-    // Ochre's own colour, for marks only, never text: the logo and the open
-    // page's icon.
+    // Ochre's own colour, for marks only, never text: the open page's icon.
     out property <color> brand: #f28c28;
+    // The mark beside the name: the dark ochre on light, the bright on dark.
+    out property <color> logo: dark ? #f28c28 : #a34e0a;
     out property <color> on-accent: dark ? #1c1410 : #ffffff;
     // Text to read, not edit: logs, commands, connection details.
     out property <color> inset: glass ? (dark ? #00000047 : #3c230f0d) : dark ? #161210 : #efe9e3;

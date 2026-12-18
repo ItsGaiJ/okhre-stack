@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Where Windows keeps its own files, how much room a drive has, and the
-//! local time.
+//! Where Windows keeps its own files, how much room a drive has, the local
+//! time, and the size of the notification area's icons.
 
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -14,9 +14,21 @@ use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificL
 use windows::Win32::UI::Shell::{
     FOLDERID_System, FOLDERID_Windows, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
 };
+use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
 use windows::core::{GUID, PCWSTR};
 
 use crate::PlatformError;
+
+/// The side of a small icon, as the notification area draws it, in pixels
+/// at the system's scale: 16 at 100 %, 24 at 150 %.
+pub fn small_icon_size() -> u32 {
+    // SAFETY: GetSystemMetrics only reads a system value.
+    let side = unsafe { GetSystemMetrics(SM_CXSMICON) };
+    u32::try_from(side)
+        .ok()
+        .filter(|side| *side > 0)
+        .unwrap_or(16)
+}
 
 /// `C:\Windows\System32`, asked of Windows rather than read from an
 /// environment variable another program could have set.
