@@ -315,6 +315,7 @@ export component AppWindow inherits Window {
     callback write-shared(string, bool);
     callback open-url(string);
     callback open-folder(string);
+    callback open-terminal(string);
     callback site-enabled(string, bool);
     callback edit-site(string);
     callback eject(string, bool);
@@ -858,6 +859,9 @@ export component AppWindow inherits Window {
                 open-folder(path) => {
                     root.open-folder(path);
                 }
+                open-terminal(path) => {
+                    root.open-terminal(path);
+                }
                 eject(id, on) => {
                     root.eject(id, on);
                 }
@@ -895,6 +899,9 @@ export component AppWindow inherits Window {
                 }
                 toggle(site) => {
                     root.toggle-commands(site);
+                }
+                open-terminal(path) => {
+                    root.open-terminal(path);
                 }
                 ask(question) => {
                     root.ask = question;

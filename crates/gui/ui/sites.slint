@@ -15,6 +15,7 @@ component SiteRow inherits VerticalLayout {
     callback enabled(string, bool);
     callback edit(string);
     callback open-folder(string);
+    callback open-terminal(string);
     callback eject(string, bool);
     callback remove(Site);
     callback add-process(Site);
@@ -169,6 +170,13 @@ component SiteRow inherits VerticalLayout {
                     text: @tr("Open folder");
                     clicked => {
                         root.open-folder(root.site.path);
+                        menu.close();
+                    }
+                }
+                if root.site.state != SiteState.invalid: MenuItem {
+                    text: @tr("Open a terminal");
+                    clicked => {
+                        root.open-terminal(root.site.path);
                         menu.close();
                     }
                 }
@@ -602,6 +610,7 @@ export component Sites inherits VerticalLayout {
     callback enabled(string, bool);
     callback edit(string);
     callback open-folder(string);
+    callback open-terminal(string);
     callback eject(string, bool);
     callback ask(Ask);
     callback panel(Panel);
@@ -699,6 +708,9 @@ export component Sites inherits VerticalLayout {
                 }
                 open-folder(path) => {
                     root.open-folder(path);
+                }
+                open-terminal(path) => {
+                    root.open-terminal(path);
                 }
                 eject(id, on) => {
                     root.eject(id, on);

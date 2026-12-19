@@ -279,6 +279,7 @@ component SiteCommands inherits RowCard {
     callback ask(Ask);
     callback toggle(string);
     callback run-schedule(int);
+    callback open-terminal(string);
 
     hover: header.has-hover;
     accessible-role: list-item;
@@ -345,6 +346,17 @@ component SiteCommands inherits RowCard {
                     color: Theme.text-2;
                     font-size: Theme.font-small;
                     horizontal-stretch: 1;
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        icon: Icons.commands;
+                        label: @tr("Open a terminal in {}", root.site.name);
+                        clicked => {
+                            root.open-terminal(root.site.path);
+                        }
+                    }
                 }
 
                 VerticalLayout {
@@ -468,6 +480,7 @@ export component Commands inherits VerticalLayout {
     callback ask(Ask);
     callback toggle(string);
     callback run-schedule(string, int);
+    callback open-terminal(string);
 
     // Widest name and state across every site, folded ones too, so the
     // columns do not move when a site folds.
@@ -647,6 +660,9 @@ export component Commands inherits VerticalLayout {
                         }
                         run-schedule(index) => {
                             root.run-schedule(site.id, index);
+                        }
+                        open-terminal(path) => {
+                            root.open-terminal(path);
                         }
                     }
                 }

@@ -2,27 +2,30 @@
 
 //! Starting a process that must outlive the command that launched it.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
+use std::os::windows::ffi::OsStrExt;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_CANCELLED, ERROR_INVALID_PARAMETER, HANDLE, HANDLE_FLAG_INHERIT,
-    HANDLE_FLAGS, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_CANCELLED, ERROR_INVALID_PARAMETER, HANDLE,
+    HANDLE_FLAG_INHERIT, HANDLE_FLAGS, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows::Win32::System::Console::{
     GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
 };
 use windows::Win32::System::Threading::{
-    CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS,
-    GetExitCodeProcess, INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_CONSOLE, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW,
+    CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DETACHED_PROCESS, GetExitCodeProcess, INFINITE,
+    OpenProcess, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, PROCESS_SYNCHRONIZE, STARTUPINFOW,
+    WaitForSingleObject,
 };
 use windows::Win32::UI::Shell::{
     SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
 };
-use windows::core::{HSTRING, PCWSTR, w};
+use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
 use crate::PlatformError;
 
@@ -127,6 +130,81 @@ pub fn spawn_detached(exe: &Path, args: &[OsString]) -> std::io::Result<Child> {
     }
 }
 
+/// Opens Windows PowerShell in a console window of its own, in `dir`, with
+/// `path` as its `Path` and the rest of this process's environment. It is the
+/// user's window: none of our handles is passed on, so it gets its console's
+/// own even when ours point elsewhere, and it leaves our job when the job
+/// allows it, so it stays open after we exit.
+pub fn open_terminal(dir: &Path, path: &OsStr) -> Result<(), PlatformError> {
+    let exe = crate::system::system_dir()?.join(r"WindowsPowerShell\v1.0\powershell.exe");
+    let line = format!("{} -NoLogo", quote_arg(&exe.to_string_lossy()));
+    let environment = environment_with_path(path);
+    let exe = HSTRING::from(exe.as_os_str());
+    let dir = HSTRING::from(dir.as_os_str());
+    let startup = STARTUPINFOW {
+        cb: std::mem::size_of::<STARTUPINFOW>() as u32,
+        ..Default::default()
+    };
+    let create = |flags: PROCESS_CREATION_FLAGS| {
+        // CreateProcessW may write to the command line, so each try gets its own.
+        let mut line: Vec<u16> = line.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut info = PROCESS_INFORMATION::default();
+        // SAFETY: every string is NUL-terminated and outlives the call; the
+        // environment block is UTF-16 as CREATE_UNICODE_ENVIRONMENT says, ended
+        // by two NULs; `startup` and `info` are valid for the call.
+        unsafe {
+            CreateProcessW(
+                &exe,
+                Some(PWSTR(line.as_mut_ptr())),
+                None,
+                None,
+                false,
+                flags,
+                Some(environment.as_ptr().cast()),
+                &dir,
+                &startup,
+                &mut info,
+            )
+        }
+        .map(|()| info)
+    };
+    let flags = CREATE_NEW_CONSOLE | CREATE_UNICODE_ENVIRONMENT;
+    let info = match create(flags | CREATE_BREAKAWAY_FROM_JOB) {
+        Err(err) if err.code() == ERROR_ACCESS_DENIED.to_hresult() => create(flags),
+        other => other,
+    }
+    .map_err(|err| PlatformError::Os {
+        call: "CreateProcessW",
+        source: err.into(),
+    })?;
+    // SAFETY: both handles were returned by CreateProcessW and are closed once.
+    unsafe {
+        let _ = CloseHandle(info.hThread);
+        let _ = CloseHandle(info.hProcess);
+    }
+    Ok(())
+}
+
+/// This process's environment with `Path` replaced, as CreateProcessW wants
+/// it: `name=value` strings sorted by name, case ignored, each ended by a NUL,
+/// then one more NUL.
+fn environment_with_path(path: &OsStr) -> Vec<u16> {
+    let mut vars: Vec<(OsString, OsString)> = std::env::vars_os()
+        .filter(|(name, _)| !name.eq_ignore_ascii_case("Path"))
+        .collect();
+    vars.push(("Path".into(), path.to_owned()));
+    vars.sort_by_cached_key(|(name, _)| name.to_string_lossy().to_uppercase());
+    let mut block = Vec::new();
+    for (name, value) in &vars {
+        block.extend(name.encode_wide());
+        block.push(u16::from(b'='));
+        block.extend(value.encode_wide());
+        block.push(0);
+    }
+    block.push(0);
+    block
+}
+
 /// A process to wait for. Held open from before it is asked to exit, so its
 /// ID cannot be reused by another process meanwhile.
 pub struct ProcessWatch(HANDLE);
@@ -209,7 +287,8 @@ fn keep_std_handles_private() {
 
 #[cfg(test)]
 mod tests {
-    use super::quote_arg;
+    use super::{environment_with_path, quote_arg};
+    use std::ffi::OsStr;
 
     #[test]
     fn arguments_are_quoted_for_the_c_runtime() {
@@ -219,5 +298,28 @@ mod tests {
         assert_eq!(quote_arg(r"D:\my root\"), r#""D:\my root\\""#);
         assert_eq!(quote_arg(r#"a"b c"#), r#""a\"b c""#);
         assert_eq!(quote_arg(""), r#""""#);
+    }
+
+    #[test]
+    fn the_environment_block_has_one_path_sorted_and_ends_with_two_nuls() {
+        let block = environment_with_path(OsStr::new(r"C:\Okhre\bin\shim;C:\Windows"));
+        assert_eq!(block[block.len() - 2..], [0, 0]);
+        let text = String::from_utf16_lossy(&block[..block.len() - 2]);
+        let entries: Vec<&str> = text.split('\0').collect();
+        let paths: Vec<&&str> = entries
+            .iter()
+            .filter(|entry| entry.to_uppercase().starts_with("PATH="))
+            .collect();
+        assert_eq!(paths, [&r"Path=C:\Okhre\bin\shim;C:\Windows"]);
+        // A name may start with `=` (`=C:`, a drive's folder), so look after it.
+        let names: Vec<String> = entries
+            .iter()
+            .map(|entry| {
+                entry[..entry[1..].find('=').map_or(entry.len(), |at| at + 1)].to_uppercase()
+            })
+            .collect();
+        let mut sorted = names.clone();
+        sorted.sort();
+        assert_eq!(names, sorted);
     }
 }

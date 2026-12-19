@@ -1456,3 +1456,9 @@ msgstr "Certains éléments restent : okhre uninstall les reprendra plus tard."
 
 msgid "Okhre is removed from Windows."
 msgstr "Okhre est retiré de Windows."
+
+msgid "Open a terminal"
+msgstr "Ouvrir un terminal"
+
+msgid "Open a terminal in {}"
+msgstr "Ouvrir un terminal dans {}"

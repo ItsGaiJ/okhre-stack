@@ -647,6 +647,31 @@ fn connect_sites(window: &AppWindow, commands: &UnboundedSender<UiCommand>) {
         }
     });
 
+    let weak = window.as_weak();
+    window.on_open_terminal(move |path| {
+        let folder = path.replace('/', "\\");
+        let Some(window) = weak.upgrade() else {
+            return;
+        };
+        if !std::path::Path::new(&folder).is_dir() {
+            return;
+        }
+        let terminals = window.get_terminals();
+        let shim =
+            (terminals.ready && !terminals.folder.is_empty()).then(|| terminals.folder.to_string());
+        let env_path = terminal_path(shim.as_deref());
+        if let Err(err) = okhre_platform::launch::open_terminal(
+            std::path::Path::new(&folder),
+            std::ffi::OsStr::new(&env_path),
+        ) {
+            window.set_notice(view::ui_notice(view::NoticeView::new(
+                "open_failed",
+                &folder,
+                &err.to_string(),
+            )));
+        }
+    });
+
     let to_backend = sender(commands);
     window.on_site_enabled(move |id, on| to_backend(UiCommand::SetSiteEnabled(id.into(), on)));
     let to_backend = sender(commands);
@@ -868,6 +893,35 @@ fn connect_services(window: &AppWindow, commands: &UnboundedSender<UiCommand>) {
             name: name.into(),
         });
     });
+}
+
+/// A terminal's `Path`: Okhre's `php` and `composer` first when they are
+/// there, then the machine's and the user's as Windows gives them to a new
+/// program, so what was installed since this window started is found; this
+/// window's own when neither can be read.
+fn terminal_path(shim: Option<&str>) -> String {
+    let expand = |value: okhre_platform::env::PathValue| {
+        if value.expand {
+            okhre_core::shim::expand_vars(&value.text, |name| std::env::var(name).ok())
+        } else {
+            value.text
+        }
+    };
+    let fresh: Vec<String> = okhre_platform::env::machine_path()
+        .map(expand)
+        .into_iter()
+        .chain(okhre_platform::env::user_path().ok().flatten().map(expand))
+        .filter(|part| !part.is_empty())
+        .collect();
+    let rest = if fresh.is_empty() {
+        std::env::var("Path").unwrap_or_default()
+    } else {
+        fresh.join(";")
+    };
+    match shim {
+        Some(shim) => format!("{shim};{rest}"),
+        None => rest,
+    }
 }
 
 /// Opens a web address in the default browser, or a folder in Explorer.
