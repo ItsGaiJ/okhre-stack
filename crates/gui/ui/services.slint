@@ -6,10 +6,12 @@ import { Group, Member, Conn, LogRow, Tone, Idle, SvcState } from "types.slint";
 import { BaselineText, AgentBanner, Button, Dot, GroupHeading, Icon, IconButton, Icons, ListRow, MemberDots, MenuFrame, MenuItem, Message, PageHeader, RowCard, Scroller, Segmented, Surface, Switch } from "controls.slint";
 import { LogView } from "logs.slint";
 
-// Restart (while on or switched on), the log, a menu for MySQL, Redis, Mailpit and
-// RustFS, and the on/off switch, kept at the right edge. With run-switch (those
-// four, and a PHP version no site uses) the switch is the remembered run
-// setting (run_on, run_off); otherwise it starts and stops the service.
+// Restart (while on or switched on), the log, the on/off switch and, last as on
+// the other pages, a menu for MySQL, Redis, Mailpit and RustFS, kept at the right
+// edge. Rows without a menu keep its room, so every row's controls line up. With
+// run-switch (those four, and a PHP version no site uses) the switch is the
+// remembered run setting (run_on, run_off); otherwise it starts and stops the
+// service.
 component Actions inherits HorizontalLayout {
     in property <bool> on;
     in property <string> label;
@@ -42,6 +44,21 @@ component Actions inherits HorizontalLayout {
             label: @tr("Open log");
             clicked => {
                 root.logs();
+            }
+        }
+    }
+
+    VerticalLayout {
+        alignment: center;
+        Switch {
+            checked: root.run-switch ? root.run : root.on;
+            label: root.label;
+            toggled => {
+                if root.run-switch {
+                    root.act(root.run ? "run_off" : "run_on");
+                } else {
+                    root.act(root.on ? "stop" : "start");
+                }
             }
         }
     }
@@ -86,19 +103,8 @@ component Actions inherits HorizontalLayout {
         }
     }
 
-    VerticalLayout {
-        alignment: center;
-        Switch {
-            checked: root.run-switch ? root.run : root.on;
-            label: root.label;
-            toggled => {
-                if root.run-switch {
-                    root.act(root.run ? "run_off" : "run_on");
-                } else {
-                    root.act(root.on ? "stop" : "start");
-                }
-            }
-        }
+    if !root.tool-service: Rectangle {
+        width: Theme.control-height;
     }
 }
 
@@ -397,14 +403,21 @@ component IdleRow inherits RowCard {
                     vertical-alignment: center;
                 }
 
-                VerticalLayout {
-                    alignment: center;
-                    Switch {
-                        checked: false;
-                        label: root.idle.title;
-                        toggled => {
-                            root.run(root.idle.slot);
+                // The switch where the other rows have theirs, then the menu's room.
+                HorizontalLayout {
+                    spacing: Theme.control-gap;
+                    VerticalLayout {
+                        alignment: center;
+                        Switch {
+                            checked: false;
+                            label: root.idle.title;
+                            toggled => {
+                                root.run(root.idle.slot);
+                            }
                         }
+                    }
+                    Rectangle {
+                        width: Theme.control-height;
                     }
                 }
             }
@@ -454,12 +467,16 @@ component IdleCard inherits RowCard {
 
         HorizontalLayout {
             alignment: end;
+            spacing: Theme.control-gap;
             Switch {
                 checked: false;
                 label: root.idle.title;
                 toggled => {
                     root.run(root.idle.slot);
                 }
+            }
+            Rectangle {
+                width: Theme.control-height;
             }
         }
     }
