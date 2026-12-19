@@ -289,14 +289,19 @@ fn allowed_php(window: &AppWindow) -> Vec<String> {
         .collect()
 }
 
-fn read_settings(window: &AppWindow) -> Settings {
-    use crate::settings::{Appearance, Density, Navigation, ServicesView, Style};
-    let theme = window.global::<ui::Theme>();
-    let language = usize::try_from(window.get_language())
+/// The code of the language the window shows, such as `fr`.
+fn language_code(window: &AppWindow) -> &'static str {
+    usize::try_from(window.get_language())
         .ok()
         .and_then(|index| LANGUAGES.get(index))
         .copied()
-        .unwrap_or(LANGUAGES[0]);
+        .unwrap_or(LANGUAGES[0])
+}
+
+fn read_settings(window: &AppWindow) -> Settings {
+    use crate::settings::{Appearance, Density, Navigation, ServicesView, Style};
+    let theme = window.global::<ui::Theme>();
+    let language = language_code(window);
     Settings {
         language: language.to_owned(),
         appearance: match theme.get_appearance() {
@@ -847,9 +852,12 @@ fn connect_versions(window: &AppWindow, commands: &UnboundedSender<UiCommand>) {
     let to_backend = sender(commands);
     window.on_check_app_update(move || to_backend(UiCommand::CheckAppUpdate));
     let weak = window.as_weak();
-    window
-        .global::<ui::Help>()
-        .on_open(move |page| open_in_shell(&weak, &guide_url(&page)));
+    window.global::<ui::Help>().on_open(move |page| {
+        let language = weak
+            .upgrade()
+            .map_or(LANGUAGES[0], |window| language_code(&window));
+        open_in_shell(&weak, &guide_url(&page, language));
+    });
     let to_backend = sender(commands);
     window.on_set_php_default(move |slot| to_backend(UiCommand::SetPhpDefault(slot.into())));
     let to_backend = sender(commands);
@@ -946,9 +954,20 @@ fn terminal_path(shim: Option<&str>) -> String {
 }
 
 /// A page of the guide on the repository, such as `sites.md` or
-/// `window.md#settings`.
-fn guide_url(page: &str) -> String {
-    format!("{}/blob/main/guide/{page}", env!("CARGO_PKG_REPOSITORY"))
+/// `window.md#settings`, in the window's language.
+fn guide_url(page: &str, language: &str) -> String {
+    let guide = concat!(env!("CARGO_PKG_REPOSITORY"), "/blob/main/guide");
+    if language != "fr" {
+        return format!("{guide}/{page}");
+    }
+    let (file, anchor) = page.split_once('#').unwrap_or((page, ""));
+    // The French headings, so their anchors, differ from the English ones.
+    let anchor = match anchor {
+        "pages" => "#les-pages",
+        "settings" => "#les-r%C3%A9glages",
+        _ => "",
+    };
+    format!("{guide}/fr/{file}{anchor}")
 }
 
 /// Opens a web address in the default browser, or a folder in Explorer.
@@ -970,5 +989,33 @@ fn open_in_shell(window: &slint::Weak<AppWindow>, target: &str) {
             target,
             &err,
         )));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_french_window_opens_the_french_guide() {
+        let guide = concat!(env!("CARGO_PKG_REPOSITORY"), "/blob/main/guide");
+        assert_eq!(guide_url("sites.md", "en"), format!("{guide}/sites.md"));
+        assert_eq!(
+            guide_url("window.md#settings", "en"),
+            format!("{guide}/window.md#settings")
+        );
+        assert_eq!(guide_url("sites.md", "fr"), format!("{guide}/fr/sites.md"));
+        assert_eq!(
+            guide_url("window.md#pages", "fr"),
+            format!("{guide}/fr/window.md#les-pages")
+        );
+        assert_eq!(
+            guide_url("window.md#settings", "fr"),
+            format!("{guide}/fr/window.md#les-r%C3%A9glages")
+        );
+        assert_eq!(
+            guide_url("window.md#styles", "fr"),
+            format!("{guide}/fr/window.md")
+        );
     }
 }
