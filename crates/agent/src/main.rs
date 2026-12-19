@@ -22,6 +22,8 @@ mod service;
 mod setup;
 mod shim;
 mod signature;
+#[cfg(test)]
+mod sources;
 mod state;
 mod supervisor;
 mod tls;

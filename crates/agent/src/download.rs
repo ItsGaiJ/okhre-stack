@@ -119,6 +119,20 @@ impl Http {
     }
 
     async fn get(&self, url: &str) -> Result<reqwest::Response, DownloadError> {
+        self.send(url, None).await
+    }
+
+    /// The file at `url` answers; only its first byte is asked for.
+    #[cfg(test)]
+    pub async fn answers(&self, url: &str) -> Result<(), DownloadError> {
+        self.send(url, Some("bytes=0-0")).await.map(drop)
+    }
+
+    async fn send(
+        &self,
+        url: &str,
+        range: Option<&'static str>,
+    ) -> Result<reqwest::Response, DownloadError> {
         let parsed = reqwest::Url::parse(url).map_err(|_| DownloadError::HostNotAllowed {
             url: url.to_owned(),
         })?;
@@ -127,12 +141,11 @@ impl Http {
                 url: url.to_owned(),
             });
         }
-        let response = self
-            .client
-            .get(parsed)
-            .send()
-            .await
-            .map_err(|err| network(url, &err))?;
+        let mut request = self.client.get(parsed);
+        if let Some(range) = range {
+            request = request.header(reqwest::header::RANGE, range);
+        }
+        let response = request.send().await.map_err(|err| network(url, &err))?;
         let status = response.status();
         if !status.is_success() {
             return Err(DownloadError::Status {

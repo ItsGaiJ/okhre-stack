@@ -106,7 +106,7 @@ pub(crate) fn wire_tool(tool: Tool) -> proto::Tool {
     }
 }
 
-fn provider(tool: Tool) -> &'static dyn Provider {
+pub(crate) fn provider(tool: Tool) -> &'static dyn Provider {
     match tool {
         Tool::Php => &PhpProvider,
         Tool::Nginx => &NginxProvider,
