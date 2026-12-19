@@ -6,6 +6,12 @@
   Okhre Stack
 </h1>
 
+[![Latest release](https://img.shields.io/github/v/release/ItsGaiJ/okhre-stack?sort=semver&label=release)](https://github.com/ItsGaiJ/okhre-stack/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/ItsGaiJ/okhre-stack/total)](https://github.com/ItsGaiJ/okhre-stack/releases)
+[![CI](https://github.com/ItsGaiJ/okhre-stack/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ItsGaiJ/okhre-stack/actions/workflows/ci.yml)
+[![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-blue)](LICENSE)
+[![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-blue)](#requirements)
+
 A native local development environment for PHP on Windows. Okhre Stack runs nginx, PHP,
 MySQL, Redis, Mailpit and RustFS for your projects, all from one folder.
 
