@@ -275,7 +275,7 @@ export component Settings inherits VerticalLayout {
 
             SettingCard {
                 title: (root.build == "" ? @tr("Okhre Stack {}", root.app-version) : @tr("Okhre Stack {} (build {})", root.app-version, root.build))
-                    + "  ·  " + (root.connection == Conn.connected ? @tr("agent {}", root.agent-version) : @tr("agent not running"));
+                    + (root.connection == Conn.connected && root.agent-version != root.app-version ? "  ·  " + @tr("agent {}", root.agent-version) : "");
                 note: !root.app-update.checked ? "" : root.app-update.latest == "" ? @tr("No release is published yet.") : root.app-update.newer ? @tr("Okhre Stack {} is available.", root.app-update.latest) : @tr("You have the newest version.");
                 note-color: root.app-update.newer ? Theme.text : Theme.muted;
                 HorizontalLayout {

@@ -107,7 +107,8 @@ fn main() -> anyhow::Result<()> {
         }
     }
     window.set_app_version(VERSION.into());
-    window.set_build(BUILD.into());
+    // A release is built from its tag, so its version already names the code.
+    window.set_build(if cfg!(debug_assertions) { BUILD } else { "" }.into());
     let settings_path = settings::path();
     let saved = settings_path
         .as_deref()

@@ -251,7 +251,7 @@ export component AppWindow inherits Window {
     in property <Conn> connection: Conn.connecting;
     in property <string> agent-version;
     in property <string> app-version;
-    // Short commit id of the build; empty when built outside git.
+    // Short commit id of a debug build; empty in a release build or outside git.
     in property <string> build;
     in property <string> log-target;
     in property <string> log-filter;

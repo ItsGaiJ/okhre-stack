@@ -287,9 +287,6 @@ msgstr "Okhre Stack {} (build {})"
 msgid "agent {}"
 msgstr "agent {}"
 
-msgid "agent not running"
-msgstr "agent arrêté"
-
 msgid "© 2026 ItsGaiJ · GPL-3.0-or-later"
 msgstr "© 2026 ItsGaiJ · GPL-3.0-or-later"
 
