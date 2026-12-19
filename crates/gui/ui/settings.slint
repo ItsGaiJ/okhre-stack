@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { Theme, Appearance, Density, Style } from "theme.slint";
-import { Button, GroupHeading, PageHeader, Scroller, Segmented, SegmentBar, SegmentItem, SettingCard, Switch } from "controls.slint";
+import { Button, GroupHeading, Help, PageHeader, Scroller, Segmented, SegmentBar, SegmentItem, SettingCard, Switch } from "controls.slint";
 import { AppUpdate, Ask, Conn, Terminals } from "types.slint";
 import { Texts } from "texts.slint";
 
@@ -33,6 +33,8 @@ export component Settings inherits VerticalLayout {
 
     PageHeader {
         title: @tr("Settings");
+        help: "window.md#settings";
+        help-text: @tr("The window's language and look, Okhre's PHP in your terminals, and advanced options.");
     }
 
     Scroller {
@@ -276,7 +278,7 @@ export component Settings inherits VerticalLayout {
                     + "  ·  " + (root.connection == Conn.connected ? @tr("agent {}", root.agent-version) : @tr("agent not running"));
                 note: !root.app-update.checked ? "" : root.app-update.latest == "" ? @tr("No release is published yet.") : root.app-update.newer ? @tr("Okhre Stack {} is available.", root.app-update.latest) : @tr("You have the newest version.");
                 note-color: root.app-update.newer ? Theme.text : Theme.muted;
-                if root.connection == Conn.connected: HorizontalLayout {
+                HorizontalLayout {
                     spacing: Theme.control-gap;
                     if root.app-update.newer: Button {
                         text: @tr("What's new");
@@ -285,11 +287,17 @@ export component Settings inherits VerticalLayout {
                             root.open-url(root.app-update.url);
                         }
                     }
-                    Button {
+                    if root.connection == Conn.connected: Button {
                         text: root.app-update.busy ? @tr("Checking for updates…") : @tr("Check for updates");
                         enabled: !root.app-update.busy;
                         clicked => {
                             root.check-app-update();
+                        }
+                    }
+                    Button {
+                        text: @tr("Guide");
+                        clicked => {
+                            Help.open("README.md");
                         }
                     }
                 }

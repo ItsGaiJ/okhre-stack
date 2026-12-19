@@ -831,6 +831,10 @@ fn connect_versions(window: &AppWindow, commands: &UnboundedSender<UiCommand>) {
     window.on_set_shim(move |on| to_backend(UiCommand::SetShim(on)));
     let to_backend = sender(commands);
     window.on_check_app_update(move || to_backend(UiCommand::CheckAppUpdate));
+    let weak = window.as_weak();
+    window
+        .global::<ui::Help>()
+        .on_open(move |page| open_in_shell(&weak, &guide_url(&page)));
     let to_backend = sender(commands);
     window.on_set_php_default(move |slot| to_backend(UiCommand::SetPhpDefault(slot.into())));
     let to_backend = sender(commands);
@@ -924,6 +928,12 @@ fn terminal_path(shim: Option<&str>) -> String {
         Some(shim) => format!("{shim};{rest}"),
         None => rest,
     }
+}
+
+/// A page of the guide on the repository, such as `sites.md` or
+/// `window.md#settings`.
+fn guide_url(page: &str) -> String {
+    format!("{}/blob/main/guide/{page}", env!("CARGO_PKG_REPOSITORY"))
 }
 
 /// Opens a web address in the default browser, or a folder in Explorer.

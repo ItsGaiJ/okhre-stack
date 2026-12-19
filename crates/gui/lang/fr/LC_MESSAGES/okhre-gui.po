@@ -1477,3 +1477,33 @@ msgstr "Nouveautés"
 
 msgid "Check for updates"
 msgstr "Rechercher des mises à jour"
+
+msgid "Help for this page"
+msgstr "Aide sur cette page"
+
+msgid "Guide"
+msgstr "Guide"
+
+msgid "Read more in the guide"
+msgstr "En savoir plus dans le guide"
+
+msgid "What runs, which sites answer, and what needs your attention, at a glance."
+msgstr "Ce qui tourne, les sites qui répondent et ce qui demande votre attention, d'un coup d'œil."
+
+msgid "Your projects. Add a folder and Okhre serves it on its own localhost address and a .test domain, with the PHP version it needs."
+msgstr "Vos projets. Ajoutez un dossier : Okhre le sert à sa propre adresse localhost et sur un domaine .test, avec la version de PHP qu'il lui faut."
+
+msgid "Processes that run beside a site, such as a queue worker or npm run dev, and commands that run on a schedule."
+msgstr "Les processus qui tournent à côté d'un site, comme un worker de file d'attente ou npm run dev, et les commandes planifiées."
+
+msgid "nginx, PHP, MySQL, Redis, Mailpit and RustFS: switch them on and off, restart them, and find their connection details."
+msgstr "nginx, PHP, MySQL, Redis, Mailpit et RustFS : activez-les, désactivez-les, redémarrez-les et trouvez leurs infos de connexion."
+
+msgid "Follow what nginx, PHP and your sites' processes write, line by line."
+msgstr "Suivez ce qu'écrivent nginx, PHP et les processus de vos sites, ligne par ligne."
+
+msgid "Install, update and roll back the versions of PHP, Composer, nginx, MySQL, Redis, Mailpit and RustFS."
+msgstr "Installez, mettez à jour et revenez en arrière sur les versions de PHP, Composer, nginx, MySQL, Redis, Mailpit et RustFS."
+
+msgid "The window's language and look, Okhre's PHP in your terminals, and advanced options."
+msgstr "La langue et l'apparence de la fenêtre, le PHP d'Okhre dans vos terminaux, et les options avancées."

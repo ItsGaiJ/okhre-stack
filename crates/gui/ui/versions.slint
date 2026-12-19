@@ -356,6 +356,8 @@ export component Versions inherits VerticalLayout {
 
     PageHeader {
         title: root.offers-tool == "" ? @tr("Versions") : Texts.install-title(root.offers-tool);
+        help: "versions.md";
+        help-text: @tr("Install, update and roll back the versions of PHP, Composer, nginx, MySQL, Redis, Mailpit and RustFS.");
         back: root.offers-tool != "";
         go-back => {
             root.offers-tool = "";

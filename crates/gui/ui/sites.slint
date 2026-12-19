@@ -621,6 +621,8 @@ export component Sites inherits VerticalLayout {
 
     PageHeader {
         title: !root.form.open ? @tr("Sites") : root.form.editing ? @tr("Edit {}", root.form.name) : @tr("Add a site");
+        help: "sites.md";
+        help-text: @tr("Your projects. Add a folder and Okhre serves it on its own localhost address and a .test domain, with the PHP version it needs.");
         if !root.form.open && root.connection == Conn.connected: VerticalLayout {
             alignment: center;
             Button {

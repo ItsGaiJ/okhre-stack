@@ -30,6 +30,12 @@ export global Icons {
     out property <string> more: "M3.5 7.5h1v1h-1z M7.5 7.5h1v1h-1z M11.5 7.5h1v1h-1z";
     out property <string> copy: "M5.5 5.5h8v8h-8z M10.5 5.5v-3h-8v8h3";
     out property <string> open: "M9.5 2.5h4v4 M13.5 2.5l-6 6 M11.5 9.5v4h-9v-9h4";
+    out property <string> help: "M8 2.5a5.5 5.5 0 1 1 0 11a5.5 5.5 0 1 1 0-11 M6.25 6.5a1.75 1.75 0 1 1 2.6 1.55c-.55.3-.85.65-.85 1.2v.5 M7.5 11h1v1h-1z";
+}
+
+// The guide on GitHub: the Rust side opens one of its pages, such as "sites.md".
+export global Help {
+    callback open(string);
 }
 
 export component Icon inherits Path {
@@ -393,12 +399,38 @@ export component IconButton inherits Rectangle {
     }
 }
 
+export component MenuFrame inherits Rectangle {
+    border-radius: Theme.radius-control + 2px;
+    background: Theme.popup;
+    border-width: 1px;
+    border-color: Theme.popup-edge;
+    drop-shadow-blur: 8px;
+    drop-shadow-offset-y: 2px;
+    drop-shadow-color: Theme.menu-shadow;
+
+    EdgeLines {
+        top: Theme.popup-top;
+        bottom: transparent;
+        radius: root.border-radius;
+    }
+
+    VerticalLayout {
+        padding: 3px;
+        spacing: 1px;
+        @children
+    }
+}
+
 // Every page's title row, as tall on every page so the title does not move:
 // the title at the left (after Back on a page inside a page), the page's
 // buttons at the right.
 export component PageHeader inherits HorizontalLayout {
     in property <string> title;
     in property <bool> back;
+    // The page's topic in the guide ("" for none), and what the page is for,
+    // shown when ? is clicked.
+    in property <string> help;
+    in property <string> help-text;
     callback go-back();
 
     height: Theme.header-height;
@@ -424,6 +456,54 @@ export component PageHeader inherits HorizontalLayout {
     }
 
     @children
+
+    if root.help != "": Rectangle {
+        width: help-button.width;
+        help-button := IconButton {
+            y: (parent.height - self.height) / 2;
+            icon: Icons.help;
+            label: @tr("Help for this page");
+            clicked => {
+                help-card.show();
+            }
+        }
+
+        help-card := PopupWindow {
+            width: 280px;
+            x: help-button.x + help-button.width - self.width;
+            y: help-button.y + help-button.height + 4px;
+            MenuFrame {
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 8px;
+                    Text {
+                        text: root.title;
+                        color: Theme.text;
+                        font-size: Theme.font-body;
+                        font-weight: Theme.weight-strong;
+                    }
+
+                    Text {
+                        text: root.help-text;
+                        color: Theme.muted;
+                        font-size: Theme.font-small;
+                        wrap: word-wrap;
+                    }
+
+                    HorizontalLayout {
+                        alignment: end;
+                        Button {
+                            text: @tr("Read more in the guide");
+                            clicked => {
+                                help-card.close();
+                                Help.open(root.help);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 // One option of a segmented control; Segmented and the log pickers use it.
@@ -777,28 +857,6 @@ export component DropButton inherits Rectangle {
         clicked => {
             root.clicked();
         }
-    }
-}
-
-export component MenuFrame inherits Rectangle {
-    border-radius: Theme.radius-control + 2px;
-    background: Theme.popup;
-    border-width: 1px;
-    border-color: Theme.popup-edge;
-    drop-shadow-blur: 8px;
-    drop-shadow-offset-y: 2px;
-    drop-shadow-color: Theme.menu-shadow;
-
-    EdgeLines {
-        top: Theme.popup-top;
-        bottom: transparent;
-        radius: root.border-radius;
-    }
-
-    VerticalLayout {
-        padding: 3px;
-        spacing: 1px;
-        @children
     }
 }
 

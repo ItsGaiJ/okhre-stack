@@ -621,6 +621,8 @@ export component Services inherits VerticalLayout {
 
     PageHeader {
         title: @tr("Services");
+        help: "services.md";
+        help-text: @tr("nginx, PHP, MySQL, Redis, Mailpit and RustFS: switch them on and off, restart them, and find their connection details.");
 
         if root.connection == Conn.connected && root.any-on: VerticalLayout {
             alignment: center;

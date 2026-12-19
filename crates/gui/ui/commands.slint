@@ -498,6 +498,8 @@ export component Commands inherits VerticalLayout {
 
     PageHeader {
         title: @tr("Commands");
+        help: "processes-and-schedules.md";
+        help-text: @tr("Processes that run beside a site, such as a queue worker or npm run dev, and commands that run on a schedule.");
 
         if root.connection == Conn.connected && root.sites.length > 0: VerticalLayout {
             alignment: center;
