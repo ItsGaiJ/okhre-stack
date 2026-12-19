@@ -29,8 +29,9 @@ The **?** at the right of each page's title says in a sentence what the page is 
 *Read more in the guide* opens that page's topic of this guide in your browser.
 
 On the first start, once you have chosen a style, a short tour points at each page in turn
-with the same sentence, and ends by saying where to start. Enter or → goes on, ← goes back,
-and *Skip tour* or Esc ends it. Settings › *Show the tour again* shows it once more.
+with the same sentence, and ends by saying where to start; when the agent is not running,
+that last card first offers *Start agent*. Enter or → goes on, ← goes back, and *Skip tour*
+or Esc ends it. Settings › *Show the tour again* shows it once more.
 
 ## Styles
 
