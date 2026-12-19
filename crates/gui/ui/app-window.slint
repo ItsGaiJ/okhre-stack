@@ -399,6 +399,10 @@ export component AppWindow inherits Window {
     // 0 the welcome card, 1 to 7 the pages, 8 where to start.
     property <int> tour-step;
     property <bool> touring: root.style-chosen && (!root.tour-seen || root.tour-again);
+    // Where to start, while the agent is not running: it says to start it
+    // first, from the card, and points at nothing until the agent is up.
+    property <bool> tour-agent: root.tour-step == 8 && (root.connection == Conn.disconnected || root.connection == Conn.starting-agent);
+    property <bool> tour-aimed: root.tour-step > 0 && !root.tour-agent;
     // The step's entry, in the sidebar's order (6 is Settings), and where it
     // is in the sidebar; the top bar's twin says where its tabs are.
     property <int> tour-entry: root.tour-step == 8 ? (root.sites-ready ? 1 : 5) : root.tour-step - 1;
@@ -454,6 +458,13 @@ export component AppWindow inherits Window {
     }
     changed tour-seen => {
         root.settings-changed();
+    }
+    // Where to start changes its entry when the agent comes up or nginx and
+    // PHP arrive; the page follows it.
+    changed tour-entry => {
+        if root.touring && root.tour-step > 0 {
+            root.page = root.entry-page(root.tour-entry);
+        }
     }
 
     // An entry in the sidebar's order to its page's number.
@@ -1374,10 +1385,10 @@ export component AppWindow inherits Window {
         y: 0;
         width: root.width;
         height: root.height;
-        target-x: root.tour-step == 0 ? 0 : root.navigation == 0 ? root.side-entry-x : bar-twin.tab-xs[root.tour-entry];
-        target-y: root.tour-step == 0 ? 0 : root.navigation == 0 ? root.side-entry-y : bar-twin.tab-ys[root.tour-entry];
-        target-width: root.tour-step == 0 ? 0 : root.navigation == 0 ? root.side-entry-width : bar-twin.tab-widths[root.tour-entry];
-        target-height: root.tour-step == 0 ? 0 : root.navigation == 0 ? Theme.nav-height : bar-twin.tab-heights[root.tour-entry];
+        target-x: !root.tour-aimed ? 0 : root.navigation == 0 ? root.side-entry-x : bar-twin.tab-xs[root.tour-entry];
+        target-y: !root.tour-aimed ? 0 : root.navigation == 0 ? root.side-entry-y : bar-twin.tab-ys[root.tour-entry];
+        target-width: !root.tour-aimed ? 0 : root.navigation == 0 ? root.side-entry-width : bar-twin.tab-widths[root.tour-entry];
+        target-height: !root.tour-aimed ? 0 : root.navigation == 0 ? Theme.nav-height : bar-twin.tab-heights[root.tour-entry];
         below: root.navigation == 1;
         strip: root.navigation == 0 ? 32px : Theme.bar-height;
         maximized: root.maximized;
@@ -1385,13 +1396,20 @@ export component AppWindow inherits Window {
             : root.tour-step == 8 ? @tr("Where to start")
             : Texts.page-name(root.entry-page(root.tour-entry));
         text: root.tour-step == 0 ? @tr("A quick look at each page: under a minute.")
+            : root.tour-agent ? @tr("To begin, start the agent: it runs your sites and services in the background.")
             : root.tour-step == 8 ? (root.sites-ready ? @tr("To begin, add your project here.") : @tr("To begin, install nginx and a PHP version here, then add your project on Sites."))
             : Texts.page-about(root.entry-page(root.tour-entry));
         note: root.tour-step == 7 ? @tr("Show the tour again from here.") : "";
         step: root.tour-step;
         steps: 8;
+        action: !root.tour-agent ? "" : root.connection == Conn.starting-agent ? @tr("Starting the agent…") : @tr("Start agent");
+        action-enabled: !root.tour-agent || root.connection == Conn.disconnected;
         next => {
-            if root.tour-step == 8 {
+            if root.tour-agent {
+                if root.connection == Conn.disconnected {
+                    root.start-agent();
+                }
+            } else if root.tour-step == 8 {
                 root.tour-end();
             } else {
                 root.tour-go(root.tour-step + 1);

@@ -1549,3 +1549,6 @@ msgstr "Revoir la visite"
 
 msgid "Show"
 msgstr "Lancer"
+
+msgid "To begin, start the agent: it runs your sites and services in the background."
+msgstr "Pour commencer, lancez l'agent : il fait tourner vos sites et vos services en arrière-plan."
