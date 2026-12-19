@@ -1,0 +1,21 @@
+name: Feature request
+description: An idea for Okhre Stack.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What you are trying to do
+      description: The task or project, and what makes it hard with Okhre today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: How Okhre could help, if you have one in mind.
+  - type: textarea
+    id: now
+    attributes:
+      label: How you do it now
+      description: Any way around it you use today.

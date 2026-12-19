@@ -1,5 +1,52 @@
 # Contributing to Okhre Stack
 
+Thank you for helping. Bug reports, ideas, translations and code are all welcome.
+
+## Issues
+
+- **A bug:** open a [bug report](https://github.com/ItsGaiJ/okhre-stack/issues/new/choose).
+  The output of `okhre doctor` and the Okhre version help most.
+- **An idea:** open a feature request, saying what you are trying to do; the best way to
+  do it can come later.
+- **A security problem:** do not open an issue; see [SECURITY.md](SECURITY.md).
+
+## Pull requests
+
+- For anything larger than a small fix, open an issue first, so the change is agreed
+  before you spend time on it.
+- One change per pull request. CI must pass: the checks are listed under
+  [Building and checking](#building-and-checking).
+- A new dependency, or a change to the agent's messages, the root folder's layout or the
+  ports, is discussed in an issue first.
+- Commit messages are one line that names the change, with a prefix: `feat:`, `fix:`,
+  `docs:`, `refactor:`, `build:` or `ci:`.
+- Your contribution is published under the
+  [GNU General Public License, version 3 or later](LICENSE), like the rest of the project.
+
+## Rules the code keeps
+
+These keep Okhre contained and safe to run beside anything else on the PC:
+
+- No Windows services, and no admin rights, except `okhre-helper.exe` for the hosts file,
+  started elevated by `okhre` or the window (never the agent), only when the user asks.
+- The agent's children run inside a job object that ends them when the agent ends.
+- Services bind `127.0.0.1` only, and never use ports 49152 to 65535.
+- Okhre writes only inside its root folder, except the places listed in
+  [Removing Okhre](guide/removing.md). It never edits a project's `.env` or any other file
+  in a project folder, except `.okhre.toml` when the user creates it.
+- The app never asks users to remove or change other software. When something else is in
+  the way, it says so and offers a way limited to Okhre.
+- Downloads come only from the hosts in `crates/agent/src/download.rs`, over HTTPS, and
+  are checked (SHA-256, or a signature for MySQL and Composer) before anything is
+  unpacked. No zip entry is unpacked outside its folder.
+- The agent sends snake_case codes with parameters, never sentences; the window and
+  `okhre` turn them into text.
+- Every string in `crates/gui/ui` is wrapped in `@tr(…)`, with its French translation.
+- `unsafe` only in `crates/platform`, each block with a `// SAFETY:` comment.
+- `thiserror` in libraries, `anyhow` in programs, `tracing` for logs, and no `unwrap()`
+  outside tests.
+- Every source file starts with `// SPDX-License-Identifier: GPL-3.0-or-later`.
+
 ## Building and checking
 
 Okhre Stack is written in Rust. [rustup](https://rustup.rs) installs the toolchain named in

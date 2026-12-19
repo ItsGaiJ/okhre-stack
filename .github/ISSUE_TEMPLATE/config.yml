@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security problem
+    url: https://github.com/ItsGaiJ/okhre-stack/security/advisories/new
+    about: Report a vulnerability privately, not in a public issue.
+  - name: User guide
+    url: https://github.com/ItsGaiJ/okhre-stack/blob/main/guide/README.md
+    about: How to install Okhre, add sites, and fix common problems.

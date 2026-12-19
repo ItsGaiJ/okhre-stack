@@ -1,0 +1,50 @@
+name: Bug report
+description: Something in Okhre Stack does not work as it should.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. On Sites, choose Add site
+        2. Pick the folder D:\work\shop
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Okhre version
+      description: In Settings › About, or from `okhre --version`.
+      placeholder: "0.9.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: windows
+    attributes:
+      label: Windows
+      options:
+        - Windows 11
+        - Windows 10
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of okhre doctor
+      description: Run `okhre doctor` in Okhre's folder and paste what it prints. Remove anything you would rather not share.
+      render: text
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The lines of the Logs page around the problem, if any.
+      render: text
