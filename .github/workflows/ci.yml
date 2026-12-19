@@ -51,5 +51,8 @@ jobs:
         with:
           tool: cargo-deny
 
+      # The advisory database is cloned from GitHub, which sometimes times out.
       - name: Licences and advisories
-        run: cargo deny check
+        run: |
+          foreach ($try in 1..3) { cargo deny fetch; if ($LASTEXITCODE -eq 0) { break }; Start-Sleep 30 }
+          cargo deny --offline check
