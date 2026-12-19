@@ -62,9 +62,8 @@ component CommandRow inherits ListRow {
             color: Theme.muted;
             font-family: Theme.font-mono;
             font-size: Theme.font-small;
+            // The command gives way first, before the row scrolls sideways.
             horizontal-stretch: 1;
-            // A narrow window scrolls sideways before the command is gone.
-            min-width: 88px;
         }
 
         if root.live && root.proc.on: VerticalLayout {
@@ -189,7 +188,6 @@ component ScheduleRow inherits ListRow {
 
         BaselineText {
             text: root.sched.cron + "   " + root.sched.cmd;
-            min-width: 88px;
             color: Theme.muted;
             font-family: Theme.font-mono;
             font-size: Theme.font-small;
@@ -488,10 +486,10 @@ export component Commands inherits VerticalLayout {
     property <length> state-width: Math.clamp(states.preferred-width, 40px, 200px) + 8px;
     // The menu, or the Shared mark when a row has one.
     property <length> end-width: Math.max(Theme.control-height, marks.preferred-width);
-    // A row with 88px of command: the indent, dot, name, state, command,
+    // A row whose command has given way: the indent, dot, name, state,
     // Restart or Run now, log, switch and last column, with the gaps.
     // The card's edges and padding included.
-    property <length> row-width: 2px + Theme.card-padding + Theme.row-indent + 8px + root.name-width + root.state-width + 88px + actions.preferred-width + Theme.button-padding + Theme.control-height + Theme.switch-width + root.end-width + Theme.row-end + 7 * Theme.row-gap;
+    property <length> row-width: 2px + Theme.card-padding + Theme.row-indent + 8px + root.name-width + root.state-width + actions.preferred-width + Theme.button-padding + Theme.control-height + Theme.switch-width + root.end-width + Theme.row-end + 7 * Theme.row-gap;
 
     padding: Theme.page-padding;
     spacing: Theme.card-gap;

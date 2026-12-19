@@ -1115,7 +1115,7 @@ msgid "Choose a site"
 msgstr "Choisir un site"
 
 msgid "Run now"
-msgstr "Lancer maintenant"
+msgstr "Lancer"
 
 msgid "Add to {}"
 msgstr "Ajouter à {}"
@@ -1170,7 +1170,7 @@ msgstr "en cours depuis {}"
 
 
 msgid "last run {}"
-msgstr "dernière exécution {}"
+msgstr "lancée à {}"
 
 msgid "not run yet"
 msgstr "pas encore exécutée"
