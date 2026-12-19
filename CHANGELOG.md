@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.9.1
+
+A fix for the 0.9.0 beta. What Okhre does, and does not do yet, is unchanged: see
+[0.9.0](https://github.com/ItsGaiJ/okhre-stack/releases/tag/0.9.0).
+
+### Fixed
+
+- On a Windows profile with no `Run` key yet, *Start with Windows* could not be read or
+  turned on, and `okhre uninstall` stopped with *cannot read the Run key*. A missing key
+  now means autostart is off, and turning autostart on creates it.
+
+### Documentation
+
+- The install guide says that Smart App Control blocks programs that are not code-signed,
+  which Okhre's are not yet:
+  [If Windows warns you](https://github.com/ItsGaiJ/okhre-stack/blob/main/guide/install.md#if-windows-warns-you).
+
+### Checking the download
+
+`SHA256SUMS.txt` lists both files' SHA-256
+([how to check](https://github.com/ItsGaiJ/okhre-stack/blob/main/guide/install.md#checking-the-download)),
+and `gh attestation verify <file> --repo ItsGaiJ/okhre-stack` confirms a file was built by
+this repository's release workflow.
+
 ## 0.9.0
 
 The first public release of Okhre Stack, a beta for Windows 10 and 11 (64-bit).
