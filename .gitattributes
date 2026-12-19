@@ -2,3 +2,6 @@
 # templates are embedded and the tests compare their output line by line.
 * text=auto eol=lf
 *.ttf binary
+
+# Saved server pages for the tests, left out of GitHub's language statistics.
+crates/core/fixtures/** linguist-vendored
