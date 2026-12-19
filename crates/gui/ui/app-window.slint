@@ -551,6 +551,10 @@ export component AppWindow inherits Window {
 
         StylePicker {
             vertical-stretch: 1;
+            language <=> root.language;
+            language-selected(index) => {
+                root.language-selected(index);
+            }
             chosen => {
                 root.style-chosen = true;
             }

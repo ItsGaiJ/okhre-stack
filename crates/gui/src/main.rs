@@ -112,8 +112,8 @@ fn main() -> anyhow::Result<()> {
     let settings_path = settings::path();
     let saved = settings_path
         .as_deref()
-        .map(settings::load)
-        .unwrap_or_default();
+        .and_then(settings::load)
+        .unwrap_or_else(default_settings);
     apply_settings(&window, &saved);
     let allowed_php = saved.allowed_php.clone();
     let settings_file = keep_settings(&window, settings_path, saved);
@@ -218,6 +218,18 @@ fn connect_autostart(window: &AppWindow) {
         }
         window.set_start_with_windows(autostart_on());
     });
+}
+
+/// The first start's settings: the window in Windows' language when it has
+/// that translation, English otherwise.
+fn default_settings() -> Settings {
+    let language = okhre_platform::system::ui_language()
+        .filter(|code| LANGUAGES.contains(&code.as_str()))
+        .unwrap_or_else(|| LANGUAGES[0].to_owned());
+    Settings {
+        language,
+        ..Settings::default()
+    }
 }
 
 fn apply_settings(window: &AppWindow, settings: &Settings) {
@@ -381,7 +393,7 @@ fn connect_reset(
         let Some(window) = weak.upgrade() else {
             return;
         };
-        let defaults = Settings::default();
+        let defaults = default_settings();
         if let Some(file) = &file {
             // Set first, so the change handlers the defaults fire write nothing.
             *file.last.borrow_mut() = defaults.clone();

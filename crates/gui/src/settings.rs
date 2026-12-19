@@ -104,20 +104,20 @@ pub fn path() -> Option<PathBuf> {
     okhre_platform::gui_settings::file()
 }
 
-/// A missing file gives the defaults; an unreadable one too, with a warning.
-pub fn load(path: &Path) -> Settings {
+/// None when the file is missing, or cannot be read or understood (with a
+/// warning): the window then starts from the defaults.
+pub fn load(path: &Path) -> Option<Settings> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Settings::default(),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return None,
         Err(err) => {
             tracing::warn!("cannot read {}: {err}", path.display());
-            return Settings::default();
+            return None;
         }
     };
-    parse(&text).unwrap_or_else(|err| {
-        tracing::warn!("ignoring {}: {err}", path.display());
-        Settings::default()
-    })
+    parse(&text)
+        .inspect_err(|err| tracing::warn!("ignoring {}: {err}", path.display()))
+        .ok()
 }
 
 fn parse(text: &str) -> Result<Settings, toml::de::Error> {
@@ -193,18 +193,18 @@ mod tests {
     fn save_then_load_and_bad_files() {
         let dir = std::env::temp_dir().join(format!("okhre-gui-settings-{}", std::process::id()));
         let path = dir.join("gui.toml");
-        assert_eq!(load(&path), Settings::default());
+        assert_eq!(load(&path), None);
 
         let settings = Settings {
             advanced: true,
             ..Settings::default()
         };
         save(&path, &settings).unwrap();
-        assert_eq!(load(&path), settings);
+        assert_eq!(load(&path), Some(settings));
         assert!(!path.with_extension("toml.partial").exists());
 
         std::fs::write(&path, "appearance = \"purple\"\n").unwrap();
-        assert_eq!(load(&path), Settings::default());
+        assert_eq!(load(&path), None);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

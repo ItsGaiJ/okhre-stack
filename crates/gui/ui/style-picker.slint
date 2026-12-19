@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The first start's screen: one card per style, its name under a small window
-// drawn with that style's own values. Clicking a card restyles the whole
-// screen at once; Continue keeps the choice.
+// The first start's screen: the language, then one card per style, its name
+// under a small window drawn with that style's own values. Clicking a card
+// restyles the whole screen at once; Continue keeps the choice.
 
 import { Theme, Look, Style } from "theme.slint";
-import { Button, Glows, Hint, Icon, Icons, Logo, RowCard } from "controls.slint";
+import { Button, Glows, Hint, Icon, Icons, Logo, RowCard, Segmented } from "controls.slint";
 
 // A line standing for text.
 component TextLine inherits Rectangle {
@@ -254,6 +254,8 @@ component StyleCard inherits RowCard {
 }
 
 export component StylePicker inherits Rectangle {
+    in-out property <int> language; // 0 English, 1 French
+    callback language-selected(int);
     callback chosen();
 
     property <length> gap: 10px;
@@ -273,6 +275,20 @@ export component StylePicker inherits Rectangle {
                 font-size: Theme.font-brand;
                 font-weight: Theme.weight-strong;
                 vertical-alignment: center;
+            }
+        }
+
+        // Before the style, so the tour after Continue is already in it.
+        HorizontalLayout {
+            alignment: center;
+            padding-top: 16px;
+            Segmented {
+                // Each language under its own name, never translated.
+                options: ["English", "Français"];
+                current <=> root.language;
+                selected(index) => {
+                    root.language-selected(index);
+                }
             }
         }
 

@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Where Windows keeps its own files, how much room a drive has, the local
-//! time, and the size of the notification area's icons.
+//! time, the size of the notification area's icons, and the language of
+//! Windows' own menus.
 
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
+use windows::Win32::Globalization::{GetUserDefaultUILanguage, LCIDToLocaleName};
 use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
@@ -28,6 +30,26 @@ pub fn small_icon_size() -> u32 {
         .ok()
         .filter(|side| *side > 0)
         .unwrap_or(16)
+}
+
+/// The language Windows shows its own menus in for the current user, as a
+/// lower-case code such as `fr`; None when Windows cannot name it.
+pub fn ui_language() -> Option<String> {
+    // SAFETY: GetUserDefaultUILanguage only reads a user setting.
+    language_code(unsafe { GetUserDefaultUILanguage() })
+}
+
+fn language_code(language: u16) -> Option<String> {
+    // LOCALE_NAME_MAX_LENGTH.
+    let mut name = [0u16; 85];
+    // SAFETY: Windows writes at most `name.len()` characters into `name`,
+    // which outlives the call. A language id with the default sort order is
+    // a locale id.
+    let written = unsafe { LCIDToLocaleName(u32::from(language), Some(&mut name), 0) };
+    let length = usize::try_from(written).ok()?.checked_sub(1)?;
+    let name = String::from_utf16(name.get(..length)?).ok()?;
+    let code = name.split('-').next()?.to_ascii_lowercase();
+    (!code.is_empty()).then_some(code)
 }
 
 /// `C:\Windows\System32`, asked of Windows rather than read from an
@@ -156,6 +178,28 @@ mod tests {
     fn netsh_lists_the_excluded_ranges() {
         let text = excluded_port_ranges().unwrap();
         assert!(text.contains("----------"), "{text}");
+    }
+
+    #[test]
+    fn windows_names_its_language() {
+        let code = ui_language().unwrap();
+        assert!(
+            (2..=3).contains(&code.len()) && code.chars().all(|c| c.is_ascii_lowercase()),
+            "{code}"
+        );
+        for (language, code) in [
+            (0x040c, "fr"),
+            (0x0c0c, "fr"),
+            (0x080c, "fr"),
+            (0x0409, "en"),
+        ] {
+            assert_eq!(
+                language_code(language).as_deref(),
+                Some(code),
+                "{language:#06x}"
+            );
+        }
+        assert_eq!(language_code(0xffff), None);
     }
 
     #[test]
