@@ -65,9 +65,9 @@ See [Installing Okhre Stack](guide/install.md) for the details.
 
 ## Quick start
 
-Open **Okhre Stack** from the Start menu, choose a style and start the agent. On the
-**Versions** page, install nginx and a PHP version. Then, on **Sites**, choose **Add site**
-and pick your project's folder.
+Open **Okhre Stack** from the Start menu, choose a language and a style, and start the
+agent. On the **Versions** page, install nginx and a PHP version. Then, on **Sites**, choose
+**Add site** and pick your project's folder.
 
 The same from a terminal:
 
