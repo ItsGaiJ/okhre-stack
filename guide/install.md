@@ -76,6 +76,10 @@ may then stop a marked program it does not recognise yet, such as a new release,
 
 Unblocking changes only the files you choose, and only that mark.
 
+**Smart App Control.** Some Windows 11 PCs have Smart App Control on, which blocks
+programs that are not code-signed and offers no *Run anyway*. Okhre's programs are not
+code-signed yet, so they cannot run on such a PC, and unblocking does not change that.
+
 ## The folder's path
 
 MySQL, PHP and nginx cannot read a path with characters other than A–Z, digits, spaces and
