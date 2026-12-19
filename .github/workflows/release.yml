@@ -147,7 +147,8 @@ jobs:
           name: okhre-stack-${{ needs.build.outputs.version }}
           path: out
 
-      # The section "## <version>" or "## [<version>]" of CHANGELOG.md.
+      # The section "## <version>" or "## [<version>]" of CHANGELOG.md, then the
+      # link to the code signing policy that SignPath asks for on release pages.
       - name: Notes
         env:
           VERSION: ${{ needs.build.outputs.version }}
@@ -158,6 +159,7 @@ jobs:
             found { print }
           ' CHANGELOG.md > notes.md
           if [ ! -s notes.md ]; then echo "::error::CHANGELOG.md has no section for $VERSION"; exit 1; fi
+          printf '\n[Code signing policy](https://github.com/%s/blob/main/CODE_SIGNING.md)\n' "$GITHUB_REPOSITORY" >> notes.md
 
       - name: Draft the release
         env:
