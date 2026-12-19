@@ -120,7 +120,8 @@ the tests, the translations and how a release is made.
 ## Privacy and security
 
 Okhre Stack has no telemetry and goes online only when you ask it to; see
-[PRIVACY.md](PRIVACY.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
+[PRIVACY.md](PRIVACY.md). To report a vulnerability, see [SECURITY.md](SECURITY.md). How
+releases are built and who approves their signing: [Code signing policy](CODE_SIGNING.md).
 
 ## Licence
 
