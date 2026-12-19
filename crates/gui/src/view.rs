@@ -545,9 +545,13 @@ impl Ui {
     /// Each tool's installed versions, in the order given.
     pub fn slots(&self, sections: Vec<(Tool, Vec<SlotView>)>) {
         self.apply(move |window| {
-            let web = sections
-                .iter()
-                .any(|(tool, rows)| matches!(tool, Tool::Php | Tool::Nginx) && !rows.is_empty());
+            let has = |wanted: Tool| {
+                sections
+                    .iter()
+                    .any(|(tool, rows)| *tool == wanted && !rows.is_empty())
+            };
+            let web = has(Tool::Php) || has(Tool::Nginx);
+            let sites_ready = has(Tool::Php) && has(Tool::Nginx);
             let sections: Vec<ui::SlotSection> = sections
                 .iter()
                 .map(|(tool, rows)| ui::SlotSection {
@@ -560,6 +564,7 @@ impl Ui {
                 .collect();
             window.set_slot_sections(ModelRc::from(Rc::new(VecModel::from(sections))));
             window.set_web_installed(web);
+            window.set_sites_ready(sites_ready);
         });
     }
 

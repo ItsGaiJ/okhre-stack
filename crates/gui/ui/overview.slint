@@ -107,7 +107,7 @@ export component Overview inherits VerticalLayout {
     PageHeader {
         title: @tr("Overview");
         help: "window.md#pages";
-        help-text: @tr("What runs, which sites answer, and what needs your attention, at a glance.");
+        help-text: Texts.page-about(0);
     }
 
     if root.connection != Conn.connected: AgentBanner {

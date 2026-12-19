@@ -141,7 +141,7 @@ export component Logs inherits VerticalLayout {
     PageHeader {
         title: @tr("Logs");
         help: "troubleshooting.md";
-        help-text: @tr("Follow what nginx, PHP and your sites' processes write, line by line.");
+        help-text: Texts.page-about(3);
 
         if root.groups.length > 0: VerticalLayout {
             alignment: center;

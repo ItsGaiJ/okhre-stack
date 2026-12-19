@@ -5,6 +5,58 @@
 import { SvcState, Notice, Group, Member, Ask, Task, Panel, Proc, Sched, Terminals, NeedRow, UninstallRow } from "types.slint";
 
 export global Texts {
+    // A page's name by its number, for the first start's tour.
+    public pure function page-name(page: int) -> string {
+        if page == 0 {
+            return @tr("Overview");
+        }
+        if page == 1 {
+            return @tr("Sites");
+        }
+        if page == 2 {
+            return @tr("Services");
+        }
+        if page == 6 {
+            return @tr("Commands");
+        }
+        if page == 3 {
+            return @tr("Logs");
+        }
+        if page == 4 {
+            return @tr("Versions");
+        }
+        if page == 5 {
+            return @tr("Settings");
+        }
+        return "";
+    }
+
+    // What a page is for, by its number: its ? card and the first start's tour.
+    public pure function page-about(page: int) -> string {
+        if page == 0 {
+            return @tr("What runs, which sites answer, and what needs your attention, at a glance.");
+        }
+        if page == 1 {
+            return @tr("Your projects. Add a folder and Okhre serves it on its own localhost address and a .test domain, with the PHP version it needs.");
+        }
+        if page == 2 {
+            return @tr("nginx, PHP, MySQL, Redis, Mailpit and RustFS: switch them on and off, restart them, and find their connection details.");
+        }
+        if page == 6 {
+            return @tr("Processes that run beside a site, such as a queue worker or npm run dev, and commands that run on a schedule.");
+        }
+        if page == 3 {
+            return @tr("Follow what nginx, PHP and your sites' processes write, line by line.");
+        }
+        if page == 4 {
+            return @tr("Install, update and roll back the versions of PHP, Composer, nginx, MySQL, Redis, Mailpit and RustFS.");
+        }
+        if page == 5 {
+            return @tr("The window's language and look, Okhre's PHP in your terminals, and advanced options.");
+        }
+        return "";
+    }
+
     public pure function ports(group: Group) -> string {
         if group.port-low == 0 && group.second-port == 0 {
             return "";

@@ -10,6 +10,7 @@ import { Services } from "services.slint";
 import { Logs } from "logs.slint";
 import { Versions } from "versions.slint";
 import { Settings } from "settings.slint";
+import { Tour } from "tour.slint";
 import { Panels } from "panels.slint";
 import { Commands } from "commands.slint";
 import { StylePicker } from "style-picker.slint";
@@ -112,6 +113,12 @@ component TopBar inherits HorizontalLayout {
     in property <bool> widest;
     in property <bool> maximized;
     in-out property <int> page;
+    // Where each page's tab is in the window, for the tour: Overview, Sites,
+    // Services, Commands, Logs, Versions, Settings.
+    out property <[length]> tab-xs: [overview-tab.absolute-position.x, sites-tab.absolute-position.x, services-tab.absolute-position.x, commands-tab.absolute-position.x, logs-tab.absolute-position.x, versions-tab.absolute-position.x, settings-tab.absolute-position.x];
+    out property <[length]> tab-ys: [overview-tab.absolute-position.y, sites-tab.absolute-position.y, services-tab.absolute-position.y, commands-tab.absolute-position.y, logs-tab.absolute-position.y, versions-tab.absolute-position.y, settings-tab.absolute-position.y];
+    out property <[length]> tab-widths: [overview-tab.width, sites-tab.width, services-tab.width, commands-tab.width, logs-tab.width, versions-tab.width, settings-tab.width];
+    out property <[length]> tab-heights: [overview-tab.height, sites-tab.height, services-tab.height, commands-tab.height, logs-tab.height, versions-tab.height, settings-tab.height];
     callback minimize();
     callback maximize();
     callback close();
@@ -139,7 +146,7 @@ component TopBar inherits HorizontalLayout {
         alignment: center;
         horizontal-stretch: 0;
         TabTrack {
-            TopTab {
+            overview-tab := TopTab {
                 text: @tr("Overview");
                 icon: Icons.overview;
                 active: root.widest || root.page == 0;
@@ -149,7 +156,7 @@ component TopBar inherits HorizontalLayout {
                 }
             }
 
-            TopTab {
+            sites-tab := TopTab {
                 text: @tr("Sites");
                 icon: Icons.sites;
                 active: root.widest || root.page == 1;
@@ -159,7 +166,7 @@ component TopBar inherits HorizontalLayout {
                 }
             }
 
-            TopTab {
+            services-tab := TopTab {
                 text: @tr("Services");
                 icon: Icons.services;
                 active: root.widest || root.page == 2;
@@ -169,7 +176,7 @@ component TopBar inherits HorizontalLayout {
                 }
             }
 
-            TopTab {
+            commands-tab := TopTab {
                 text: @tr("Commands");
                 icon: Icons.commands;
                 active: root.widest || root.page == 6;
@@ -179,7 +186,7 @@ component TopBar inherits HorizontalLayout {
                 }
             }
 
-            TopTab {
+            logs-tab := TopTab {
                 text: @tr("Logs");
                 icon: Icons.logs;
                 active: root.widest || root.page == 3;
@@ -189,7 +196,7 @@ component TopBar inherits HorizontalLayout {
                 }
             }
 
-            TopTab {
+            versions-tab := TopTab {
                 text: @tr("Versions");
                 icon: Icons.versions;
                 active: root.widest || root.page == 4;
@@ -208,7 +215,7 @@ component TopBar inherits HorizontalLayout {
     VerticalLayout {
         alignment: center;
         horizontal-stretch: 0;
-        TopTab {
+        settings-tab := TopTab {
             text: @tr("Settings");
             icon: Icons.settings;
             active: root.widest || root.page == 5;
@@ -383,6 +390,23 @@ export component AppWindow inherits Window {
     // False until the user picks a style, on the first start's screen or in
     // Settings; gui.toml then keeps it.
     in-out property <bool> style-chosen;
+    // The first start's tour: shown once a style is chosen, until it is
+    // finished or skipped; Settings shows it again.
+    in-out property <bool> tour-seen;
+    // nginx and a PHP version are installed, so a site can be added.
+    in property <bool> sites-ready;
+    property <bool> tour-again;
+    // 0 the welcome card, 1 to 7 the pages, 8 where to start.
+    property <int> tour-step;
+    property <bool> touring: root.style-chosen && (!root.tour-seen || root.tour-again);
+    // The step's entry, in the sidebar's order (6 is Settings), and where it
+    // is in the sidebar; the top bar's twin says where its tabs are.
+    property <int> tour-entry: root.tour-step == 8 ? (root.sites-ready ? 1 : 5) : root.tour-step - 1;
+    property <length> side-entry-x: Theme.side-inset + root.side-padding;
+    property <length> side-entry-width: (root.rail ? Theme.rail-width : Theme.side-width) + 8px - Theme.side-inset - 2 * root.side-padding;
+    property <length> side-entry-y: root.tour-entry == 6
+        ? root.height - Theme.side-inset - root.side-padding - Theme.nav-height
+        : Theme.side-inset + root.side-padding + Theme.nav-height + 14px + root.tour-entry * (Theme.nav-height + 2px);
     property <Appearance> appearance: Theme.appearance;
     property <Style> style: Theme.style;
     property <Density> density: Theme.density;
@@ -427,6 +451,25 @@ export component AppWindow inherits Window {
     }
     changed style-chosen => {
         root.settings-changed();
+    }
+    changed tour-seen => {
+        root.settings-changed();
+    }
+
+    // An entry in the sidebar's order to its page's number.
+    pure function entry-page(entry: int) -> int {
+        return entry == 3 ? 6 : entry >= 4 ? entry - 1 : entry;
+    }
+
+    function tour-go(step: int) {
+        root.tour-step = step;
+        root.page = root.entry-page(root.tour-entry);
+    }
+
+    function tour-end() {
+        root.tour-seen = true;
+        root.tour-again = false;
+        root.tour-step = 0;
     }
     // Below this width the sidebar shrinks to icons.
     property <bool> rail: rail-wanted || root.width < Theme.side-width + 504px;
@@ -474,6 +517,18 @@ export component AppWindow inherits Window {
         height: Theme.bar-height;
         visible: false;
         widest: true;
+    }
+
+    // The top bar as shown, never shown itself: the shown one sits in a
+    // branch the tour cannot reach.
+    bar-twin := TopBar {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: Theme.bar-height;
+        visible: false;
+        compact: root.compact-tabs;
+        page: root.page;
     }
 
     if !root.style-chosen: VerticalLayout {
@@ -1071,6 +1126,10 @@ export component AppWindow inherits Window {
                 check-app-update => {
                     root.check-app-update();
                 }
+                show-tour => {
+                    root.tour-go(1);
+                    root.tour-again = true;
+                }
                 open-url(url) => {
                     root.open-url(url);
                 }
@@ -1303,6 +1362,51 @@ export component AppWindow inherits Window {
         running: root.page == 2 && root.connection == Conn.connected;
         triggered => {
             root.refresh-load();
+        }
+    }
+
+    if root.touring: Tour {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        target-x: root.tour-step == 0 ? 0 : root.navigation == 0 ? root.side-entry-x : bar-twin.tab-xs[root.tour-entry];
+        target-y: root.tour-step == 0 ? 0 : root.navigation == 0 ? root.side-entry-y : bar-twin.tab-ys[root.tour-entry];
+        target-width: root.tour-step == 0 ? 0 : root.navigation == 0 ? root.side-entry-width : bar-twin.tab-widths[root.tour-entry];
+        target-height: root.tour-step == 0 ? 0 : root.navigation == 0 ? Theme.nav-height : bar-twin.tab-heights[root.tour-entry];
+        below: root.navigation == 1;
+        strip: root.navigation == 0 ? 32px : Theme.bar-height;
+        maximized: root.maximized;
+        title: root.tour-step == 0 ? @tr("Welcome to Okhre Stack")
+            : root.tour-step == 8 ? @tr("Where to start")
+            : Texts.page-name(root.entry-page(root.tour-entry));
+        text: root.tour-step == 0 ? @tr("A quick look at each page: under a minute.")
+            : root.tour-step == 8 ? (root.sites-ready ? @tr("To begin, add your project here.") : @tr("To begin, install nginx and a PHP version here, then add your project on Sites."))
+            : Texts.page-about(root.entry-page(root.tour-entry));
+        note: root.tour-step == 7 ? @tr("Show the tour again from here.") : "";
+        step: root.tour-step;
+        steps: 8;
+        next => {
+            if root.tour-step == 8 {
+                root.tour-end();
+            } else {
+                root.tour-go(root.tour-step + 1);
+            }
+        }
+        back => {
+            root.tour-go(root.tour-step - 1);
+        }
+        skip => {
+            root.tour-end();
+        }
+        minimize => {
+            root.minimized = true;
+        }
+        maximize => {
+            root.maximized = !root.maximized;
+        }
+        close => {
+            root.close();
         }
     }
 

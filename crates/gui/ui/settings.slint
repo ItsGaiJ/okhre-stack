@@ -26,6 +26,7 @@ export component Settings inherits VerticalLayout {
     callback set-php-default(string);
     callback uninstall();
     callback check-app-update();
+    callback show-tour();
     callback open-url(string);
 
     padding: Theme.page-padding;
@@ -34,7 +35,7 @@ export component Settings inherits VerticalLayout {
     PageHeader {
         title: @tr("Settings");
         help: "window.md#settings";
-        help-text: @tr("The window's language and look, Okhre's PHP in your terminals, and advanced options.");
+        help-text: Texts.page-about(5);
     }
 
     Scroller {
@@ -73,6 +74,18 @@ export component Settings inherits VerticalLayout {
                     label: @tr("Start with Windows");
                     toggled => {
                         root.set-start-with-windows(!root.start-with-windows);
+                    }
+                }
+            }
+
+            SettingCard {
+                title: @tr("Show the tour again");
+                first: false;
+                last: false;
+                Button {
+                    text: @tr("Show");
+                    clicked => {
+                        root.show-tour();
                     }
                 }
             }

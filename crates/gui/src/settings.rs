@@ -76,6 +76,8 @@ pub struct Settings {
     /// Versions › *Allow without a site*: the PHP versions the Services page
     /// lists, switched off, though no site uses them.
     pub allowed_php: Vec<String>,
+    /// The first start's tour was finished or skipped.
+    pub tour_seen: bool,
 }
 
 impl Default for Settings {
@@ -92,6 +94,7 @@ impl Default for Settings {
             install_from_file: false,
             sidebar_collapsed: false,
             allowed_php: Vec::new(),
+            tour_seen: false,
         }
     }
 }
@@ -151,8 +154,10 @@ mod tests {
             install_from_file: true,
             sidebar_collapsed: true,
             allowed_php: vec!["7.4".to_owned()],
+            tour_seen: true,
         };
         let text = toml::to_string(&settings).unwrap();
+        assert!(text.contains("tour-seen = true"), "{text}");
         assert!(text.contains("navigation = \"top-bar\""), "{text}");
         assert!(text.contains("style = \"flat\""), "{text}");
         assert!(text.contains("density = \"comfortable\""), "{text}");
@@ -167,6 +172,7 @@ mod tests {
         assert_eq!(settings.navigation, Navigation::Sidebar);
         assert_eq!(settings.style, None);
         assert_eq!(settings.density, Density::Compact);
+        assert!(!settings.tour_seen);
         assert!(!toml::to_string(&settings).unwrap().contains("style"));
     }
 

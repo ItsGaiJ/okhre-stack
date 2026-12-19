@@ -1507,3 +1507,45 @@ msgstr "La langue et l'apparence de la fenêtre, le PHP d'Okhre dans vos termina
 
 msgid "{} is installed. {} keeps its active patch until you update it."
 msgstr "{} est installé. {} garde son correctif actif jusqu'à sa mise à jour."
+
+msgid "Welcome to Okhre Stack"
+msgstr "Bienvenue dans Okhre Stack"
+
+msgid "A quick look at each page: under a minute."
+msgstr "Un rapide tour de chaque page : moins d'une minute."
+
+msgid "Skip"
+msgstr "Passer"
+
+msgid "Show me"
+msgstr "Montrez-moi"
+
+msgid "Skip tour"
+msgstr "Passer la visite"
+
+msgid "Next"
+msgstr "Suivant"
+
+msgid "Done"
+msgstr "Terminé"
+
+msgid "Step {} of {}"
+msgstr "Étape {} sur {}"
+
+msgid "Where to start"
+msgstr "Par où commencer"
+
+msgid "Show the tour again from here."
+msgstr "Vous pouvez relancer la visite ici."
+
+msgid "To begin, install nginx and a PHP version here, then add your project on Sites."
+msgstr "Pour commencer, installez ici nginx et une version de PHP, puis ajoutez votre projet dans Sites."
+
+msgid "To begin, add your project here."
+msgstr "Pour commencer, ajoutez votre projet ici."
+
+msgid "Show the tour again"
+msgstr "Revoir la visite"
+
+msgid "Show"
+msgstr "Lancer"

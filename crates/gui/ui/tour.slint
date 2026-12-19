@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { Theme } from "theme.slint";
+import { Button, MenuFrame, WindowButtons } from "controls.slint";
+
+// The first start's tour: the window dimmed but for one page's entry, a ring
+// around the entry, and a card beside it saying what the page is for.
+export component Tour inherits FocusScope {
+    // The entry, in window coordinates. The welcome card has none and sits in
+    // the middle.
+    in property <length> target-x;
+    in property <length> target-y;
+    in property <length> target-width;
+    in property <length> target-height;
+    // A top bar tab: the card goes under it, else to its right.
+    in property <bool> below;
+    // The strip at the top that moves the window and holds its buttons.
+    in property <length> strip;
+    in property <bool> maximized;
+    in property <string> title;
+    in property <string> text;
+    in property <string> note;
+    // 0 for the welcome card, then 1 to `steps`.
+    in property <int> step;
+    in property <int> steps;
+    callback next();
+    callback back();
+    callback skip();
+    callback minimize();
+    callback maximize();
+    callback close();
+
+    property <bool> aimed: root.target-width > 0;
+    property <length> hole-x: root.target-x - 3px;
+    property <length> hole-y: root.target-y - 3px;
+    property <length> hole-width: root.target-width + 6px;
+    property <length> hole-height: root.target-height + 6px;
+    property <length> hole-radius: Theme.radius-control + 3px;
+    // More than any window, so the dim reaches every edge from the hole.
+    property <length> reach: 4000px;
+    property <length> arrow: 8px;
+    // Darker than a dialog's dim in a dark theme, where that one hardly shows.
+    property <color> dim: Theme.dark ? #0000009e : Theme.scrim;
+
+    init => {
+        self.focus();
+    }
+
+    key-pressed(event) => {
+        if event.text == Key.Escape {
+            root.skip();
+            return accept;
+        }
+        if event.text == Key.Return || event.text == Key.RightArrow {
+            root.next();
+            return accept;
+        }
+        if event.text == Key.LeftArrow {
+            if root.step > 1 {
+                root.back();
+            }
+            return accept;
+        }
+        reject
+    }
+
+    // Clicks outside the card do nothing.
+    TouchArea { }
+
+    if !root.aimed: Rectangle {
+        background: root.dim;
+    }
+
+    // A frame so wide that its inside is the hole: round corners there too.
+    if root.aimed: Rectangle {
+        x: root.hole-x - root.reach;
+        y: root.hole-y - root.reach;
+        width: root.hole-width + 2 * root.reach;
+        height: root.hole-height + 2 * root.reach;
+        border-width: root.reach;
+        border-radius: root.reach + root.hole-radius;
+        border-color: root.dim;
+    }
+
+    if root.aimed: Rectangle {
+        x: root.hole-x;
+        y: root.hole-y;
+        width: root.hole-width;
+        height: root.hole-height;
+        border-width: 2px;
+        border-radius: root.hole-radius;
+        border-color: Theme.accent;
+    }
+
+    // Above the dim, so the window still moves, minimizes and closes.
+    WindowMoveArea {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.strip;
+        TouchArea {
+            double-clicked => {
+                root.maximize();
+            }
+        }
+    }
+
+    WindowButtons {
+        x: root.width - self.preferred-width;
+        y: 0;
+        height: root.strip;
+        maximized: root.maximized;
+        minimize => {
+            root.minimize();
+        }
+        maximize => {
+            root.maximize();
+        }
+        close => {
+            root.close();
+        }
+    }
+
+    card := Rectangle {
+        width: 300px;
+        height: frame.preferred-height;
+        x: !root.aimed ? (root.width - self.width) / 2
+            : root.below ? clamp(root.target-x + (root.target-width - self.width) / 2, 8px, root.width - self.width - 8px)
+            : root.hole-x + root.hole-width + root.arrow + 4px;
+        y: !root.aimed ? (root.height - self.height) / 2
+            : root.below ? root.hole-y + root.hole-height + root.arrow + 4px
+            : clamp(root.target-y + root.target-height / 2 - 24px, 8px, root.height - self.height - 8px);
+
+        frame := MenuFrame {
+            width: parent.width;
+            VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: root.title;
+                        color: Theme.text;
+                        font-weight: Theme.weight-strong;
+                        horizontal-stretch: 1;
+                        wrap: word-wrap;
+                    }
+
+                    if root.step > 0: Text {
+                        text: @tr("Step {} of {}", root.step, root.steps);
+                        color: Theme.muted;
+                        font-size: Theme.font-small;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Text {
+                    text: root.text;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+
+                if root.note != "": Text {
+                    text: root.note;
+                    color: Theme.muted;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    padding-top: 4px;
+                    spacing: 6px;
+                    Button {
+                        text: root.step == 0 ? @tr("Skip") : @tr("Skip tour");
+                        clicked => {
+                            root.skip();
+                        }
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+
+                    if root.step > 1: Button {
+                        text: @tr("Back");
+                        clicked => {
+                            root.back();
+                        }
+                    }
+
+                    Button {
+                        primary: true;
+                        text: root.step == 0 ? @tr("Show me") : root.step == root.steps ? @tr("Done") : @tr("Next");
+                        clicked => {
+                            root.next();
+                        }
+                    }
+                }
+            }
+        }
+
+        // The arrow at the entry, drawn one pixel into the card so it hides
+        // the card's edge there. The software renderer turns nothing, so it
+        // is a path; `arrow` is 8px.
+        if root.aimed: Rectangle {
+            x: root.below ? clamp(root.target-x + root.target-width / 2 - card.x - root.arrow, 10px, card.width - 10px - 2 * root.arrow) : -root.arrow;
+            y: root.below ? -root.arrow : clamp(root.target-y + root.target-height / 2 - card.y - root.arrow, 10px, card.height - 10px - 2 * root.arrow);
+            width: root.below ? 2 * root.arrow : root.arrow + 1px;
+            height: root.below ? root.arrow + 1px : 2 * root.arrow;
+            Path {
+                viewbox-width: root.below ? 16 : 9;
+                viewbox-height: root.below ? 9 : 16;
+                commands: root.below ? "M0 9 L0 8 L8 0 L16 8 L16 9 Z" : "M9 0 L8 0 L0 8 L8 16 L9 16 Z";
+                fill: Theme.popup;
+            }
+
+            Path {
+                viewbox-width: root.below ? 16 : 9;
+                viewbox-height: root.below ? 9 : 16;
+                commands: root.below ? "M0 8 L8 0 L16 8" : "M8 0 L0 8 L8 16";
+                stroke: Theme.popup-edge;
+                stroke-width: 1px;
+                fill: transparent;
+            }
+        }
+    }
+}

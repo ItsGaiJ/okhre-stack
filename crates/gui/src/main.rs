@@ -259,6 +259,7 @@ fn apply_settings(window: &AppWindow, settings: &Settings) {
     window.set_maintenance(settings.maintenance);
     window.set_install_from_file(settings.install_from_file);
     window.set_rail_wanted(settings.sidebar_collapsed);
+    window.set_tour_seen(settings.tour_seen);
     window.set_allowed_php(ModelRc::from(Rc::new(VecModel::from(
         settings
             .allowed_php
@@ -316,6 +317,7 @@ fn read_settings(window: &AppWindow) -> Settings {
         install_from_file: window.get_install_from_file(),
         sidebar_collapsed: window.get_rail_wanted(),
         allowed_php: allowed_php(window),
+        tour_seen: window.get_tour_seen(),
     }
 }
 
