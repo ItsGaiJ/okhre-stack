@@ -52,6 +52,13 @@ Get-FileHash .\okhre-stack-<version>-setup.exe
 The hash it prints must match that file's line in `SHA256SUMS.txt` (upper or lower case
 does not matter).
 
+Each file also has a build attestation, which says it was built by this repository's
+release workflow from the tagged commit. With the [GitHub CLI](https://cli.github.com):
+
+```powershell
+gh attestation verify .\okhre-stack-<version>-setup.exe --repo ItsGaiJ/okhre-stack
+```
+
 ## If Windows warns you
 
 Windows marks the files you download from the internet. Microsoft Defender SmartScreen
