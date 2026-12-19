@@ -24,7 +24,12 @@ its own `http://localhost:<port>`. Its domain answers once it is in the hosts fi
 `okhre project open shop`, or *Open* in the window, opens the site's first domain once
 the hosts file has it, else its `localhost` address.
 
-A PHP version runs only while an enabled site uses it.
+A PHP version runs only while an enabled site uses it, and nginx only while a site is
+enabled. A folder without PHP files is added as a static site, which needs no PHP.
+
+To run Composer, Artisan or any other command for a site, *Open a terminal* in its …
+menu opens PowerShell in its folder; see
+[Composer and terminals](composer-and-terminals.md#a-terminal-for-one-site).
 
 ## The project file
 

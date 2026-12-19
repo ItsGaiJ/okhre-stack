@@ -16,6 +16,14 @@ first. Slot `2` follows every 2.x release, so its update can move to a new minor
 2.12). `2.2` gets only critical security fixes, until 2026-12-31, and says so. Composer is
 not a service: it runs only when you call it.
 
+## A terminal for one site
+
+*Open a terminal* in a site's … menu on the Sites page, or the terminal button by a site
+on the Commands page, opens Windows PowerShell in the site's folder. In that window, and
+only there, Okhre's `php` and `composer` come first, so `php artisan migrate` or
+`composer install` run with the site's PHP. Nothing is saved, and the switch below does
+not need to be on.
+
 ## `php` and `composer` in your terminals
 
 ```powershell

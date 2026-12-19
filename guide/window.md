@@ -10,7 +10,7 @@ brings the open one to the front.
 | --- | --- |
 | Overview | What runs, which sites answer, and what needs attention. |
 | Sites | Add, edit, switch on and off, open and remove [sites](sites.md). |
-| Commands | Each site's [processes and schedules](processes-and-schedules.md). |
+| Commands | Each site's [processes and schedules](processes-and-schedules.md), and a [terminal](composer-and-terminals.md#a-terminal-for-one-site) in its folder. |
 | Services | Switch services on and off and restart them, as a list or as cards, with a log panel. Connection details, MySQL's [databases](mysql.md#databases), and Mailpit's and RustFS's web pages. |
 | Logs | Follows nginx, a PHP version's processes, or a site's processes and schedules, each line with its date, time and the process that wrote it. |
 | Versions | Install, update, roll back and remove [versions](versions.md) of PHP, Composer, nginx, MySQL, Redis, Mailpit and RustFS. |
