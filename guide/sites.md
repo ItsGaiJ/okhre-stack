@@ -3,6 +3,8 @@
 A site is a project folder that Okhre serves. The window calls them sites, and the
 `okhre project` commands call them projects.
 
+![The Sites page](images/sites.png)
+
 ## Adding a site
 
 In the window, *Add site* on the Sites page opens a form. Choose the site's folder with

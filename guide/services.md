@@ -53,5 +53,7 @@ On the Services page of the window, each of these has its switch, its ports and 
 - *Open the web UI* for Mailpit, and *Open the console* for RustFS.
 - *Databases* for MySQL; see [MySQL](mysql.md#databases).
 
+![The Services page](images/services.png)
+
 Removing Redis, Mailpit or RustFS keeps its data, unless you choose to delete it and type
 its name.

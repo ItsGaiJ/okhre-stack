@@ -12,6 +12,11 @@ MySQL, Redis, Mailpit and RustFS for your projects, all from one folder.
 A window for everyday work and the `okhre` command for scripts both drive a small agent
 that starts, watches and stops the services.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="guide/images/overview-dark.png">
+  <img src="guide/images/overview.png" alt="The Overview page of the Okhre Stack window" width="760">
+</picture>
+
 ## Features
 
 - **Sites in one step.** Add a project folder: Okhre recognises Laravel, Symfony,
@@ -105,6 +110,11 @@ cargo build --workspace --release
 
 The five programs are then in `target\release`. [CONTRIBUTING.md](CONTRIBUTING.md) covers
 the tests, the translations and how a release is made.
+
+## Privacy and security
+
+Okhre Stack has no telemetry and goes online only when you ask it to; see
+[PRIVACY.md](PRIVACY.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Licence
 

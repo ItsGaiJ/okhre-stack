@@ -14,6 +14,8 @@ okhre php remove 8.4
 `nginx`, `mysql`, `composer`, `redis`, `mailpit` and `rustfs` take the same verbs in
 place of `php`.
 
+![The Versions page](images/versions.png)
+
 ## Where the files come from
 
 | Tool | Source | Checked against |
@@ -37,7 +39,9 @@ new versions* in the window.
 
 `update` installs the newest patch of a version and switches to it. When the new build
 does not start, Okhre switches back on its own and says so. `rollback` switches back to
-the patch that was active before the last update; PHP keeps it for 7 days.
+the patch that was active before the last update; PHP keeps it for 7 days. `install` on a
+version that is already there puts its newest patch beside the active one without switching
+to it; `update` then switches.
 `hold = true` under a PHP version in [`etc\app.toml`](root-folder.md#etcapptoml) makes
 `okhre php update` leave it alone.
 

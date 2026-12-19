@@ -6,6 +6,8 @@ brings the open one to the front.
 
 ## Pages
 
+![The Overview page](images/overview.png)
+
 | Page | What it holds |
 | --- | --- |
 | Overview | What runs, which sites answer, and what needs attention. |
@@ -56,6 +58,8 @@ value.
 running. `okhre-gui.exe --quit` closes the open window, as *Quit* does.
 
 ## Settings
+
+![The Settings page](images/settings.png)
 
 - *Use Okhre's PHP in terminals* and *PHP outside sites*: see
   [Composer and terminals](composer-and-terminals.md).

@@ -37,6 +37,8 @@ for a PHP process, and what keeps a service from running or from its port.
   `-f` keeps following. nginx's log includes its `error.log` and `access.log` lines. The
   Logs page in the window does the same, and the files are in `logs\`.
 
+![The Logs page following nginx](images/logs.png)
+
 ## The agent does not start
 
 `okhre agent start` and the window's *Start agent* say why. For a mistake in

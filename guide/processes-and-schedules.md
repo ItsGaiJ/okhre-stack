@@ -74,6 +74,8 @@ line 1 now, due or not.
 
 ## In the window
 
+![The Commands page](images/commands.png)
+
 The Commands page lists each site's processes with their state (and exit code),
 *Restart*, their log and an on/off switch; their … menu has *Edit* and *Remove*. A site
 folds to one line that says how many of its processes run. In a narrow window the page
