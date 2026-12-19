@@ -6,8 +6,8 @@
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, LPARAM, WIN32_ERROR, WPARAM};
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_EXPAND_SZ,
-    REG_SAM_FLAGS, REG_SZ, REG_VALUE_TYPE, RegCloseKey, RegDeleteValueW, RegOpenKeyExW,
-    RegQueryValueExW, RegSetValueExW,
+    REG_OPTION_NON_VOLATILE, REG_SAM_FLAGS, REG_SZ, REG_VALUE_TYPE, RegCloseKey, RegCreateKeyExW,
+    RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
@@ -86,6 +86,49 @@ impl Key {
         unsafe { RegOpenKeyExW(root, path, None, access, &mut key) }
             .ok()
             .map_err(os("RegOpenKeyExW"))?;
+        Ok(Key(key))
+    }
+
+    /// Like [`Key::open`], but None when the key does not exist.
+    pub(crate) fn open_if_exists(
+        root: HKEY,
+        path: PCWSTR,
+        access: REG_SAM_FLAGS,
+    ) -> Result<Option<Self>, PlatformError> {
+        let mut key = HKEY::default();
+        // SAFETY: as in `open`.
+        let status = unsafe { RegOpenKeyExW(root, path, None, access, &mut key) };
+        if status == ERROR_FILE_NOT_FOUND {
+            return Ok(None);
+        }
+        status.ok().map_err(os("RegOpenKeyExW"))?;
+        Ok(Some(Key(key)))
+    }
+
+    /// Opens the key, creating it first when it does not exist.
+    pub(crate) fn create(
+        root: HKEY,
+        path: PCWSTR,
+        access: REG_SAM_FLAGS,
+    ) -> Result<Self, PlatformError> {
+        let mut key = HKEY::default();
+        // SAFETY: `path` is a static NUL-terminated string; no class, default
+        // security, no disposition asked; `key` receives a handle closed on drop.
+        unsafe {
+            RegCreateKeyExW(
+                root,
+                path,
+                None,
+                PCWSTR::null(),
+                REG_OPTION_NON_VOLATILE,
+                access,
+                None,
+                &mut key,
+                None,
+            )
+        }
+        .ok()
+        .map_err(os("RegCreateKeyExW"))?;
         Ok(Key(key))
     }
 
