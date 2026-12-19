@@ -4189,7 +4189,7 @@ dependencies = [
 
 [[package]]
 name = "okhre-agent"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -4214,7 +4214,7 @@ dependencies = [
 
 [[package]]
 name = "okhre-cli"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -4232,7 +4232,7 @@ dependencies = [
 
 [[package]]
 name = "okhre-core"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "minijinja",
  "serde",
@@ -4245,7 +4245,7 @@ dependencies = [
 
 [[package]]
 name = "okhre-gui"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "okhre-core",
@@ -4265,7 +4265,7 @@ dependencies = [
 
 [[package]]
 name = "okhre-helper"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "okhre-core",
  "okhre-platform",
@@ -4274,7 +4274,7 @@ dependencies = [
 
 [[package]]
 name = "okhre-platform"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "thiserror 2.0.21",
  "tokio",
@@ -4283,7 +4283,7 @@ dependencies = [
 
 [[package]]
 name = "okhre-proto"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "okhre-core",
  "okhre-platform",
@@ -4295,7 +4295,7 @@ dependencies = [
 
 [[package]]
 name = "okhre-shim"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "okhre-core",
  "okhre-platform",
