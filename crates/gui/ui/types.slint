@@ -312,6 +312,18 @@ export struct Terminals {
     php-slots: [string],
 }
 
+// Settings › About: Okhre's newest release, asked for by the user.
+export struct AppUpdate {
+    busy: bool,
+    // The agent answered since the window opened.
+    checked: bool,
+    // "" while no release is published.
+    latest: string,
+    newer: bool,
+    // The repository's page for latest.
+    url: string,
+}
+
 // A small window over the page, by kind: connection (how to reach a service
 // or a database), databases (a MySQL version's), pool (a PHP version's
 // processes), remove_data (removing a version that keeps data).

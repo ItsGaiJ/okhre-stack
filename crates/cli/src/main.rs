@@ -21,8 +21,8 @@ use std::time::{Duration, SystemTime};
 use clap::{Parser, Subcommand};
 use okhre_core::layout::{Layout, agent_root, root_path_is_plain};
 use okhre_proto::{
-    Call, CheckResult, DEFAULT_TAIL_LINES, DoctorCheck, Event, LogLines, LogsTail, Restarted,
-    ServiceStatus, Started, Stopped, Subscribe, Target, Topic,
+    AppLatest, Call, CheckResult, DEFAULT_TAIL_LINES, DoctorCheck, Event, LogLines, LogsTail,
+    Restarted, ServiceStatus, Started, Stopped, Subscribe, Target, Topic,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -127,6 +127,12 @@ enum Command {
     },
     /// Check what usually goes wrong: runtimes, ports, hosts file, CA, disk, shim
     Doctor {
+        /// Print the agent's raw result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Check whether a newer Okhre Stack is published, and where to get it
+    Update {
         /// Print the agent's raw result as JSON
         #[arg(long)]
         json: bool,
@@ -323,6 +329,7 @@ async fn run(command: Command) -> Result<ExitCode, Failure> {
         Command::Shim(command) => shim::run(command).await,
         Command::Which { program, json } => shim::which(program, json).await,
         Command::Doctor { json } => doctor(json).await,
+        Command::Update { json } => update(json).await,
         Command::Init {
             project,
             force,
@@ -360,6 +367,18 @@ async fn doctor(json: bool) -> Result<ExitCode, Failure> {
     } else {
         ExitCode::SUCCESS
     })
+}
+
+/// Asks only when run: Okhre never checks for itself.
+async fn update(json: bool) -> Result<ExitCode, Failure> {
+    let value = client::connect().await?.call(Call::AppLatest).await?;
+    let info: AppLatest = parse(value.clone())?;
+    if json {
+        print_json(&value);
+    } else {
+        print!("{}", output::app_latest(&info));
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 /// Works without the agent, and with the window closed or open: an open

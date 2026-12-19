@@ -13,7 +13,7 @@ use okhre_core::layout::{Layout, agent_root};
 use okhre_proto::client::{Caller, Client, ClientError, StopError, stop_agent};
 use okhre_proto::uninstall;
 use okhre_proto::{
-    Available, Call, Databases, DbName, DbSlot, ErrorBody, ErrorCode, Event,
+    AppLatest, Available, Call, Databases, DbName, DbSlot, ErrorBody, ErrorCode, Event,
     FIRST_STOPPABLE_PROTOCOL, Hello, HostsStatus, InitResult, LogLines, LogsTail, NginxSelected,
     NginxUse, PROTOCOL_VERSION, PhpSetDefault, PhpSetPool, PhpXdebug, PoolSettings, ProcessRecord,
     ProjectApprove, ProjectId, ProjectInfo, ProjectInit, ProjectRecord, ProjectUpdate, Rescanned,
@@ -203,6 +203,8 @@ pub enum UiCommand {
     },
     /// Settings › *Use Okhre's PHP in terminals*.
     SetShim(bool),
+    /// Settings › About › *Check for updates*.
+    CheckAppUpdate,
     /// Settings › PHP outside sites; "" for the newest.
     SetPhpDefault(String),
     /// A site's id: show the `.okhre.toml` it would write.
@@ -248,6 +250,8 @@ pub enum Done {
     RunSet(Tool, String),
     /// The shim's state after a change; None when it could not be read.
     Shim(Option<Box<ShimInfo>>),
+    /// Okhre's newest release; None when the check failed.
+    AppLatest(Option<Box<AppLatest>>),
 }
 
 pub fn spawn(ui: Ui) -> anyhow::Result<mpsc::UnboundedSender<UiCommand>> {
@@ -300,6 +304,8 @@ struct AgentView {
     shim: Option<ShimInfo>,
     /// A shim or default PHP change the agent has not answered yet.
     shim_busy: bool,
+    app_latest: Option<AppLatest>,
+    update_busy: bool,
 }
 
 struct Backend {
@@ -828,6 +834,7 @@ impl Backend {
                 database,
             } => self.show_connection(tool, slot, &database),
             UiCommand::SetShim(on) => self.change_shim(caller, Call::ShimSet(ShimSet { on })),
+            UiCommand::CheckAppUpdate => self.check_app_update(caller),
             UiCommand::SetPhpDefault(slot) => {
                 let slot = (!slot.is_empty()).then_some(slot);
                 self.change_shim(caller, Call::PhpSetDefault(PhpSetDefault { slot }));
@@ -1041,6 +1048,13 @@ impl Backend {
                 self.agent.shim_busy = false;
                 self.push_terminals();
             }
+            Done::AppLatest(info) => {
+                if let Some(info) = info {
+                    self.agent.app_latest = Some(*info);
+                }
+                self.agent.update_busy = false;
+                self.push_app_update();
+            }
         }
     }
 
@@ -1078,6 +1092,37 @@ impl Backend {
                 .map(Box::new);
             let _ = back.send(UiCommand::Done(Done::Shim(info)));
         });
+    }
+
+    /// Asks for Okhre's newest release; an error becomes a notice.
+    fn check_app_update(&mut self, caller: &Caller) {
+        if self.agent.update_busy {
+            return;
+        }
+        self.agent.update_busy = true;
+        self.push_app_update();
+        let caller = caller.clone();
+        let ui = self.ui.clone();
+        let back = self.back.clone();
+        tokio::spawn(async move {
+            let info = match caller
+                .call(Call::AppLatest)
+                .await
+                .and_then(parse::<AppLatest>)
+            {
+                Ok(info) => Some(Box::new(info)),
+                Err(err) => {
+                    ui.notice(notice(&err));
+                    None
+                }
+            };
+            let _ = back.send(UiCommand::Done(Done::AppLatest(info)));
+        });
+    }
+
+    fn push_app_update(&self) {
+        self.ui
+            .app_update(self.agent.app_latest.clone(), self.agent.update_busy);
     }
 
     fn push_terminals(&self) {

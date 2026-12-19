@@ -9,7 +9,7 @@ use std::rc::Rc;
 use okhre_core::connection::Detail;
 use okhre_proto::uninstall::{Found, Item, Kept, Outcome, Problem};
 use okhre_proto::{
-    InitResult, Need, NeedKind, ProjectState, ServiceState, SharedInfo, ShimInfo, Tool,
+    AppLatest, InitResult, Need, NeedKind, ProjectState, ServiceState, SharedInfo, ShimInfo, Tool,
 };
 use slint::{Model, ModelRc, SharedString, VecModel};
 
@@ -363,6 +363,31 @@ impl Ui {
                     .into(),
                 php_default: info.php_default.unwrap_or_default().into(),
                 php_slots: strings(view.php_slots),
+            });
+        });
+    }
+
+    /// Settings › About. The page opened is built here from the version,
+    /// never taken from an answer.
+    pub fn app_update(&self, info: Option<AppLatest>, busy: bool) {
+        self.apply(move |window| {
+            let latest = info
+                .as_ref()
+                .and_then(|info| info.latest.clone())
+                .unwrap_or_default();
+            let newer = info
+                .as_ref()
+                .is_some_and(|info| okhre_core::release::newer(&info.current, &latest));
+            let url = latest
+                .parse::<okhre_core::version::Version>()
+                .map(okhre_core::release::page)
+                .unwrap_or_default();
+            window.set_app_update(ui::AppUpdate {
+                busy,
+                checked: info.is_some(),
+                latest: latest.as_str().into(),
+                newer,
+                url: url.into(),
             });
         });
     }

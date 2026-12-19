@@ -1462,3 +1462,18 @@ msgstr "Ouvrir un terminal"
 
 msgid "Open a terminal in {}"
 msgstr "Ouvrir un terminal dans {}"
+
+msgid "No release is published yet."
+msgstr "Aucune version n'est encore publiée."
+
+msgid "Okhre Stack {} is available."
+msgstr "Okhre Stack {} est disponible."
+
+msgid "You have the newest version."
+msgstr "Vous avez la version la plus récente."
+
+msgid "What's new"
+msgstr "Nouveautés"
+
+msgid "Check for updates"
+msgstr "Rechercher des mises à jour"

@@ -20,6 +20,7 @@ pub mod ports;
 pub mod process;
 pub mod project;
 pub mod provider;
+pub mod release;
 pub mod service;
 pub mod shim;
 pub mod slots;

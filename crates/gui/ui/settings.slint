@@ -2,7 +2,7 @@
 
 import { Theme, Appearance, Density, Style } from "theme.slint";
 import { Button, GroupHeading, PageHeader, Scroller, Segmented, SegmentBar, SegmentItem, SettingCard, Switch } from "controls.slint";
-import { Ask, Conn, Terminals } from "types.slint";
+import { AppUpdate, Ask, Conn, Terminals } from "types.slint";
 import { Texts } from "texts.slint";
 
 export component Settings inherits VerticalLayout {
@@ -17,6 +17,7 @@ export component Settings inherits VerticalLayout {
     in property <string> agent-version;
     in property <Conn> connection;
     in property <Terminals> terminals;
+    in property <AppUpdate> app-update;
     in property <bool> start-with-windows;
     callback set-start-with-windows(bool);
     callback language-selected(int);
@@ -24,6 +25,8 @@ export component Settings inherits VerticalLayout {
     callback set-shim(bool);
     callback set-php-default(string);
     callback uninstall();
+    callback check-app-update();
+    callback open-url(string);
 
     padding: Theme.page-padding;
     spacing: Theme.card-gap;
@@ -271,6 +274,25 @@ export component Settings inherits VerticalLayout {
             SettingCard {
                 title: (root.build == "" ? @tr("Okhre Stack {}", root.app-version) : @tr("Okhre Stack {} (build {})", root.app-version, root.build))
                     + "  ·  " + (root.connection == Conn.connected ? @tr("agent {}", root.agent-version) : @tr("agent not running"));
+                note: !root.app-update.checked ? "" : root.app-update.latest == "" ? @tr("No release is published yet.") : root.app-update.newer ? @tr("Okhre Stack {} is available.", root.app-update.latest) : @tr("You have the newest version.");
+                note-color: root.app-update.newer ? Theme.text : Theme.muted;
+                if root.connection == Conn.connected: HorizontalLayout {
+                    spacing: Theme.control-gap;
+                    if root.app-update.newer: Button {
+                        text: @tr("What's new");
+                        primary: true;
+                        clicked => {
+                            root.open-url(root.app-update.url);
+                        }
+                    }
+                    Button {
+                        text: root.app-update.busy ? @tr("Checking for updates…") : @tr("Check for updates");
+                        enabled: !root.app-update.busy;
+                        clicked => {
+                            root.check-app-update();
+                        }
+                    }
+                }
             }
         }
     }

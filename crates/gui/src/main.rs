@@ -830,6 +830,8 @@ fn connect_versions(window: &AppWindow, commands: &UnboundedSender<UiCommand>) {
     let to_backend = sender(commands);
     window.on_set_shim(move |on| to_backend(UiCommand::SetShim(on)));
     let to_backend = sender(commands);
+    window.on_check_app_update(move || to_backend(UiCommand::CheckAppUpdate));
+    let to_backend = sender(commands);
     window.on_set_php_default(move |slot| to_backend(UiCommand::SetPhpDefault(slot.into())));
     let to_backend = sender(commands);
     window.on_xdebug(move |slot, on, unverified| {

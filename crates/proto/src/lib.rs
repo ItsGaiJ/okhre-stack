@@ -108,6 +108,7 @@ pub enum Call {
     ShimSet(ShimSet),
     PhpSetDefault(PhpSetDefault),
     DoctorRun,
+    AppLatest,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -722,6 +723,7 @@ impl Call {
             Call::ShimSet(_) => "shim.set",
             Call::PhpSetDefault(_) => "php.set_default",
             Call::DoctorRun => "doctor.run",
+            Call::AppLatest => "app.latest",
         }
     }
 
@@ -766,7 +768,8 @@ impl Call {
             | Call::HostsStatus
             | Call::TlsStatus
             | Call::ShimStatus
-            | Call::DoctorRun => {
+            | Call::DoctorRun
+            | Call::AppLatest => {
                 return json!({});
             }
         };
@@ -824,6 +827,7 @@ impl Call {
             "shim.set" => Call::ShimSet(typed(params)?),
             "php.set_default" => Call::PhpSetDefault(typed(params)?),
             "doctor.run" => Call::DoctorRun,
+            "app.latest" => Call::AppLatest,
             other => {
                 return Err(ErrorBody::new(ErrorCode::UnknownMethod).with("method", other));
             }
@@ -1234,6 +1238,18 @@ pub struct Shadow {
     /// `php` or `composer`.
     pub name: String,
     pub path: String,
+}
+
+/// `app.latest`: the agent's version and the newest published release.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppLatest {
+    pub current: String,
+    /// Absent while no release is published.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest: Option<String>,
+    /// The repository's page for `latest`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 /// `php.set_default`.
@@ -2298,6 +2314,12 @@ mod tests {
             Call::ShimStatus,
             r#"{"id":7,"method":"shim.status","params":{}}"#,
         );
+        round_trip(
+            Call::AppLatest,
+            r#"{"id":7,"method":"app.latest","params":{}}"#,
+        );
+        let none: AppLatest = serde_json::from_value(json!({"current": "0.9.0"})).unwrap();
+        assert_eq!(none.latest, None);
         round_trip(
             Call::ShimSet(ShimSet { on: true }),
             r#"{"id":7,"method":"shim.set","params":{"on":true}}"#,

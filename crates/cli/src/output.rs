@@ -8,8 +8,8 @@ use okhre_core::connection::Detail;
 use okhre_core::database::DbClient;
 use okhre_core::hosts::exit;
 use okhre_proto::{
-    Available, Check, CheckResult, Databases, DbChanged, DoctorCheck, ErrorBody, ErrorCode,
-    HostsStatus, Need, NeedKind, NginxSelected, PhpDefault, PoolSettings, ProcessRecord,
+    AppLatest, Available, Check, CheckResult, Databases, DbChanged, DoctorCheck, ErrorBody,
+    ErrorCode, HostsStatus, Need, NeedKind, NginxSelected, PhpDefault, PoolSettings, ProcessRecord,
     ProjectInfo, ProjectState, Rescanned, RestartPolicy, ScheduleRecord, ScheduleStatus,
     ServiceState, ServiceStatus, SharedInfo, ShimInfo, SlotInstalled, SlotList, SlotRemoved,
     SlotRolledBack, SlotUpdated, TlsImported, TlsStatus, Tool, Warning, WarningCode, XdebugSet,
@@ -970,6 +970,29 @@ pub fn describe_warning(warning: &Warning) -> String {
 
 pub const FIREFOX_NOTE: &str = "Firefox 120 and later trust it too once restarted; older versions need security.enterprise_roots.enabled set to true in about:config.";
 
+/// `okhre update`: both versions, and the release page when there is one.
+pub fn app_latest(info: &AppLatest) -> String {
+    let mut out = format!("Installed:  {}\n", info.current);
+    let Some(latest) = &info.latest else {
+        out.push_str("Newest:     no release is published yet\n");
+        return out;
+    };
+    let newer = okhre_core::release::newer(&info.current, latest);
+    out.push_str(&format!(
+        "Newest:     {latest}{}\n",
+        if newer { ", newer" } else { "" }
+    ));
+    if let Some(url) = &info.url {
+        out.push_str(&format!("Page:       {url}\n"));
+    }
+    out.push_str(if newer {
+        "Download it from that page: Okhre does not update itself.\n"
+    } else {
+        "Nothing newer is published.\n"
+    });
+    out
+}
+
 pub fn hosts_status(status: &HostsStatus) -> String {
     if status.malformed {
         return "The hosts file's '# BEGIN okhre' and '# END okhre' lines do not pair up: fix them by hand, then run okhre hosts sync.\n".to_owned();
@@ -1823,6 +1846,29 @@ pub fn progress_line(tool: Tool, version: &str, received: u64, total: Option<u64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_names_both_versions_and_the_page() {
+        let info = |current: &str, latest: Option<&str>| AppLatest {
+            current: current.to_owned(),
+            latest: latest.map(str::to_owned),
+            url: latest.map(|v| format!("https://github.com/o/r/releases/tag/{v}")),
+        };
+        assert_eq!(
+            app_latest(&info("0.9.0", Some("0.9.1"))),
+            "Installed:  0.9.0\nNewest:     0.9.1, newer\nPage:       https://github.com/o/r/releases/tag/0.9.1\nDownload it from that page: Okhre does not update itself.\n"
+        );
+        assert!(
+            app_latest(&info("0.9.1", Some("0.9.1"))).ends_with("Nothing newer is published.\n")
+        );
+        assert!(
+            app_latest(&info("1.0.0", Some("0.9.1"))).ends_with("Nothing newer is published.\n")
+        );
+        assert_eq!(
+            app_latest(&info("0.0.3", None)),
+            "Installed:  0.0.3\nNewest:     no release is published yet\n"
+        );
+    }
 
     #[test]
     fn doctor_lines_group_ports_and_list_versions() {

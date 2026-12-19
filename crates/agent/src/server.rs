@@ -7,10 +7,11 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use anyhow::Context;
+use okhre_core::release;
 use okhre_platform::pipe::PipeAcl;
 use okhre_proto::{
-    BadRequest, Call, Empty, ErrorBody, ErrorCode, Event, HelloResult, LogLines, PROTOCOL_VERSION,
-    Request, Response, Restarted, Started, Stopped, Topic,
+    AppLatest, BadRequest, Call, Empty, ErrorBody, ErrorCode, Event, HelloResult, LogLines,
+    PROTOCOL_VERSION, Request, Response, Restarted, Started, Stopped, Topic,
 };
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -19,6 +20,7 @@ use tokio::sync::{Notify, broadcast, mpsc};
 use tokio::task::JoinHandle;
 
 use crate::doctor;
+use crate::download::{DownloadError, Http};
 use crate::error::{AgentError, error_body};
 use crate::installer::Installer;
 use crate::logs;
@@ -224,6 +226,21 @@ fn hello_result() -> HelloResult {
     }
 }
 
+/// Asks GitHub for Okhre's newest release; none is published while it
+/// answers 404 (also while the repository is private).
+async fn app_latest() -> anyhow::Result<AppLatest> {
+    let latest = match Http::new()?.text(release::LATEST_URL).await {
+        Ok(text) => Some(release::latest(&text)?),
+        Err(DownloadError::Status { status: 404, .. }) => None,
+        Err(err) => return Err(err.into()),
+    };
+    Ok(AppLatest {
+        current: env!("CARGO_PKG_VERSION").to_owned(),
+        latest: latest.map(|version| version.to_string()),
+        url: latest.map(release::page),
+    })
+}
+
 async fn forward_events(
     mut events: broadcast::Receiver<Event>,
     topics: BTreeSet<Topic>,
@@ -363,6 +380,7 @@ impl Api {
                 serde_json::to_value(supervisor.import_mkcert(params.replace).await?)
             }
             Call::DoctorRun => serde_json::to_value(doctor::run(&self.installer).await),
+            Call::AppLatest => serde_json::to_value(app_latest().await?),
         };
         Ok(value?)
     }

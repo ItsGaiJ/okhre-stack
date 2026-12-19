@@ -2,7 +2,7 @@
 
 import { Theme, Appearance, Density, Style } from "theme.slint";
 import { Texts } from "texts.slint";
-import { Group, Conn, Notice, Tone, SvcState, Member, Summary, LogRow, Site, SiteState, SiteForm, DomainRow, FormErrors, SlotRow, SlotSection, Offer, Task, Ask, Panel, Idle, Terminals, NeedRow, Uninstall, UninstallRow } from "types.slint";
+import { Group, Conn, Notice, Tone, SvcState, Member, Summary, LogRow, Site, SiteState, SiteForm, DomainRow, FormErrors, SlotRow, SlotSection, Offer, Task, Ask, Panel, Idle, Terminals, AppUpdate, NeedRow, Uninstall, UninstallRow } from "types.slint";
 import { Button, Dot, Glows, Hint, Icons, IconButton, Logo, Message, Modal, NavItem, Scroller, TabTrack, TopTab, WindowButtons } from "controls.slint";
 import { Overview } from "overview.slint";
 import { Sites } from "sites.slint";
@@ -344,6 +344,9 @@ export component AppWindow inherits Window {
     // Settings › Terminals.
     callback set-shim(bool);
     callback set-php-default(string);
+    // Settings › About › Check for updates.
+    in property <AppUpdate> app-update;
+    callback check-app-update();
     // Settings › Start with Windows: the Rust side writes the Run key, then
     // sets the property from what the key holds.
     in-out property <bool> start-with-windows;
@@ -1045,6 +1048,7 @@ export component AppWindow inherits Window {
                 agent-version: root.agent-version;
                 connection: root.connection;
                 terminals: root.terminals;
+                app-update: root.app-update;
                 start-with-windows: root.start-with-windows;
                 set-start-with-windows(on) => {
                     root.set-start-with-windows(on);
@@ -1063,6 +1067,12 @@ export component AppWindow inherits Window {
                 }
                 uninstall => {
                     root.uninstall-find();
+                }
+                check-app-update => {
+                    root.check-app-update();
+                }
+                open-url(url) => {
+                    root.open-url(url);
                 }
             }
 
