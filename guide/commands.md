@@ -21,6 +21,7 @@ environment variable names another. The exit codes are listed in
 | `okhre logs <service> [-n 100] [-f] [--json]` | The last lines of a service's log, each with its date and time on this computer's clock; `-f` keeps following. nginx's log includes its `error.log` and `access.log` lines. |
 | `okhre service on \| off <name>` | `mysql-8.4`, `redis-8.12`, `mailpit`, `rustfs` or `php84` (`mysql` or `redis` alone when one version is installed): starts it now and with the agent, or stops it and keeps it stopped. Sets `run` in `etc\app.toml`. |
 | `okhre doctor [--json]` | Checks the PC for what usually goes wrong; see [okhre doctor](troubleshooting.md#okhre-doctor). Changes nothing. |
+| `okhre update [--json]` | Your version, the newest published release and its page; see [Updating Okhre](install.md#updating-okhre). Downloads nothing. |
 
 ## Sites
 

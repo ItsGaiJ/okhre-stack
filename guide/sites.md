@@ -25,7 +25,8 @@ its own `http://localhost:<port>`. Its domain answers once it is in the hosts fi
 the hosts file has it, else its `localhost` address.
 
 A PHP version runs only while an enabled site uses it, and nginx only while a site is
-enabled. A folder without PHP files is added as a static site, which needs no PHP.
+enabled. A folder with no `.php` file at its top level is added as a static site, which
+needs no PHP; `--preset php` or the form's *Preset* changes that.
 
 To run Composer, Artisan or any other command for a site, *Open a terminal* in its …
 menu opens PowerShell in its folder; see

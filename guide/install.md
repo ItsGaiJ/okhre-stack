@@ -78,6 +78,11 @@ folder such as `C:\Okhre`.
 
 ## Updating Okhre
 
+Settings › About › *Check for updates*, or `okhre update`, asks GitHub for the newest
+release and compares it with yours. When a newer one is out, *What's new* opens its
+release page, where the installer and the zip are. Okhre asks only when you click or run
+it, and does not download or install anything by itself.
+
 Run the newer installer. It finds the earlier install, closes the window, stops the agent
 and its services, replaces the programs, then starts again what was running. Your
 settings, installed versions, databases, certificates and logs stay as they are.

@@ -23,6 +23,9 @@ an update that rolled back. A service that cannot start because another program 
 port names that program. A PHP version shows how many of its processes are busy and how
 many requests wait.
 
+The **?** at the right of each page's title says in a sentence what the page is for, and
+*Read more in the guide* opens that page's topic of this guide in your browser.
+
 ## Styles
 
 The first start asks for a style, one card per style with a small preview:
@@ -64,6 +67,9 @@ running. `okhre-gui.exe --quit` closes the open window, as *Quit* does.
   (`okhre rescan`), and *Remove Okhre's domains* (`okhre hosts clear`) and *Stop trusting*
   (`okhre tls untrust`) to Settings. Each asks first.
 - Advanced › *Remove Okhre from Windows*: see [Removing Okhre](removing.md).
+- About: Okhre's version (and the agent's, when an older or newer one is still running),
+  *Check for updates* (see [Updating Okhre](install.md#updating-okhre)), and *Guide*,
+  which opens this guide's contents.
 
 The window keeps its own settings (language, style, theme, density, navigation, list or
 cards, advanced options) for each Windows user in `%APPDATA%\Okhre Stack\gui.toml`.
