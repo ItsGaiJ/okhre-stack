@@ -1,5 +1,7 @@
 # Okhre Stack user guide
 
+*[Français](fr/README.md)*
+
 Okhre Stack runs nginx, PHP, MySQL, Redis, Mailpit and RustFS for your PHP projects on
 Windows. Everything it installs and writes stays in one folder, the *root folder*
 (`C:\Okhre` unless you chose another), and every service listens on 127.0.0.1 only.
