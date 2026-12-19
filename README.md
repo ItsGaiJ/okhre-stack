@@ -105,6 +105,8 @@ The [user guide](guide/README.md) covers:
 - [Removing Okhre](guide/removing.md)
 - [Command reference](guide/commands.md)
 
+The guide is also in French: [Guide en français](guide/fr/README.md).
+
 ## Building from source
 
 Okhre Stack is written in Rust, with a [Slint](https://slint.dev) window. With
