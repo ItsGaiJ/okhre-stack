@@ -86,8 +86,9 @@ others.
 
 ## Ignored tests
 
-Tests marked `#[ignore]` start programs or need an agent, so `cargo test` leaves them
-out. CI runs the ones that need neither a running agent nor a download:
+Tests marked `#[ignore]` start programs, need an agent or read the real servers, so
+`cargo test` leaves them out. CI runs the ones that need neither a running agent nor a
+download:
 
 ```powershell
 cargo test -p okhre-platform --lib -- --ignored
@@ -97,6 +98,14 @@ cargo test -p okhre-agent --test services -- --ignored
 
 The services test starts its own agent on a temporary root with a fake Mailpit, so no
 other agent may be running.
+
+The download sources are checked every night by `.github/workflows/sources.yml`: for
+each tool, the newest version of each line must be on an allowed host, with its checksum
+or signature, and answer. Only a file's first byte is asked for. To run it by hand:
+
+```powershell
+cargo test -p okhre-agent --bin okhre-agent sources:: -- --ignored
+```
 
 The pipe and measurement tests are run by hand. They need a running agent, with nginx and
 PHP installed, that serves the fixture folder (`tests/fixtures/www`) as the project
