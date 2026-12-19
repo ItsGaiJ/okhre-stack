@@ -1623,6 +1623,14 @@ pub fn installed(result: &SlotInstalled) -> String {
             " It has no published checksum."
         });
     }
+    if !result.active {
+        text.push_str(&format!(
+            " {} keeps its active patch: okhre {} update {} switches to the newest.",
+            result.slot,
+            tool_command(result.tool),
+            result.slot
+        ));
+    }
     text.push('\n');
     text.push_str(&warning_lines(&result.warnings));
     text
@@ -1846,6 +1854,26 @@ pub fn progress_line(tool: Tool, version: &str, received: u64, total: Option<u64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_installed_patch_says_whether_it_is_active() {
+        let result = |active: bool| SlotInstalled {
+            tool: Tool::Composer,
+            slot: "2".to_owned(),
+            version: "2.11.4".to_owned(),
+            verified: true,
+            active,
+            warnings: Vec::new(),
+        };
+        assert_eq!(
+            installed(&result(true)),
+            "Installed Composer 2.11.4, the active patch of 2.\n"
+        );
+        assert_eq!(
+            installed(&result(false)),
+            "Installed Composer 2.11.4. 2 keeps its active patch: okhre composer update 2 switches to the newest.\n"
+        );
+    }
 
     #[test]
     fn update_names_both_versions_and_the_page() {

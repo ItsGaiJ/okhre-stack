@@ -504,6 +504,9 @@ export global Texts {
         if notice.code == "slot_installed" {
             return @tr("{} is installed.", notice.first);
         }
+        if notice.code == "slot_installed_beside" {
+            return @tr("{} is installed. {} keeps its active patch until you update it.", notice.first, notice.second);
+        }
         if notice.code == "slot_updated" {
             return @tr("{} is updated to {}.", notice.first, notice.second);
         }

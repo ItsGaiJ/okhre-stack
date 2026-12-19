@@ -2256,7 +2256,12 @@ fn rescanned_result(value: Value) -> Option<NoticeView> {
 fn installed_result(value: Value) -> Option<NoticeView> {
     let installed: SlotInstalled = parse(value).ok()?;
     let title = tool_title(installed.tool, &installed.version);
-    Some(NoticeView::new("slot_installed", &title, ""))
+    Some(if installed.active {
+        NoticeView::new("slot_installed", &title, "")
+    } else {
+        let slot = tool_title(installed.tool, &installed.slot);
+        NoticeView::new("slot_installed_beside", &title, &slot)
+    })
 }
 
 fn updated_result(value: Value) -> Option<NoticeView> {

@@ -1504,3 +1504,6 @@ msgstr "Installez, mettez à jour et revenez en arrière sur les versions de PHP
 
 msgid "The window's language and look, Okhre's PHP in your terminals, and advanced options."
 msgstr "La langue et l'apparence de la fenêtre, le PHP d'Okhre dans vos terminaux, et les options avancées."
+
+msgid "{} is installed. {} keeps its active patch until you update it."
+msgstr "{} est installé. {} garde son correctif actif jusqu'à sa mise à jour."
