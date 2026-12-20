@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.9.2
+
+The user guide in French, and a fix for the window in French. What Okhre does, and does
+not do yet, is unchanged: see
+[0.9.0](https://github.com/ItsGaiJ/okhre-stack/releases/tag/0.9.0).
+
+### Fixed
+
+- In French, the Commands page scrolled sideways at the window's default size. *Run now*
+  now reads *Lancer*, a schedule's last run *lancée à …*, and a long command is shortened
+  with … before the row scrolls.
+
+### Documentation
+
+- The user guide is also in French:
+  [Guide en français](https://github.com/ItsGaiJ/okhre-stack/blob/main/guide/fr/README.md).
+  With the window in French, *?* opens it.
+
+### Checking the download
+
+`SHA256SUMS.txt` lists both files' SHA-256
+([how to check](https://github.com/ItsGaiJ/okhre-stack/blob/main/guide/install.md#checking-the-download)),
+and `gh attestation verify <file> --repo ItsGaiJ/okhre-stack` confirms a file was built by
+this repository's release workflow.
+
 ## 0.9.1
 
 A fix for the 0.9.0 beta. What Okhre does, and does not do yet, is unchanged: see
